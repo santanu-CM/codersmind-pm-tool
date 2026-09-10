@@ -1,0 +1,207 @@
+# CodersMind PM Tool — local development skeleton (Section 1d)
+#
+# Default `docker compose up -d` starts Postgres, Redis, and Mailpit only.
+# Application, Go, reverse-proxy, PgBouncer, and observability services are
+# Compose profiles and will be filled in as those modules are built.
+#
+# TZ=UTC is set on every container (PROJECT.md Section 3b / 6).
+#
+# SM-L3 resource limits (mem_limit / cpus) are intentionally not set yet.
+# Tune them in Section 6 so the observability stack does not starve Postgres.
+
+name: codersmind-pm-tool
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cm-pm-postgres
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+      PGTZ: UTC
+      POSTGRES_USER: ${POSTGRES_USER:-pmtool}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pmtool}
+      POSTGRES_DB: ${POSTGRES_DB:-pmtool}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pmtool} -d ${POSTGRES_DB:-pmtool}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - pm-tool
+
+  redis:
+    image: redis:7-alpine
+    container_name: cm-pm-redis
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pm-tool
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: cm-pm-mailpit
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    ports:
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+    networks:
+      - pm-tool
+
+  # --- Application services (not built yet) ---
+  # docker compose --profile api up -d
+  api:
+    profiles: ["api"]
+    image: codersmind/pm-tool-api:local
+    # build: ./apps/api
+    container_name: cm-pm-api
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - pm-tool
+
+  # docker compose --profile go up -d
+  notification-service:
+    profiles: ["go"]
+    image: codersmind/pm-tool-notification:local
+    # build: ./services/notification-service
+    container_name: cm-pm-notification
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - pm-tool
+
+  job-service:
+    profiles: ["go"]
+    image: codersmind/pm-tool-job:local
+    # build: ./services/job-service
+    container_name: cm-pm-job
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - pm-tool
+
+  realtime-service:
+    profiles: ["go"]
+    image: codersmind/pm-tool-realtime:local
+    # build: ./services/realtime-service
+    container_name: cm-pm-realtime
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - pm-tool
+
+  # docker compose --profile web up -d
+  web:
+    profiles: ["web"]
+    image: nginx:1.27-alpine
+    container_name: cm-pm-web
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    # volumes:
+    #   - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - pm-tool
+
+  # docker compose --profile pgbouncer up -d  (Section 3c — not enabled yet)
+  pgbouncer:
+    profiles: ["pgbouncer"]
+    image: edoburu/pgbouncer:latest
+    container_name: cm-pm-pgbouncer
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+      DATABASE_URL: postgres://${POSTGRES_USER:-pmtool}:${POSTGRES_PASSWORD:-pmtool}@postgres:5432/${POSTGRES_DB:-pmtool}
+      POOL_MODE: transaction
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pm-tool
+
+  # docker compose --profile observability up -d  (Section 6 — configs not added yet)
+  prometheus:
+    profiles: ["observability"]
+    image: prom/prometheus:latest
+    container_name: cm-pm-prometheus
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    networks:
+      - pm-tool
+
+  grafana:
+    profiles: ["observability"]
+    image: grafana/grafana:latest
+    container_name: cm-pm-grafana
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    networks:
+      - pm-tool
+
+  loki:
+    profiles: ["observability"]
+    image: grafana/loki:latest
+    container_name: cm-pm-loki
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    networks:
+      - pm-tool
+
+  promtail:
+    profiles: ["observability"]
+    image: grafana/promtail:latest
+    container_name: cm-pm-promtail
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    networks:
+      - pm-tool
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  pm-tool:
+    name: cm-pm-tool
