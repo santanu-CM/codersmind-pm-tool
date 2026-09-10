@@ -11,7 +11,7 @@ This repo is a **monorepo**: Node API, React frontend, Go services, and Docker/i
 | API | Node.js + **Fastify** + TypeScript |
 | Frontend | React (Vite) + TypeScript + TailwindCSS |
 | Go services | notifications, background jobs, realtime (SSE) |
-| Database | PostgreSQL (`timestamptz` UTC) |
+| Database | PostgreSQL (`timestamptz` UTC) + **Prisma** |
 | Cache / broker | Redis |
 | Object storage | Cloudflare R2 (hosted; separate `pm-tool-dev` bucket in local/dev) |
 | Local mail | Mailpit (catch-all SMTP; Google Workspace SMTP is not wired yet) |
@@ -21,7 +21,7 @@ This repo is a **monorepo**: Node API, React frontend, Go services, and Docker/i
 ## Repository layout
 
 ```
-apps/api                     Fastify API (not built yet)
+apps/api                     Fastify API (Prisma + auth module; invite-accept not built)
 apps/web                     React frontend (not built yet)
 services/notification-service
 services/job-service
@@ -35,8 +35,9 @@ docker-compose.yml           Local stack skeleton
 
 - Git
 - Docker Desktop (or Docker Engine + Compose v2)
+- Node.js 22+ (for Prisma migrate/seed under `apps/api`)
 
-Node.js and Go are **not** required to start the current skeleton (Postgres, Redis, Mailpit only). Install them when we add the API and Go services.
+Go is **not** required yet.
 
 ## Local setup
 
@@ -70,7 +71,7 @@ Node.js and Go are **not** required to start the current skeleton (Postgres, Red
 
    | Service | Check |
    | --- | --- |
-   | Postgres | `localhost:5432` (user/password/db: `pmtool` / `pmtool` / `pmtool`) |
+   | Postgres | `localhost:5433` (user/password/db: `pmtool` / `pmtool` / `pmtool`) — host 5433 maps to container 5432 so Windows `postgresql-x64-18` can keep 5432 |
    | Redis | `localhost:6379` |
    | Mailpit UI | http://localhost:8025 — SMTP on `localhost:1025` |
 
@@ -78,7 +79,54 @@ Node.js and Go are **not** required to start the current skeleton (Postgres, Red
    docker compose ps
    ```
 
-Stop:
+5. Apply the Prisma schema and seed local fixtures (two orgs for tenant-isolation tests):
+
+   ```bash
+   cd apps/api
+   cp .env.example .env
+   npm install
+   npx prisma migrate deploy
+   npx prisma db seed
+   ```
+
+   PowerShell (from `apps/api`):
+
+   ```powershell
+   Copy-Item .env.example .env
+   npm install
+   npx prisma migrate deploy
+   npx prisma db seed
+   ```
+
+   Seed password for every local user: `DevPassword123!`
+
+   | Account | Email |
+   | --- | --- |
+   | Platform super-admin | `platform@codersmind.local` |
+   | Acme admin | `admin-a@acme.example` |
+   | Acme member | `member-a@acme.example` |
+   | Globex admin | `admin-b@globex.example` |
+   | Globex member | `member-b@globex.example` |
+
+   Do not let later `prisma migrate dev` drop `search_vector` — those generated columns live only in SQL.
+
+6. Start the API (from `apps/api`):
+
+   ```bash
+   npm run dev
+   ```
+
+   Auth (no public register). Login:
+
+   ```bash
+   curl -X POST http://localhost:3000/api/v1/auth/login \
+     -H "Content-Type: application/json" \
+     -d "{\"email\":\"admin-a@acme.example\",\"password\":\"DevPassword123!\"}"
+   ```
+
+   Auth tests: `npm test` in `apps/api`.
+
+Stop Compose:
 
 ```bash
 docker compose down
@@ -101,8 +149,7 @@ The Compose file includes **stubs** (Compose profiles) for the API, Go services,
 
 Not in this repo yet:
 
-- Fastify API, React app, or Go service source
-- Database schema / migrations (Section 2 — design approval required first)
+- Invite-accept / org-create APIs, React app, or Go service source
 - GitHub Actions CI/CD (Section 6)
 - Real Cloudflare R2 or Google Workspace SMTP credentials
 

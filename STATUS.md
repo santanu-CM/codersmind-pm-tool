@@ -4,7 +4,7 @@
 - [x] GitHub repo created, dev + production branches, .gitignore, README
 - [ ] Brand/design system finalized (typeface + palette confirmed) & Tailwind theme set up
 - [ ] Local docker-compose stack running (full pipeline mirrored locally)
-- [ ] Schema designed & migrated (UTC timestamptz confirmed on all tables)
+- [x] Schema designed & migrated (UTC timestamptz confirmed on all tables)
 - [ ] Field encryption/hashing inventory approved
 - [ ] Org onboarding flow + invite system built (Section 3d)
 - [ ] Tenant isolation test suite passing (Section 3d)
@@ -36,13 +36,16 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- Section 1d local docker-compose skeleton (Postgres, Redis, Mailpit). App/Go/observability services are Compose profiles only and do not start yet.
+- Section 3.1 backend Auth is complete (login, refresh, logout, password-reset; `password_reset_requested` published to Redis stream `pm.events`). Frontend auth pages are next.
 
 ### Blocked / open questions
-- Section 2: schema design must be shown and approved before writing migrations.
-- ORM not locked yet (Prisma vs Drizzle) — confirm before Section 2 migrations.
-- Node API framework locked: Fastify.
-- Docker CLI was not on PATH on the machine that created this skeleton; run `docker compose up -d` locally to confirm Postgres/Redis/Mailpit.
+- Node API framework locked: Fastify. ORM locked: Prisma.
+- Section 7 encryption inventory still pending except the documented email-plaintext exception below.
+- Go-owned tables (`notification_deliveries`, `job_runs`) are not in this Prisma schema.
+
+### Decisions log
+- 2026-09-10 — Email stored in plaintext (not encrypted), needed for login lookup, uniqueness constraint, and full-text search. Passwords remain hashed via bcrypt. This is an accepted, documented exception to Section 7's field encryption policy, not an oversight — revisit only if this changes.
 
 ### Next up
-- Section 2 — PostgreSQL schema design (ERD + proposed migrations). Wait for approval before writing migration files.
+- Frontend auth pages (login, forgot password) + protected route wrapper.
+- Section 3 module 2 — Organizations + members + invite acceptance (Section 3d).

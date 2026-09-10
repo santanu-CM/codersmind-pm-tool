@@ -1,0 +1,2 @@
+- 2026-09-10 — Subtasks limited to one level of nesting (no sub-subtasks), enforced via DB trigger. Matches ProofHub's behavior. Chosen to keep Kanban/table/Gantt views, reporting, and time-tracking rollups simple for MVP. Revisit only if a real user need for deeper nesting emerges.
+- 2026-09-10 — Email stored in plaintext (not encrypted), needed for login lookup, uniqueness constraint, and full-text search. Passwords remain hashed via bcrypt. This is an accepted, documented exception to Section 7's field encryption policy, not an oversight — revisit only if this changes.

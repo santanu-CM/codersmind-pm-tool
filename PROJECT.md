@@ -355,15 +355,15 @@ Design a PostgreSQL schema for the MVP described above. Requirements:
   soft deletes where appropriate (tasks, projects)
 - Add proper indexes for: org_id lookups, project_id lookups, assignee lookups, 
   status/board-column filtering, and due_date range queries
-- Generate this as a versioned SQL migration (using node-pg-migrate or 
-  Drizzle/Prisma migrations — confirm which ORM we're using before writing)
+- Generate this as a versioned SQL migration using **Prisma** migrations 
+  (locked decision — do not propose Drizzle or raw SQL migrations instead)
 - Output: (1) ERD description in text, (2) migration files, (3) seed script 
   with realistic dummy data for local dev testing
 
 Before writing migrations, show me the schema design and wait for my approval.
 ```
 
-*Decide your ORM before this step — Prisma (fastest DX with Cursor) or Drizzle (lighter, more SQL-like) are both reasonable. Pick one and lock it in the prompt above.*
+*ORM decision: **Prisma** — locked on [confirm date]. Chosen for faster dev experience and strong Cursor integration.*
 
 ---
 

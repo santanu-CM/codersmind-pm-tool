@@ -5,6 +5,7 @@
 # Compose profiles and will be filled in as those modules are built.
 #
 # TZ=UTC is set on every container (PROJECT.md Section 3b / 6).
+# Postgres is published on host 5433 (container 5432) to avoid Windows postgresql-x64-18.
 #
 # SM-L3 resource limits (mem_limit / cpus) are intentionally not set yet.
 # Tune them in Section 6 so the observability stack does not starve Postgres.
@@ -23,7 +24,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pmtool}
       POSTGRES_DB: ${POSTGRES_DB:-pmtool}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
