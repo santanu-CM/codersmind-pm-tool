@@ -1,10 +1,41 @@
-/** Shared Node <-> Go event names and payload shapes (Section 3a). */
+/**
+ * Shared Node <-> Go event names and payload shapes (Section 3a).
+ *
+ * notification-service, job-service, and realtime-service all subscribe to
+ * EVENT_STREAM. They must NOT treat every entry as safe to fan out or log.
+ *
+ * realtime-service MUST use an explicit ALLOW-LIST of event types it may
+ * broadcast to SSE clients (e.g. task_assigned, comment_added, task_updated).
+ * Never default-forward the whole stream. Events in
+ * NEVER_BROADCAST_TO_REALTIME contain tokens/credentials and must never appear
+ * on that allow-list.
+ *
+ * notification-service and job-service must redact token/credential fields
+ * (e.g. payload.resetToken) before any log line, including Loki — never log
+ * the full event JSON for those types (Section 7).
+ */
 
 export const EVENT_STREAM = "pm.events";
 
 export const EventName = {
+  /**
+   * NEVER broadcast via realtime-service.
+   * Payload includes the raw password-reset token for the email link.
+   * Redact payload.resetToken before logging.
+   */
   passwordResetRequested: "password_reset_requested",
 } as const;
+
+export type EventNameValue = (typeof EventName)[keyof typeof EventName];
+
+/** Sensitive events: never SSE-broadcast; redact tokens before logging. */
+export const NEVER_BROADCAST_TO_REALTIME: readonly EventNameValue[] = [
+  EventName.passwordResetRequested,
+];
+
+export function isRealtimeBroadcastForbidden(name: string): boolean {
+  return (NEVER_BROADCAST_TO_REALTIME as readonly string[]).includes(name);
+}
 
 export type PasswordResetRequestedV1 = {
   name: typeof EventName.passwordResetRequested;
@@ -13,6 +44,7 @@ export type PasswordResetRequestedV1 = {
   payload: {
     userId: string;
     email: string;
+    /** Raw single-use token. NEVER send to SSE. NEVER log. */
     resetToken: string;
     expiresAt: string;
   };
