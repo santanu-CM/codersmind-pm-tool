@@ -11,8 +11,8 @@
  * on that allow-list.
  *
  * notification-service and job-service must redact token/credential fields
- * (e.g. payload.resetToken) before any log line, including Loki — never log
- * the full event JSON for those types (Section 7).
+ * (e.g. payload.resetToken, payload.inviteToken) before any log line, including
+ * Loki — never log the full event JSON for those types (Section 7).
  */
 
 export const EVENT_STREAM = "pm.events";
@@ -24,6 +24,12 @@ export const EventName = {
    * Redact payload.resetToken before logging.
    */
   passwordResetRequested: "password_reset_requested",
+  /**
+   * NEVER broadcast via realtime-service.
+   * Payload includes the raw invite token for the setup/join email.
+   * Redact payload.inviteToken before logging.
+   */
+  inviteCreated: "invite_created",
 } as const;
 
 export type EventNameValue = (typeof EventName)[keyof typeof EventName];
@@ -31,6 +37,7 @@ export type EventNameValue = (typeof EventName)[keyof typeof EventName];
 /** Sensitive events: never SSE-broadcast; redact tokens before logging. */
 export const NEVER_BROADCAST_TO_REALTIME: readonly EventNameValue[] = [
   EventName.passwordResetRequested,
+  EventName.inviteCreated,
 ];
 
 export function isRealtimeBroadcastForbidden(name: string): boolean {
@@ -47,5 +54,23 @@ export type PasswordResetRequestedV1 = {
     /** Raw single-use token. NEVER send to SSE. NEVER log. */
     resetToken: string;
     expiresAt: string;
+  };
+};
+
+export type InviteCreatedV1 = {
+  name: typeof EventName.inviteCreated;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    inviteId: string;
+    orgId: string;
+    orgName: string;
+    email: string;
+    inviteeName?: string;
+    role: string;
+    /** Raw single-use token. NEVER send to SSE. NEVER log. */
+    inviteToken: string;
+    expiresAt: string;
+    invitedByUserId: string;
   };
 };

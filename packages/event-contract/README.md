@@ -12,12 +12,13 @@ push to SSE clients. Do not forward every `pm.events` entry.
 Never allow-list (see `NEVER_BROADCAST_TO_REALTIME`):
 
 - `password_reset_requested` (raw `resetToken`)
-- future invite / credential events
+- `invite_created` (raw `inviteToken`)
+- any future invite / credential events
 
 ## Logging
 
-Do not log full payloads that contain tokens. Redact `resetToken` (and any
-future token/credential field) before Loki or other logs.
+Do not log full payloads that contain tokens. Redact `resetToken`,
+`inviteToken`, and any future token/credential field before Loki or other logs.
 
 ## password_reset_requested (v1)
 
@@ -26,3 +27,11 @@ notification-service will email the reset link. `resetToken` is the raw
 single-use token (hashed at rest in Postgres).
 
 **NEVER broadcast via realtime-service.** Do not log `resetToken`.
+
+## invite_created (v1)
+
+Published by the Node API after an invite token is persisted (platform first-admin
+invite or org-scoped invite). Go notification-service will email the setup/join
+link. `inviteToken` is the raw single-use token (hashed at rest in Postgres).
+
+**NEVER broadcast via realtime-service.** Do not log `inviteToken`.

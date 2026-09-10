@@ -1,0 +1,249 @@
+import bcrypt from "bcrypt";
+import type { OrgRole } from "@prisma/client";
+import { parseDurationToMs, type AppConfig } from "../../config.js";
+import { AppError, ErrorCode } from "../../errors.js";
+import { hashToken, type Clock, type TokenGenerator } from "../../lib/crypto.js";
+import type { OrgEventPublisher } from "./orgs.events.js";
+import type { InviteRecord, OrgRecord, OrgRepository } from "./orgs.repository.js";
+
+const MANAGER_INVITE_ROLES: readonly OrgRole[] = ["manager", "member", "client"];
+
+export type InvitePublic = {
+  id: string;
+  orgId: string;
+  email: string;
+  role: OrgRole;
+  status: string;
+  expiresAt: Date;
+};
+
+export class OrgService {
+  constructor(
+    private readonly repo: OrgRepository,
+    private readonly events: OrgEventPublisher,
+    private readonly clock: Clock,
+    private readonly tokens: TokenGenerator,
+    private readonly config: Pick<AppConfig, "inviteExpiresIn" | "bcryptCost">,
+  ) {}
+
+  async listMyOrgs(memberships: { orgId: string; role: OrgRole }[]): Promise<
+    { id: string; name: string; slug: string; role: OrgRole }[]
+  > {
+    const orgs = await this.repo.listOrgsByIds(memberships.map((row) => row.orgId));
+    const roleByOrg = new Map(memberships.map((row) => [row.orgId, row.role]));
+    return orgs.map((org) => ({
+      id: org.id,
+      name: org.name,
+      slug: org.slug,
+      role: roleByOrg.get(org.id) ?? "member",
+    }));
+  }
+
+  async getOrg(
+    orgId: string,
+    role?: OrgRole,
+  ): Promise<{ id: string; name: string; slug: string; role?: OrgRole }> {
+    const org = await this.requireActiveOrg(orgId);
+    return { id: org.id, name: org.name, slug: org.slug, ...(role ? { role } : {}) };
+  }
+
+  async listMembers(orgId: string) {
+    await this.requireActiveOrg(orgId);
+    return this.repo.listMembers(orgId);
+  }
+
+  async listInvites(orgId: string): Promise<InvitePublic[]> {
+    await this.requireActiveOrg(orgId);
+    const rows = await this.repo.listInvites(orgId);
+    return rows.map(toInvitePublic);
+  }
+
+  async createOrgWithFirstAdmin(input: {
+    actorUserId: string;
+    name: string;
+    slug: string;
+    adminEmail: string;
+    adminName: string;
+  }): Promise<{ organization: OrgRecord; invite: InvitePublic }> {
+    const existingSlug = await this.repo.findOrgBySlug(input.slug);
+    if (existingSlug) {
+      throw new AppError(ErrorCode.ORG_SLUG_TAKEN, "Organization slug is already taken", 409);
+    }
+
+    const now = this.clock.now();
+    const rawToken = this.tokens.randomToken();
+    const expiresAt = this.inviteExpiry(now);
+    const created = await this.repo.createOrgWithInvite({
+      name: input.name,
+      slug: input.slug,
+      email: input.adminEmail,
+      role: "admin",
+      tokenHash: hashToken(rawToken),
+      expiresAt,
+      invitedByUserId: input.actorUserId,
+    });
+
+    await this.events.inviteCreated({
+      inviteId: created.invite.id,
+      orgId: created.org.id,
+      orgName: created.org.name,
+      email: input.adminEmail,
+      inviteeName: input.adminName,
+      role: "admin",
+      inviteToken: rawToken,
+      expiresAt,
+      invitedByUserId: input.actorUserId,
+      occurredAt: now,
+    });
+
+    return { organization: created.org, invite: toInvitePublic(created.invite) };
+  }
+
+  async inviteUser(input: {
+    actorUserId: string;
+    actorRole: OrgRole;
+    orgId: string;
+    email: string;
+    role: OrgRole;
+    bodyOrgId?: string;
+  }): Promise<InvitePublic> {
+    // Body orgId is ignored for writes; path/middleware orgId is the only source.
+    void input.bodyOrgId;
+    const org = await this.requireActiveOrg(input.orgId);
+    this.assertCanInviteRole(input.actorRole, input.role);
+
+    const existingMemberUser = await this.repo.findUserByEmail(input.email);
+    if (existingMemberUser) {
+      const member = await this.repo.findMember(input.orgId, existingMemberUser.id);
+      if (member) {
+        throw new AppError(ErrorCode.ORG_MEMBER_EXISTS, "User is already a member of this organization", 409);
+      }
+    }
+
+    const pending = await this.repo.findPendingInvite(input.orgId, input.email);
+    if (pending) {
+      throw new AppError(ErrorCode.INVITE_ALREADY_PENDING, "A pending invite already exists for this email", 409);
+    }
+
+    const now = this.clock.now();
+    const rawToken = this.tokens.randomToken();
+    const expiresAt = this.inviteExpiry(now);
+    const invite = await this.repo.createInvite({
+      orgId: input.orgId,
+      email: input.email,
+      role: input.role,
+      tokenHash: hashToken(rawToken),
+      expiresAt,
+      invitedByUserId: input.actorUserId,
+    });
+
+    await this.events.inviteCreated({
+      inviteId: invite.id,
+      orgId: org.id,
+      orgName: org.name,
+      email: input.email,
+      role: input.role,
+      inviteToken: rawToken,
+      expiresAt,
+      invitedByUserId: input.actorUserId,
+      occurredAt: now,
+    });
+
+    return toInvitePublic(invite);
+  }
+
+  async acceptInvite(input: {
+    token: string;
+    name: string;
+    password: string;
+    bodyOrgId?: string;
+  }): Promise<{ userId: string; orgId: string; role: OrgRole }> {
+    // Invite.orgId is authoritative. A body orgId must never rebind the membership.
+    void input.bodyOrgId;
+
+    const stored = await this.repo.findInviteByTokenHash(hashToken(input.token));
+    if (!stored) {
+      throw new AppError(ErrorCode.INVITE_TOKEN_INVALID, "Invite token is not valid", 400);
+    }
+    if (stored.status === "accepted") {
+      throw new AppError(ErrorCode.INVITE_ALREADY_ACCEPTED, "Invite has already been accepted", 409);
+    }
+    if (stored.status === "revoked") {
+      throw new AppError(ErrorCode.INVITE_REVOKED, "Invite has been revoked", 400);
+    }
+    if (stored.status === "expired" || stored.expiresAt.getTime() <= this.clock.now().getTime()) {
+      throw new AppError(ErrorCode.INVITE_EXPIRED, "Invite has expired", 400);
+    }
+
+    await this.requireActiveOrg(stored.orgId);
+
+    const existing = await this.repo.findUserByEmail(stored.email);
+    if (existing) {
+      const member = await this.repo.findMember(stored.orgId, existing.id);
+      if (member) {
+        throw new AppError(ErrorCode.ORG_MEMBER_EXISTS, "User is already a member of this organization", 409);
+      }
+      if (existing.passwordHash) {
+        const passwordOk = await bcrypt.compare(input.password, existing.passwordHash);
+        if (!passwordOk) {
+          throw new AppError(ErrorCode.AUTH_INVALID_CREDENTIALS, "Email or password is incorrect", 401);
+        }
+      }
+    }
+
+    const shouldSetPassword = !existing?.passwordHash;
+    const passwordHash = shouldSetPassword
+      ? await bcrypt.hash(input.password, this.config.bcryptCost)
+      : null;
+
+    const accepted = await this.repo.acceptInvite({
+      inviteId: stored.id,
+      orgId: stored.orgId,
+      role: stored.role,
+      email: stored.email,
+      name: existing ? existing.name : input.name,
+      passwordHash,
+      existingUserId: existing?.id ?? null,
+      acceptedAt: this.clock.now(),
+    });
+
+    return { userId: accepted.userId, orgId: stored.orgId, role: stored.role };
+  }
+
+  private async requireActiveOrg(orgId: string): Promise<OrgRecord> {
+    const org = await this.repo.findOrgById(orgId);
+    if (!org || org.deletedAt) {
+      throw new AppError(ErrorCode.ORG_NOT_FOUND, "Organization not found", 404);
+    }
+    return org;
+  }
+
+  private assertCanInviteRole(actorRole: OrgRole, invitedRole: OrgRole): void {
+    if (actorRole === "admin") {
+      return;
+    }
+    if (actorRole === "manager" && MANAGER_INVITE_ROLES.includes(invitedRole)) {
+      return;
+    }
+    throw new AppError(
+      ErrorCode.INVITE_ROLE_NOT_ALLOWED,
+      "This role cannot be assigned by the current user",
+      403,
+    );
+  }
+
+  private inviteExpiry(now: Date): Date {
+    return new Date(now.getTime() + parseDurationToMs(this.config.inviteExpiresIn));
+  }
+}
+
+function toInvitePublic(invite: InviteRecord): InvitePublic {
+  return {
+    id: invite.id,
+    orgId: invite.orgId,
+    email: invite.email,
+    role: invite.role,
+    status: invite.status,
+    expiresAt: invite.expiresAt,
+  };
+}

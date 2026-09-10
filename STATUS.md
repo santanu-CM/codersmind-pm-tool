@@ -6,8 +6,8 @@
 - [ ] Local docker-compose stack running (full pipeline mirrored locally)
 - [x] Schema designed & migrated (UTC timestamptz confirmed on all tables)
 - [ ] Field encryption/hashing inventory approved
-- [ ] Org onboarding flow + invite system built (Section 3d)
-- [ ] Tenant isolation test suite passing (Section 3d)
+- [x] Org onboarding flow + invite system built (Section 3d)
+- [x] Tenant isolation test suite passing (Section 3d)
 - [ ] CSV import pipeline built (Section 3e)
 - [ ] Global search (Postgres full-text + pg_trgm) built (Section 3f)
 - [ ] i18n foundation in place (react-i18next wired, backend error codes) (Section 3g)
@@ -36,7 +36,8 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- Section 3.1 backend Auth is complete (login, refresh, logout, password-reset; `password_reset_requested` published to Redis stream `pm.events`). Frontend auth pages are next.
+- Section 3.2 backend Organizations + invites + support-access + tenant-isolation suite.
+- Section 3.1 backend Auth is complete. Frontend auth pages still pending.
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -45,7 +46,8 @@
 
 ### Decisions log
 - 2026-09-10 — Email stored in plaintext (not encrypted), needed for login lookup, uniqueness constraint, and full-text search. Passwords remain hashed via bcrypt. This is an accepted, documented exception to Section 7's field encryption policy, not an oversight — revisit only if this changes.
+- 2026-09-10 — platform_super_admin support access is GET-only `/api/v1/support/orgs/:orgId` via `requireSupportAccess` (role AND `X-Support-Access: true`). `requireOrgContext` is unchanged. Each support read writes `audit_logs.action = support_access.org_viewed`.
 
 ### Next up
 - Frontend auth pages (login, forgot password) + protected route wrapper.
-- Section 3 module 2 — Organizations + members + invite acceptance (Section 3d).
+- Section 3 module 3 — Projects + project members.

@@ -618,6 +618,29 @@ ROLES:
 - Org-level Admin (per client company) — once created, manages their own 
   org's users/projects independently; cannot see or affect any other org.
 
+PLATFORM SUPER-ADMIN SUPPORT ACCESS (decided — not full bypass, not zero 
+access either):
+- platform_super_admin does NOT get unrestricted read/write access to 
+  every org by default. Instead, implement a distinct, explicit support-
+  access path: e.g. a header/flag like `X-Support-Access: true` or a 
+  separate `requireSupportAccess` guard that, when used by a 
+  platform_super_admin, permits READ-ONLY access to a specified org's data 
+  (not write access — support access must never allow modifying a client 
+  org's data).
+- Every single use of support access MUST be written to `audit_logs` with 
+  a distinct action type (e.g. `support_access.org_viewed`) including 
+  which org_id was accessed and by which platform_super_admin — no 
+  exceptions, this is what makes the access acceptable from a client-trust 
+  standpoint.
+- This is separate from and does not replace `requireOrgContext`'s 
+  existing behavior for normal org-scoped routes — regular org endpoints 
+  stay exactly as strict as already built (super-admin is not a member, 
+  not a bypass). Support access is a deliberately separate, narrower, 
+  read-only, audit-logged path — do not weaken the existing guard to add 
+  this.
+- Confirm the exact mechanism (custom guard vs. separate read-only 
+  support endpoints) with me before implementing.
+
 ONBOARDING FLOW (MVP — manual/semi-manual is fine, does not need to be 
 a polished self-serve wizard):
 1. Platform super-admin creates the organization record via an internal-
@@ -1220,5 +1243,6 @@ List every gap found and fix critical ones before launch.
 - 
 
 ### Next up
+-
 - 
 ```

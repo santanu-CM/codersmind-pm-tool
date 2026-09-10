@@ -24,6 +24,7 @@ export type AppConfig = {
   jwtExpiresIn: string;
   refreshTokenExpiresIn: string;
   passwordResetExpiresIn: string;
+  inviteExpiresIn: string;
   bcryptCost: number;
   redisUrl: string;
 };
@@ -43,6 +44,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     jwtExpiresIn: env.JWT_EXPIRES_IN ?? "15m",
     refreshTokenExpiresIn: env.REFRESH_TOKEN_EXPIRES_IN ?? "7d",
     passwordResetExpiresIn: env.PASSWORD_RESET_EXPIRES_IN ?? "1h",
+    inviteExpiresIn: env.INVITE_EXPIRES_IN ?? "72h",
     bcryptCost: Number(env.BCRYPT_COST ?? 10),
     redisUrl: env.REDIS_URL ?? "redis://localhost:6379",
   };
