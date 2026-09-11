@@ -72,7 +72,7 @@ Go is **not** required yet.
    | Service | Check |
    | --- | --- |
    | Postgres | `localhost:5433` (user/password/db: `pmtool` / `pmtool` / `pmtool`) — host 5433 maps to container 5432 so Windows `postgresql-x64-18` can keep 5432 |
-   | Redis | `localhost:6379` |
+   | Redis | `localhost:6380` (host 6380 maps to container 6379 so Windows/WSL can keep 6379) |
    | Mailpit UI | http://localhost:8025 — SMTP on `localhost:1025` |
 
    ```bash

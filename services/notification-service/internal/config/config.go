@@ -20,7 +20,7 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
-		RedisURL:     env("REDIS_URL", "redis://localhost:6379"),
+		RedisURL:     env("REDIS_URL", "redis://localhost:6380"),
 		StreamKey:    env("EVENT_STREAM", "pm.events"),
 		GroupName:    env("NOTIFICATION_GROUP", "notification-service"),
 		ConsumerName: env("NOTIFICATION_CONSUMER", "notifier-1"),

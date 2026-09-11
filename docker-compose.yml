@@ -6,6 +6,7 @@
 #
 # TZ=UTC is set on every container (PROJECT.md Section 3b / 6).
 # Postgres is published on host 5433 (container 5432) to avoid Windows postgresql-x64-18.
+# Redis is published on host 6380 (container 6379) to avoid Windows/WSL Redis on 6379.
 #
 # SM-L3 resource limits (mem_limit / cpus) are intentionally not set yet.
 # Tune them in Section 6 so the observability stack does not starve Postgres.
@@ -43,7 +44,7 @@ services:
       TZ: UTC
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "${REDIS_PORT:-6380}:6379"
     volumes:
       - redis_data:/data
     healthcheck:

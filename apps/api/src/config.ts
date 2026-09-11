@@ -46,6 +46,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     passwordResetExpiresIn: env.PASSWORD_RESET_EXPIRES_IN ?? "1h",
     inviteExpiresIn: env.INVITE_EXPIRES_IN ?? "72h",
     bcryptCost: Number(env.BCRYPT_COST ?? 10),
-    redisUrl: env.REDIS_URL ?? "redis://localhost:6379",
+    redisUrl: env.REDIS_URL ?? "redis://localhost:6380",
   };
 }
