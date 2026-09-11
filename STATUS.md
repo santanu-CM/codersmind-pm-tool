@@ -41,13 +41,8 @@
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
-- Section 7 encryption inventory still pending except the documented email-plaintext exception below.
+- Section 7 encryption inventory still pending except the documented [email-plaintext exception](DECISIONS.md).
 - Go-owned tables (`notification_deliveries`, `job_runs`) are not in this Prisma schema.
-
-### Decisions log
-- 2026-09-11 — Redis has the same host-port collision pattern as Postgres did: local Windows/WSL networking meant localhost:6379 wasn't reliably reaching Compose's Redis. Fixed the same way — remapped Compose Redis to host port 6380 (`redis://localhost:6380` for host processes; `redis://redis:6379` unchanged inside the Compose network).
-- 2026-09-10 — Email stored in plaintext (not encrypted), needed for login lookup, uniqueness constraint, and full-text search. Passwords remain hashed via bcrypt. This is an accepted, documented exception to Section 7's field encryption policy, not an oversight — revisit only if this changes.
-- 2026-09-10 — platform_super_admin support access is GET-only `/api/v1/support/orgs/:orgId` via `requireSupportAccess` (role AND `X-Support-Access: true`). `requireOrgContext` is unchanged. Each support read writes `audit_logs.action = support_access.org_viewed`.
 
 ### Next up
 - Go job-service, then realtime-service.
