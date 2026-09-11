@@ -145,11 +145,19 @@ Do not commit directly to `production`. Do not commit `.env` files.
 
 ## What is not built yet
 
-The Compose file includes **stubs** (Compose profiles) for the API, Go services, Nginx, PgBouncer, and the observability stack. They do not start with a plain `docker compose up -d` because those modules do not exist yet.
+The Compose file includes **stubs** (Compose profiles) for the API, remaining Go services, Nginx, PgBouncer, and the observability stack. They do not start with a plain `docker compose up -d`.
+
+Notification-service (Mailpit only, not Workspace SMTP):
+
+```bash
+docker compose --profile go up -d --build notification-service
+```
+
+Then request a password reset against the host API and open http://localhost:8025. See `services/notification-service/README.md`.
 
 Not in this repo yet:
 
-- Invite-accept / org-create APIs, React app, or Go service source
+- React app, job-service, or realtime-service source
 - GitHub Actions CI/CD (Section 6)
 - Real Cloudflare R2 or Google Workspace SMTP credentials
 

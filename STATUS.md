@@ -1,4 +1,4 @@
-## Current Status — 2026-09-10
+## Current Status — 2026-09-11
 
 ### Done
 - [x] GitHub repo created, dev + production branches, .gitignore, README
@@ -24,7 +24,7 @@
 - [ ] File attachments (R2)
 - [ ] Time tracking
 - [ ] Reporting (5 fixed reports)
-- [ ] Go: notification-service
+- [x] Go: notification-service
 - [ ] Go: job-service
 - [ ] Go: realtime-service
 - [ ] Frontend real-time integration (SSE)
@@ -36,8 +36,8 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- Section 3.2 backend Organizations + invites + support-access + tenant-isolation suite.
 - Section 3.1 backend Auth is complete. Frontend auth pages still pending.
+- Section 3.2 backend orgs/invites/support-access + tenant-isolation suite is complete.
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -49,5 +49,6 @@
 - 2026-09-10 — platform_super_admin support access is GET-only `/api/v1/support/orgs/:orgId` via `requireSupportAccess` (role AND `X-Support-Access: true`). `requireOrgContext` is unchanged. Each support read writes `audit_logs.action = support_access.org_viewed`.
 
 ### Next up
+- Go job-service, then realtime-service.
 - Frontend auth pages (login, forgot password) + protected route wrapper.
 - Section 3 module 3 — Projects + project members.
