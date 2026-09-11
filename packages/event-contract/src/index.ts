@@ -30,6 +30,11 @@ export const EventName = {
    * Redact payload.inviteToken before logging.
    */
   inviteCreated: "invite_created",
+  /**
+   * Published by job-service after a due-date reminder scan.
+   * Payload has no tokens — safe to allow-list for SSE later.
+   */
+  dueDateReminder: "due_date_reminder",
 } as const;
 
 export type EventNameValue = (typeof EventName)[keyof typeof EventName];
@@ -72,5 +77,23 @@ export type InviteCreatedV1 = {
     inviteToken: string;
     expiresAt: string;
     invitedByUserId: string;
+  };
+};
+
+export type DueDateReminderKind = "due_tomorrow" | "due_today" | "overdue";
+
+export type DueDateReminderV1 = {
+  name: typeof EventName.dueDateReminder;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    taskId: string;
+    orgId: string;
+    assigneeUserId: string;
+    email: string;
+    /** Calendar DATE as YYYY-MM-DD, not an instant. */
+    dueDate: string;
+    kind: DueDateReminderKind;
+    timezone: string;
   };
 };

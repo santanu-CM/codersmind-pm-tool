@@ -25,7 +25,7 @@
 - [ ] Time tracking
 - [ ] Reporting (5 fixed reports)
 - [x] Go: notification-service
-- [ ] Go: job-service
+- [x] Go: job-service
 - [ ] Go: realtime-service
 - [ ] Frontend real-time integration (SSE)
 - [ ] Frontend UTC->local timezone conversion verified
@@ -42,9 +42,9 @@
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
 - Section 7 encryption inventory still pending except the documented [email-plaintext exception](DECISIONS.md).
-- Go-owned tables (`notification_deliveries`, `job_runs`) are not in this Prisma schema.
+- Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Go job-service, then realtime-service.
+- Go realtime-service.
 - Frontend auth pages (login, forgot password) + protected route wrapper.
 - Section 3 module 3 — Projects + project members.

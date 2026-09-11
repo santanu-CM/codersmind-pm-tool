@@ -1,0 +1,126 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/codersmind/job-service/internal/jobs/duedate"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Store struct {
+	Pool *pgxpool.Pool
+}
+
+func (s Store) ReclaimStale(ctx context.Context, jobName string, olderThan time.Duration) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE job_runs
+		SET status = 'failed',
+		    error = 'stale_running',
+		    finished_at = now(),
+		    updated_at = now()
+		WHERE job_name = $1
+		  AND status = 'running'
+		  AND started_at < now() - make_interval(secs => $2)
+	`, jobName, int(olderThan.Seconds()))
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (s Store) TryStartRun(ctx context.Context, jobName string) (id string, started bool, err error) {
+	err = s.Pool.QueryRow(ctx, `
+		INSERT INTO job_runs (job_name, started_at, status)
+		VALUES ($1, now(), 'running')
+		RETURNING id::text
+	`, jobName).Scan(&id)
+	if err == nil {
+		return id, true, nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return "", false, nil
+	}
+	return "", false, err
+}
+
+func (s Store) FinishRun(ctx context.Context, id, status, errMsg string) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE job_runs
+		SET status = $2,
+		    error = NULLIF($3, ''),
+		    finished_at = now(),
+		    updated_at = now()
+		WHERE id = $1::uuid
+	`, id, status, errMsg)
+	return err
+}
+
+func (s Store) TryRecord(ctx context.Context, key duedate.SendKey) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		INSERT INTO due_date_reminder_sends (org_id, task_id, due_date, kind)
+		VALUES ($1::uuid, $2::uuid, $3::date, $4)
+		ON CONFLICT (task_id, due_date, kind) DO NOTHING
+	`, key.OrgID, key.TaskID, key.DueDate.Format("2006-01-02"), string(key.Kind))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (s Store) ListDueCandidates(ctx context.Context, nowUTC time.Time) ([]duedate.Candidate, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT t.id::text,
+		       t.org_id::text,
+		       t.assignee_user_id::text,
+		       u.email,
+		       u.timezone,
+		       t.due_date
+		FROM tasks t
+		JOIN users u ON u.id = t.assignee_user_id
+		WHERE t.deleted_at IS NULL
+		  AND t.completed_at IS NULL
+		  AND t.assignee_user_id IS NOT NULL
+		  AND t.due_date IS NOT NULL
+		  AND t.due_date <= (($1 AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'UTC'))::date + INTERVAL '1 day')
+	`, nowUTC.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []duedate.Candidate
+	for rows.Next() {
+		var c duedate.Candidate
+		if err := rows.Scan(&c.TaskID, &c.OrgID, &c.AssigneeUserID, &c.Email, &c.Timezone, &c.DueDate); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return pool, nil
+}
+
+func IsNoRows(err error) bool {
+	return errors.Is(err, pgx.ErrNoRows)
+}

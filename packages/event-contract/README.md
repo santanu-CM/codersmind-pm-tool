@@ -28,6 +28,16 @@ single-use token (hashed at rest in Postgres).
 
 **NEVER broadcast via realtime-service.** Do not log `resetToken`.
 
+## due_date_reminder (v1)
+
+Published by job-service when a task's calendar `due_date` is tomorrow,
+today, or overdue in the **assignee's** IANA timezone (`users.timezone`).
+`dueDate` is `YYYY-MM-DD` (a DATE, not a timestamptz). Unassigned tasks
+are skipped. No tokens in the payload.
+
+May be allow-listed for realtime-service later. notification-service does
+not email this type yet.
+
 ## invite_created (v1)
 
 Published by the Node API after an invite token is persisted (platform first-admin

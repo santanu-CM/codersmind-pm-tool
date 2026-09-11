@@ -155,9 +155,17 @@ docker compose --profile go up -d --build notification-service
 
 Then request a password reset against the host API and open http://localhost:8025. See `services/notification-service/README.md`.
 
+Job-service (due-date reminders + file-cleanup stub):
+
+```bash
+docker compose --profile go up -d --build job-service
+```
+
+Metrics: http://localhost:8082/metrics. See `services/job-service/README.md`.
+
 Not in this repo yet:
 
-- React app, job-service, or realtime-service source
+- React app or realtime-service source
 - GitHub Actions CI/CD (Section 6)
 - Real Cloudflare R2 or Google Workspace SMTP credentials
 
