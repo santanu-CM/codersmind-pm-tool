@@ -2,7 +2,7 @@
 
 ### Done
 - [x] GitHub repo created, dev + production branches, .gitignore, README
-- [ ] Brand/design system finalized (typeface + palette confirmed) & Tailwind theme set up
+- [x] Brand/design system finalized (typeface + palette confirmed) & Tailwind theme set up
 - [ ] Local docker-compose stack running (full pipeline mirrored locally)
 - [x] Schema designed & migrated (UTC timestamptz confirmed on all tables)
 - [ ] Field encryption/hashing inventory approved
@@ -10,10 +10,10 @@
 - [x] Tenant isolation test suite passing (Section 3d)
 - [ ] CSV import pipeline built (Section 3e)
 - [ ] Global search (Postgres full-text + pg_trgm) built (Section 3f)
-- [ ] i18n foundation in place (react-i18next wired, backend error codes) (Section 3g)
+- [x] i18n foundation in place (react-i18next wired, backend error codes) (Section 3g)
 - [x] Event contract defined (Node <-> Go)
 - [ ] Scale architecture note + load test plan approved
-- [ ] Auth module (backend + frontend)
+- [x] Auth module (backend + frontend)
 - [ ] Projects module
 - [ ] Tasks/subtasks module
 - [ ] Kanban board
@@ -36,7 +36,7 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- Section 3.1 backend Auth is complete. Frontend auth pages still pending.
+- Section 4 steps 0–1: design system + auth pages are in `apps/web`. App shell is next.
 - Section 3.2 backend orgs/invites/support-access + tenant-isolation suite is complete.
 - Go realtime-service implemented (ticket + SSE); frontend EventSource wiring still pending.
 
@@ -46,5 +46,5 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Frontend auth pages (login, forgot password) + protected route wrapper.
+- Section 4 step 2 — App shell (nav, org/project switcher, global search).
 - Section 3 module 3 — Projects + project members.

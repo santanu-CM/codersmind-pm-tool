@@ -22,7 +22,7 @@ This repo is a **monorepo**: Node API, React frontend, Go services, and Docker/i
 
 ```
 apps/api                     Fastify API (Prisma + auth module; invite-accept not built)
-apps/web                     React frontend (not built yet)
+apps/web                     React frontend (Vite + Tailwind; auth pages)
 services/notification-service
 services/job-service
 services/realtime-service
@@ -127,6 +127,18 @@ Go is **not** required yet.
 
    Auth tests: `npm test` in `apps/api`.
 
+7. Start the frontend (from `apps/web`):
+
+   ```bash
+   npm install
+   npm run dev
+   ```
+
+   http://localhost:5173 — Vite proxies `/api` to the host API on port 3000.
+   Sign in with a seed account (e.g. `admin-a@acme.example` / `DevPassword123!`).
+   There is no public register page. Invite links use `/invite/accept?token=...`.
+   Password reset links use `/reset-password?token=...`.
+
 Stop Compose:
 
 ```bash
@@ -179,7 +191,7 @@ Metrics: http://localhost:8083/metrics.
 
 Not in this repo yet:
 
-- React app
+- App shell, projects, and remaining Section 4 screens
 - GitHub Actions CI/CD (Section 6)
 - Real Cloudflare R2 or Google Workspace SMTP credentials
 

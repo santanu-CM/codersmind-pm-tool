@@ -1,0 +1,54 @@
+export type ApiErrorBody = {
+  code: string;
+  message?: string;
+};
+
+export type Envelope<T> = {
+  success: boolean;
+  data: T | null;
+  error: ApiErrorBody | null;
+};
+
+export class ApiError extends Error {
+  constructor(
+    public readonly code: string,
+    public readonly status: number,
+  ) {
+    super(code);
+    this.name = "ApiError";
+  }
+}
+
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  accessToken?: string | null;
+};
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (options.accessToken) {
+    headers.Authorization = `Bearer ${options.accessToken}`;
+  }
+
+  const response = await fetch(path, {
+    method: options.method ?? "GET",
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+
+  let payload: Envelope<T> | null = null;
+  try {
+    payload = (await response.json()) as Envelope<T>;
+  } catch {
+    throw new ApiError("INTERNAL_ERROR", response.status);
+  }
+
+  if (!response.ok || !payload.success || payload.data === null) {
+    throw new ApiError(payload.error?.code ?? "INTERNAL_ERROR", response.status);
+  }
+
+  return payload.data;
+}

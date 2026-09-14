@@ -1,0 +1,25 @@
+{
+  "appName": "CodersMind PM Tool",
+  "loading": "Loading…",
+  "signedInAs": "Signed in as {{name}}",
+  "signOut": "Sign out",
+  "homePlaceholder": "You are signed in. Project views come in the next frontend step.",
+  "errors": {
+    "GENERIC": "Something went wrong. Try again.",
+    "AUTH_INVALID_CREDENTIALS": "Email or password is incorrect.",
+    "AUTH_REFRESH_EXPIRED": "Your session has expired. Sign in again.",
+    "AUTH_REFRESH_REVOKED": "Your session is no longer valid. Sign in again.",
+    "AUTH_RESET_TOKEN_INVALID": "This reset link is invalid or has expired.",
+    "AUTH_RESET_TOKEN_USED": "This reset link has already been used.",
+    "AUTH_UNAUTHORIZED": "You need to sign in.",
+    "AUTH_FORBIDDEN": "You do not have permission to do that.",
+    "INVITE_TOKEN_INVALID": "This invite link is invalid.",
+    "INVITE_EXPIRED": "This invite has expired.",
+    "INVITE_REVOKED": "This invite has been revoked.",
+    "INVITE_ALREADY_ACCEPTED": "This invite has already been accepted.",
+    "ORG_MEMBER_EXISTS": "You are already a member of this organization.",
+    "VALIDATION_ERROR": "Check the form and try again.",
+    "RATE_LIMITED": "Too many attempts. Wait a minute and try again.",
+    "INTERNAL_ERROR": "Something went wrong. Try again."
+  }
+}
