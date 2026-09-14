@@ -1,0 +1,28 @@
+{
+  "title": "Board",
+  "loading": "Loading the board…",
+  "loadError": "The board could not be loaded.",
+  "noProjectTitle": "No project selected",
+  "noProjectBody": "Choose a project in the switcher to open its board.",
+  "noListsTitle": "No columns yet",
+  "noListsBody": "This project does not have any task lists yet.",
+  "emptyColumn": "No tasks in this column.",
+  "addTask": "Add task",
+  "addTaskPlaceholder": "Task title",
+  "addTaskSubmit": "Add",
+  "addTaskCancel": "Cancel",
+  "priority": {
+    "none": "No priority",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "urgent": "Urgent"
+  },
+  "unassigned": "Unassigned",
+  "dueDate": "Due {{date}}",
+  "errors": {
+    "moveFailed": "Couldn't move that task. Try again.",
+    "moveForbidden": "You can view this board, but you cannot move tasks.",
+    "createFailed": "Couldn't add that task. Try again."
+  }
+}

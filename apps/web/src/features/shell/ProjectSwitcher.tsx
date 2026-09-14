@@ -1,11 +1,15 @@
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useProject } from "./ProjectContext";
 import { useDismiss } from "./useDismiss";
 
 export function ProjectSwitcher() {
   const { t } = useTranslation("common");
+  const navigate = useNavigate();
+  const location = useLocation();
   const { ready, projects, current, setProjectId } = useProject();
+  const onBoard = location.pathname.endsWith("/board");
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -43,6 +47,9 @@ export function ProjectSwitcher() {
                   }`}
                   onClick={() => {
                     setProjectId(project.id);
+                    if (onBoard) {
+                      navigate(`/projects/${project.id}/board`);
+                    }
                     setOpen(false);
                   }}
                 >

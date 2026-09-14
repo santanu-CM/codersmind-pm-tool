@@ -15,6 +15,7 @@ import { listOrgProjects, type Project } from "./api";
 
 type ProjectContextValue = {
   ready: boolean;
+  projectsResolved: boolean;
   projects: Project[];
   projectId: string | null;
   current: Project | null;
@@ -75,6 +76,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       ready: !orgId || query.isSuccess || query.isError,
+      projectsResolved: Boolean(orgId) && (query.isSuccess || query.isError),
       projects,
       projectId,
       current,

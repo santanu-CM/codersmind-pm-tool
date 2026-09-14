@@ -45,6 +45,9 @@
     "ORG_ACCESS_DENIED": "You are not a member of this organization.",
     "ORG_NOT_FOUND": "That organization could not be found.",
     "ORG_ID_MISMATCH": "Organization does not match your session.",
+    "PROJECT_NOT_FOUND": "That project could not be found.",
+    "TASK_NOT_FOUND": "That task could not be found.",
+    "TASK_LIST_NOT_FOUND": "That column could not be found.",
     "VALIDATION_ERROR": "Check the form and try again.",
     "RATE_LIMITED": "Too many attempts. Wait a minute and try again.",
     "INTERNAL_ERROR": "Something went wrong. Try again."

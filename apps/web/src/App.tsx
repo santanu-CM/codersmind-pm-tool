@@ -4,6 +4,7 @@ import { GuestRoute, ProtectedRoute } from "./features/auth/ProtectedRoute";
 import { InviteAcceptPage } from "./features/auth/InviteAcceptPage";
 import { LoginPage } from "./features/auth/LoginPage";
 import { ResetPasswordPage } from "./features/auth/ResetPasswordPage";
+import { BoardPage } from "./features/board/BoardPage";
 import { AppShell } from "./features/shell/AppShell";
 import { HomePage } from "./features/shell/HomePage";
 
@@ -19,6 +20,7 @@ export function App() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppShell />}>
           <Route path="/" element={<HomePage />} />
+          <Route path="/projects/:projectId/board" element={<BoardPage />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
