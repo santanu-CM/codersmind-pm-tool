@@ -33,6 +33,7 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+codersmind_pm_tool.code-workspace
 
 # Logs
 *.log
