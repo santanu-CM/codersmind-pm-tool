@@ -119,3 +119,65 @@ func TestSMTPRetryThenSucceeds(t *testing.T) {
 		t.Fatalf("calls=%d want 3", sender.calls)
 	}
 }
+
+func TestDropsPasswordResetMissingEmailLoudly(t *testing.T) {
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	raw := `{"name":"password_reset_requested","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"org-1","resetToken":"tok"}}`
+	if err := h.Handle([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 0 {
+		t.Fatalf("unexpected send calls=%d", sender.calls)
+	}
+	if h.Metrics.Failed.Load() != 1 {
+		t.Fatalf("failed=%d", h.Metrics.Failed.Load())
+	}
+	logs := buf.String()
+	if !strings.Contains(logs, `"level":"ERROR"`) || !strings.Contains(logs, `"reason":"missing_email"`) {
+		t.Fatalf("expected ERROR missing_email log, got %s", logs)
+	}
+}
+
+func TestDropsInviteMissingEmailLoudly(t *testing.T) {
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	raw := `{"name":"invite_created","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"org-1","inviteToken":"tok"}}`
+	if err := h.Handle([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 0 {
+		t.Fatalf("unexpected send calls=%d", sender.calls)
+	}
+	if h.Metrics.Failed.Load() != 1 {
+		t.Fatalf("failed=%d", h.Metrics.Failed.Load())
+	}
+	logs := buf.String()
+	if !strings.Contains(logs, `"level":"ERROR"`) || !strings.Contains(logs, `"reason":"missing_email"`) {
+		t.Fatalf("expected ERROR missing_email log, got %s", logs)
+	}
+}
+
+func TestAcksInvalidJSONLoudly(t *testing.T) {
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	if err := h.Handle([]byte(`{name:due_date_reminder,payload:{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 0 {
+		t.Fatalf("unexpected send calls=%d", sender.calls)
+	}
+	if h.Metrics.Failed.Load() != 1 {
+		t.Fatalf("failed=%d", h.Metrics.Failed.Load())
+	}
+	logs := buf.String()
+	if !strings.Contains(logs, `"level":"ERROR"`) || !strings.Contains(logs, `"reason":"malformed_json"`) {
+		t.Fatalf("expected ERROR malformed_json log, got %s", logs)
+	}
+}

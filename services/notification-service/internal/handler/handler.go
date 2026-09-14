@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -55,7 +54,10 @@ type Handler struct {
 func (h Handler) Handle(raw []byte) error {
 	var env Envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
-		return fmt.Errorf("decode event: %w", err)
+		// Permanent: poison JSON will never become valid. Return nil so the consumer ACKs.
+		h.Metrics.Failed.Add(1)
+		slog.Error("event_dropped", "reason", "malformed_json", "err", err.Error())
+		return nil
 	}
 	h.Metrics.Processed.Add(1)
 
@@ -74,7 +76,14 @@ func (h Handler) Handle(raw []byte) error {
 func (h Handler) handlePasswordReset(raw json.RawMessage) error {
 	var payload passwordResetPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return fmt.Errorf("decode password_reset payload: %w", err)
+		h.Metrics.Failed.Add(1)
+		slog.Error("event_dropped", "name", "password_reset_requested", "reason", "malformed_payload", "err", err.Error())
+		return nil
+	}
+	if strings.TrimSpace(payload.Email) == "" {
+		h.Metrics.Failed.Add(1)
+		slog.Error("event_dropped", "name", "password_reset_requested", "reason", "missing_email", "userId", payload.UserID)
+		return nil
 	}
 	rendered, err := templates.RenderPasswordReset(h.Templates, templates.PasswordResetData{
 		ResetURL:  h.link("/reset-password", payload.ResetToken),
@@ -96,7 +105,14 @@ func (h Handler) handlePasswordReset(raw json.RawMessage) error {
 func (h Handler) handleInviteCreated(raw json.RawMessage) error {
 	var payload inviteCreatedPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return fmt.Errorf("decode invite_created payload: %w", err)
+		h.Metrics.Failed.Add(1)
+		slog.Error("event_dropped", "name", "invite_created", "reason", "malformed_payload", "err", err.Error())
+		return nil
+	}
+	if strings.TrimSpace(payload.Email) == "" {
+		h.Metrics.Failed.Add(1)
+		slog.Error("event_dropped", "name", "invite_created", "reason", "missing_email", "inviteId", payload.InviteID, "orgId", payload.OrgID)
+		return nil
 	}
 	rendered, err := templates.RenderInviteCreated(h.Templates, templates.InviteCreatedData{
 		OrgName:   payload.OrgName,
