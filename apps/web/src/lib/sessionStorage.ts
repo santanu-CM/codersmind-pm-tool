@@ -1,5 +1,6 @@
 const REFRESH_KEY = "cm.pm.refreshToken";
 const USER_KEY = "cm.pm.sessionUser";
+const ORG_KEY = "cm.pm.orgId";
 
 export type SessionUser = {
   id: string;
@@ -42,7 +43,20 @@ export function clearSessionUser(): void {
   sessionStorage.removeItem(USER_KEY);
 }
 
+export function readOrgId(): string | null {
+  return sessionStorage.getItem(ORG_KEY);
+}
+
+export function writeOrgId(orgId: string): void {
+  sessionStorage.setItem(ORG_KEY, orgId);
+}
+
+export function clearOrgId(): void {
+  sessionStorage.removeItem(ORG_KEY);
+}
+
 export function clearSession(): void {
   clearRefreshToken();
   clearSessionUser();
+  clearOrgId();
 }

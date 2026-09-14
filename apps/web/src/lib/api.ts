@@ -1,3 +1,5 @@
+import { readOrgId } from "./sessionStorage";
+
 export type ApiErrorBody = {
   code: string;
   message?: string;
@@ -23,6 +25,7 @@ type RequestOptions = {
   method?: string;
   body?: unknown;
   accessToken?: string | null;
+  orgId?: string | null;
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -31,6 +34,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   };
   if (options.accessToken) {
     headers.Authorization = `Bearer ${options.accessToken}`;
+  }
+  const orgId = options.orgId === undefined ? readOrgId() : options.orgId;
+  if (orgId) {
+    headers["X-Org-Id"] = orgId;
   }
 
   const response = await fetch(path, {

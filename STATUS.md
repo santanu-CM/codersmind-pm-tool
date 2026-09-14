@@ -36,7 +36,7 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- Section 4 steps 0–1: design system + auth pages are in `apps/web`. App shell is next.
+- Section 4 step 2: app shell (top bar + sidebar, org switcher, search stub) is in `apps/web`.
 - Section 3.2 backend orgs/invites/support-access + tenant-isolation suite is complete.
 - Go realtime-service implemented (ticket + SSE); frontend EventSource wiring still pending.
 
@@ -46,5 +46,5 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Section 4 step 2 — App shell (nav, org/project switcher, global search).
+- Section 4 step 3 — Project list + create/edit project (after backend projects module).
 - Section 3 module 3 — Projects + project members.
