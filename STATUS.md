@@ -1,4 +1,4 @@
-## Current Status — 2026-09-11
+## Current Status — 2026-09-14
 
 ### Done
 - [x] GitHub repo created, dev + production branches, .gitignore, README
@@ -14,7 +14,7 @@
 - [x] Event contract defined (Node <-> Go)
 - [ ] Scale architecture note + load test plan approved
 - [x] Auth module (backend + frontend)
-- [ ] Projects module
+- [x] Projects module
 - [ ] Tasks/subtasks module
 - [ ] Kanban board
 - [ ] Table view
@@ -37,7 +37,7 @@
 
 ### In progress
 - Section 4 step 2: app shell (top bar + sidebar, org switcher, search stub) is in `apps/web`.
-- Section 3.2 backend orgs/invites/support-access + tenant-isolation suite is complete.
+- Section 3 module 3: backend projects + project members is complete (visibility/PATCH/auth-source in [DECISIONS.md](DECISIONS.md)).
 - Go realtime-service implemented (ticket + SSE); frontend EventSource wiring still pending.
 
 ### Blocked / open questions
@@ -46,5 +46,4 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Section 4 step 3 — Project list + create/edit project (after backend projects module).
-- Section 3 module 3 — Projects + project members.
+- Section 4 step 3 — Project list + create/edit project.

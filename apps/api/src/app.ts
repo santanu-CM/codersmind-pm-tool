@@ -13,6 +13,9 @@ import { createPrismaOrgRepository } from "./modules/orgs/orgs.repository.js";
 import { registerOrgRoutes } from "./modules/orgs/orgs.routes.js";
 import { registerRealtimeRoutes } from "./modules/realtime/realtime.routes.js";
 import { OrgService } from "./modules/orgs/orgs.service.js";
+import { createPrismaProjectsRepository } from "./modules/projects/projects.repository.js";
+import { registerProjectRoutes } from "./modules/projects/projects.routes.js";
+import { ProjectsService } from "./modules/projects/projects.service.js";
 import { createAuthGuards } from "./plugins/auth-guards.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
 import { registerRateLimit } from "./plugins/rate-limit.js";
@@ -38,6 +41,7 @@ export async function buildApp(config: AppConfig) {
   const jwt = createJwtSigner(config.jwtSecret, config.jwtExpiresIn, config.sseTicketExpiresIn);
   const authRepo = createPrismaAuthRepository(prisma);
   const orgRepo = createPrismaOrgRepository(prisma);
+  const projectsRepo = createPrismaProjectsRepository(prisma);
 
   const authService = new AuthService(
     authRepo,
@@ -55,11 +59,13 @@ export async function buildApp(config: AppConfig) {
     systemTokenGenerator,
     config,
   );
+  const projectsService = new ProjectsService(projectsRepo);
 
   const guards = createAuthGuards({ jwt, authRepo, orgRepo });
 
   await registerAuthRoutes(app, authService);
   await registerOrgRoutes(app, orgService, guards);
+  await registerProjectRoutes(app, projectsService, guards);
   await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
 
   return app;
