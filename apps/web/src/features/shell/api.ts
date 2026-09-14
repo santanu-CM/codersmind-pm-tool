@@ -12,3 +12,19 @@ export function listMyOrgs(accessToken: string) {
     (data) => data.organizations,
   );
 }
+
+export type Project = {
+  id: string;
+  orgId: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function listOrgProjects(accessToken: string, orgId: string) {
+  return apiRequest<{ projects: Project[] }>(`/api/v1/orgs/${orgId}/projects`, {
+    accessToken,
+    orgId,
+  }).then((data) => data.projects);
+}

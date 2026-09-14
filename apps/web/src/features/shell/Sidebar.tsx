@@ -1,10 +1,12 @@
 import { NavLink } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { useProject } from "./ProjectContext";
 
 const placeholders = ["navBoard", "navTable", "navGantt", "navFiles", "navReports"] as const;
 
 export function Sidebar() {
   const { t } = useTranslation("common");
+  const { projects, current, setProjectId } = useProject();
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-neutral-200 bg-white py-3">
@@ -21,16 +23,43 @@ export function Sidebar() {
       >
         {t("navHome")}
       </NavLink>
-      {placeholders.map((key) => (
-        <span
-          key={key}
-          aria-disabled="true"
-          title={t("comingSoon")}
-          className="cursor-not-allowed border-l-2 border-transparent px-4 py-2 text-body text-neutral-500"
-        >
-          {t(key)}
-        </span>
-      ))}
+      {projects.length > 0 ? (
+        <div className="mt-3">
+          <p className="px-4 pb-1 text-caption font-medium uppercase tracking-wide text-neutral-500">
+            {t("projectSwitcherLabel")}
+          </p>
+          {projects.map((project) => {
+            const selected = project.id === current?.id;
+            return (
+              <button
+                key={project.id}
+                type="button"
+                aria-current={selected ? "true" : undefined}
+                className={`block w-full border-l-2 px-4 py-2 text-left text-body ${
+                  selected
+                    ? "border-brand-500 font-medium text-brand-500"
+                    : "border-transparent text-neutral-700 hover:bg-neutral-50"
+                }`}
+                onClick={() => setProjectId(project.id)}
+              >
+                {project.name}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      <div className="mt-3">
+        {placeholders.map((key) => (
+          <span
+            key={key}
+            aria-disabled="true"
+            title={t("comingSoon")}
+            className="block cursor-not-allowed border-l-2 border-transparent px-4 py-2 text-body text-neutral-500"
+          >
+            {t(key)}
+          </span>
+        ))}
+      </div>
     </aside>
   );
 }

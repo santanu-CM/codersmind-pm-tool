@@ -13,6 +13,7 @@
   "orgSwitcherLabel": "Organization",
   "orgSwitcherPlaceholder": "Select organization",
   "projectSwitcherLabel": "Project",
+  "projectSwitcherPlaceholder": "Select project",
   "projectSwitcherUnavailable": "No projects yet",
   "searchPlaceholder": "Search tasks, projects, people",
   "searchTasks": "Tasks",

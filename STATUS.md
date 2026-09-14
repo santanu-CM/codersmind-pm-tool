@@ -36,7 +36,7 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- Section 4 step 2: app shell (top bar + sidebar, org switcher, search stub) is in `apps/web`.
+- Section 4 step 2: app shell (top bar + sidebar, org switcher, project switcher wired to `GET /api/v1/orgs/:orgId/projects`, search stub) is in `apps/web`.
 - Section 3 module 3: backend projects + project members is complete (visibility/PATCH/auth-source in [DECISIONS.md](DECISIONS.md)).
 - Go realtime-service implemented (ticket + SSE); frontend EventSource wiring still pending.
 
