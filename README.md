@@ -27,6 +27,7 @@ services/notification-service
 services/job-service
 services/realtime-service
 packages/event-contract      Shared Node/Go event schema (Section 3a)
+packages/redisutil           Shared Go Redis startup ping/retry used by all Go services
 infra/                       Nginx + observability configs (later)
 docker-compose.yml           Local stack skeleton
 ```

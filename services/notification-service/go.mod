@@ -2,7 +2,12 @@ module github.com/codersmind/notification-service
 
 go 1.22
 
-require github.com/redis/go-redis/v9 v9.7.3
+require (
+	github.com/codersmind/redisutil v0.0.0
+	github.com/redis/go-redis/v9 v9.7.3
+)
+
+replace github.com/codersmind/redisutil => ../../packages/redisutil
 
 require (
 	github.com/cespare/xxhash/v2 v2.2.0 // indirect

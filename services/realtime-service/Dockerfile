@@ -1,7 +1,9 @@
 FROM golang:1.22-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 TZ=UTC
-COPY services/realtime-service/go.mod services/realtime-service/go.sum ./
+COPY packages/redisutil ./packages/redisutil
+COPY services/realtime-service/go.mod services/realtime-service/go.sum ./services/realtime-service/
+WORKDIR /src/services/realtime-service
 RUN go mod download
 COPY services/realtime-service/ ./
 RUN go build -o /realtime ./cmd/realtime

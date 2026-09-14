@@ -3,10 +3,13 @@ module github.com/codersmind/job-service
 go 1.22
 
 require (
+	github.com/codersmind/redisutil v0.0.0
 	github.com/jackc/pgx/v5 v5.7.2
 	github.com/redis/go-redis/v9 v9.7.3
 	github.com/robfig/cron/v3 v3.0.1
 )
+
+replace github.com/codersmind/redisutil => ../../packages/redisutil
 
 require (
 	github.com/cespare/xxhash/v2 v2.2.0 // indirect

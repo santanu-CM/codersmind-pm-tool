@@ -90,7 +90,9 @@ services:
   # docker compose --profile go up -d --build notification-service
   notification-service:
     profiles: ["go"]
-    build: ./services/notification-service
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
     image: codersmind/pm-tool-notification:local
     container_name: cm-pm-notification
     restart: unless-stopped
@@ -116,7 +118,9 @@ services:
 
   job-service:
     profiles: ["go"]
-    build: ./services/job-service
+    build:
+      context: .
+      dockerfile: services/job-service/Dockerfile
     image: codersmind/pm-tool-job:local
     container_name: cm-pm-job
     restart: unless-stopped

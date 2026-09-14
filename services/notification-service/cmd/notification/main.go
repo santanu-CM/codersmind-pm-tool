@@ -15,6 +15,7 @@ import (
 	"github.com/codersmind/notification-service/internal/mailer"
 	"github.com/codersmind/notification-service/internal/metrics"
 	"github.com/codersmind/notification-service/internal/templates"
+	"github.com/codersmind/redisutil"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -41,7 +42,7 @@ func main() {
 	rdb := redis.NewClient(opt)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := pingRedis(ctx, rdb); err != nil {
+	if err := redisutil.Ping(ctx, rdb); err != nil {
 		slog.Error("redis_ping_failed", "err", err.Error())
 		os.Exit(1)
 	}
@@ -96,28 +97,4 @@ func main() {
 	_ = server.Shutdown(shutdownCtx)
 	_ = rdb.Close()
 	slog.Info("notification_service_stopped")
-}
-
-func pingRedis(ctx context.Context, rdb *redis.Client) error {
-	delay := 200 * time.Millisecond
-	var last error
-	for attempt := 1; attempt <= 8; attempt++ {
-		last = rdb.Ping(ctx).Err()
-		if last == nil {
-			if attempt > 1 {
-				slog.Info("redis_ready", "attempt", attempt)
-			}
-			return nil
-		}
-		slog.Info("redis_ping_retry", "attempt", attempt, "err", last.Error())
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
-		}
-		if delay < 2*time.Second {
-			delay *= 2
-		}
-	}
-	return last
 }

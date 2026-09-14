@@ -16,6 +16,7 @@ import (
 	"github.com/codersmind/job-service/internal/runner"
 	"github.com/codersmind/job-service/internal/store"
 	"github.com/codersmind/job-service/migrations"
+	"github.com/codersmind/redisutil"
 	"github.com/redis/go-redis/v9"
 	"github.com/robfig/cron/v3"
 )
@@ -50,7 +51,7 @@ func main() {
 		os.Exit(1)
 	}
 	rdb := redis.NewClient(opt)
-	if err := pingRedis(ctx, rdb); err != nil {
+	if err := redisutil.Ping(ctx, rdb); err != nil {
 		slog.Error("redis_ping_failed", "err", err.Error())
 		os.Exit(1)
 	}
@@ -101,28 +102,4 @@ func main() {
 	defer shutdownCancel()
 	_ = server.Shutdown(shutdownCtx)
 	slog.Info("job_service_stopped")
-}
-
-func pingRedis(ctx context.Context, rdb *redis.Client) error {
-	delay := 200 * time.Millisecond
-	var last error
-	for attempt := 1; attempt <= 8; attempt++ {
-		last = rdb.Ping(ctx).Err()
-		if last == nil {
-			if attempt > 1 {
-				slog.Info("redis_ready", "attempt", attempt)
-			}
-			return nil
-		}
-		slog.Info("redis_ping_retry", "attempt", attempt, "err", last.Error())
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
-		}
-		if delay < 2*time.Second {
-			delay *= 2
-		}
-	}
-	return last
 }
