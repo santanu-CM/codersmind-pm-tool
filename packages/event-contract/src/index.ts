@@ -15,6 +15,11 @@
  * Loki — never log the full event JSON for those types (Section 7).
  */
 
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const neverBroadcastJson = require("../never-broadcast.json") as string[];
+
 export const EVENT_STREAM = "pm.events";
 
 export const EventName = {
@@ -35,15 +40,15 @@ export const EventName = {
    * Payload has no tokens — safe to allow-list for SSE later.
    */
   dueDateReminder: "due_date_reminder",
+  taskAssigned: "task_assigned",
+  taskUpdated: "task_updated",
+  commentAdded: "comment_added",
 } as const;
 
 export type EventNameValue = (typeof EventName)[keyof typeof EventName];
 
-/** Sensitive events: never SSE-broadcast; redact tokens before logging. */
-export const NEVER_BROADCAST_TO_REALTIME: readonly EventNameValue[] = [
-  EventName.passwordResetRequested,
-  EventName.inviteCreated,
-];
+/** Sensitive events: never SSE-broadcast; redact tokens before logging. Source: never-broadcast.json */
+export const NEVER_BROADCAST_TO_REALTIME: readonly string[] = neverBroadcastJson;
 
 export function isRealtimeBroadcastForbidden(name: string): boolean {
   return (NEVER_BROADCAST_TO_REALTIME as readonly string[]).includes(name);

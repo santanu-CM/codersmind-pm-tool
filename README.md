@@ -145,7 +145,7 @@ Do not commit directly to `production`. Do not commit `.env` files.
 
 ## What is not built yet
 
-The Compose file includes **stubs** (Compose profiles) for the API, remaining Go services, Nginx, PgBouncer, and the observability stack. They do not start with a plain `docker compose up -d`.
+The Compose file includes **stubs** (Compose profiles) for the API, Nginx, PgBouncer, and the observability stack. They do not start with a plain `docker compose up -d`.
 
 Notification-service (Mailpit only, not Workspace SMTP):
 
@@ -163,9 +163,22 @@ docker compose --profile go up -d --build job-service
 
 Metrics: http://localhost:8082/metrics. See `services/job-service/README.md`.
 
+Realtime-service (SSE; ticket from the host API):
+
+```bash
+docker compose --profile go up -d --build realtime-service
+```
+
+1. `POST /api/v1/realtime/ticket` with an access JWT (org context required).
+2. `GET http://localhost:8083/events?ticket=<sse-jwt>`.
+
+Frontend must re-request a ticket and open a new EventSource on error — native reconnect retries the same expired ticket. See `services/realtime-service/README.md` and PROJECT.md Section 4 step 9.
+
+Metrics: http://localhost:8083/metrics.
+
 Not in this repo yet:
 
-- React app or realtime-service source
+- React app
 - GitHub Actions CI/CD (Section 6)
 - Real Cloudflare R2 or Google Workspace SMTP credentials
 

@@ -138,14 +138,25 @@ services:
     networks:
       - pm-tool
 
+  # docker compose --profile go up -d --build realtime-service
   realtime-service:
     profiles: ["go"]
+    build:
+      context: .
+      dockerfile: services/realtime-service/Dockerfile
     image: codersmind/pm-tool-realtime:local
-    # build: ./services/realtime-service
     container_name: cm-pm-realtime
     restart: unless-stopped
     environment:
       TZ: UTC
+      REDIS_URL: redis://redis:6379
+      EVENT_STREAM: pm.events
+      REALTIME_GROUP: realtime-service
+      JWT_SECRET: ${JWT_SECRET:-replace-me-before-running-api}
+      NEVER_BROADCAST_FILE: /app/never-broadcast.json
+      REALTIME_METRICS_PORT: "8083"
+    ports:
+      - "${REALTIME_METRICS_PORT:-8083}:8083"
     depends_on:
       redis:
         condition: service_healthy

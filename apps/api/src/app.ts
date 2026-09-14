@@ -11,6 +11,7 @@ import { AuthService } from "./modules/auth/auth.service.js";
 import { createRedisOrgEventPublisher } from "./modules/orgs/orgs.events.js";
 import { createPrismaOrgRepository } from "./modules/orgs/orgs.repository.js";
 import { registerOrgRoutes } from "./modules/orgs/orgs.routes.js";
+import { registerRealtimeRoutes } from "./modules/realtime/realtime.routes.js";
 import { OrgService } from "./modules/orgs/orgs.service.js";
 import { createAuthGuards } from "./plugins/auth-guards.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
@@ -34,7 +35,7 @@ export async function buildApp(config: AppConfig) {
     }
   });
 
-  const jwt = createJwtSigner(config.jwtSecret, config.jwtExpiresIn);
+  const jwt = createJwtSigner(config.jwtSecret, config.jwtExpiresIn, config.sseTicketExpiresIn);
   const authRepo = createPrismaAuthRepository(prisma);
   const orgRepo = createPrismaOrgRepository(prisma);
 
@@ -59,6 +60,7 @@ export async function buildApp(config: AppConfig) {
 
   await registerAuthRoutes(app, authService);
   await registerOrgRoutes(app, orgService, guards);
+  await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
 
   return app;
 }

@@ -26,7 +26,7 @@
 - [ ] Reporting (5 fixed reports)
 - [x] Go: notification-service
 - [x] Go: job-service
-- [ ] Go: realtime-service
+- [x] Go: realtime-service
 - [ ] Frontend real-time integration (SSE)
 - [ ] Frontend UTC->local timezone conversion verified
 - [ ] Docker/infra setup (incl. Go services, TZ=UTC on all containers)
@@ -38,6 +38,7 @@
 ### In progress
 - Section 3.1 backend Auth is complete. Frontend auth pages still pending.
 - Section 3.2 backend orgs/invites/support-access + tenant-isolation suite is complete.
+- Go realtime-service implemented (ticket + SSE); frontend EventSource wiring still pending.
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -45,6 +46,5 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Go realtime-service.
 - Frontend auth pages (login, forgot password) + protected route wrapper.
 - Section 3 module 3 — Projects + project members.

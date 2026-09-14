@@ -35,8 +35,8 @@ today, or overdue in the **assignee's** IANA timezone (`users.timezone`).
 `dueDate` is `YYYY-MM-DD` (a DATE, not a timestamptz). Unassigned tasks
 are skipped. No tokens in the payload.
 
-May be allow-listed for realtime-service later. notification-service does
-not email this type yet.
+Allow-listed for realtime-service SSE. notification-service does not email
+this type yet.
 
 ## invite_created (v1)
 

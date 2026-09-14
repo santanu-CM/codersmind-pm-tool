@@ -1020,10 +1020,16 @@ Build in this order:
    the browser's EventSource API) for live Kanban/Gantt updates, live 
    proofing comments, and in-app notification push; reconcile with React 
    Query cache on incoming events rather than fully re-fetching. 
-   EventSource handles reconnection automatically, but handle the 
-   auth-token-on-reconnect case explicitly (EventSource doesn't support 
-   custom headers natively — use a short-lived token in the URL query 
-   string or a cookie-based auth approach for the SSE endpoint).
+   IMPORTANT: the SSE connection uses a short-lived (2-minute) ticket 
+   obtained via POST /api/v1/realtime/ticket, NOT the long-lived access 
+   JWT (decided during realtime-service build — see DECISIONS.md). 
+   Native EventSource's automatic reconnect will NOT work once the ticket 
+   expires, since it just retries the same now-dead ticket in the URL and 
+   gets stuck in a 401 loop. The frontend MUST handle this explicitly: on 
+   an EventSource error/close, request a fresh ticket via that endpoint, 
+   then open a brand-new EventSource with the new ticket — do not rely on 
+   the browser's built-in reconnect behavior for this service. Same rule is 
+   documented in `services/realtime-service/README.md`.
 10. Basic dashboard (fixed report widgets from Section 5)
 11. Notifications dropdown (fed by both the real-time stream and a fallback 
     fetch-on-load for missed events)
