@@ -102,3 +102,35 @@ export type DueDateReminderV1 = {
     timezone: string;
   };
 };
+
+export type TaskAssignedV1 = {
+  name: typeof EventName.taskAssigned;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    taskId: string;
+    title: string;
+    assigneeUserId: string;
+    email: string;
+    assignedByUserId: string;
+    /** Calendar DATE as YYYY-MM-DD, or null. */
+    dueDate: string | null;
+  };
+};
+
+export type TaskUpdatedV1 = {
+  name: typeof EventName.taskUpdated;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    taskId: string;
+    taskListId: string;
+    title: string;
+    actorUserId: string;
+    change: "created" | "updated" | "moved" | "deleted";
+  };
+};

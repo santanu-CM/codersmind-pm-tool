@@ -1,0 +1,568 @@
+import { afterEach, describe, expect, it } from "vitest";
+import Fastify from "fastify";
+import type { OrgRole } from "@prisma/client";
+import { ErrorCode } from "../../errors.js";
+import type { AuthRepository, AuthUserRecord } from "../auth/auth.repository.js";
+import { createJwtSigner } from "../auth/auth.jwt.js";
+import { createAuthGuards } from "../../plugins/auth-guards.js";
+import { registerErrorHandler } from "../../plugins/error-handler.js";
+import type { OrgMemberRecord, OrgRecord, OrgRepository } from "../orgs/orgs.repository.js";
+import { noopTaskEventPublisher } from "./tasks.events.js";
+import { registerTaskRoutes } from "./tasks.routes.js";
+import { TasksService } from "./tasks.service.js";
+import type {
+  CreateTaskInput,
+  LabelRecord,
+  MemberRef,
+  MoveTaskInput,
+  ProjectRef,
+  TaskListRecord,
+  TaskRecord,
+  TasksRepository,
+  UpdateTaskInput,
+} from "./tasks.repository.js";
+import { compactMove } from "./tasks.order.js";
+
+const ORG_A = "00000000-0000-4000-8000-000000000011";
+const ORG_B = "00000000-0000-4000-8000-000000000012";
+const ADMIN_A = "00000000-0000-4000-8000-000000000002";
+const MEMBER_A = "00000000-0000-4000-8000-000000000003";
+const ADMIN_B = "00000000-0000-4000-8000-000000000004";
+const CLIENT_A = "00000000-0000-4000-8000-000000000006";
+const PROJECT_A1 = "00000000-0000-4000-8000-000000000021";
+const PROJECT_A2 = "00000000-0000-4000-8000-000000000023";
+const PROJECT_B = "00000000-0000-4000-8000-000000000022";
+const LIST_A = "00000000-0000-4000-8000-000000000031";
+const LIST_A_DONE = "00000000-0000-4000-8000-000000000032";
+const LIST_B = "00000000-0000-4000-8000-000000000033";
+const TASK_A = "00000000-0000-4000-8000-000000000041";
+const TASK_B = "00000000-0000-4000-8000-000000000042";
+const NOW = new Date("2026-09-14T12:00:00.000Z");
+
+class Store implements AuthRepository, OrgRepository, TasksRepository {
+  users: AuthUserRecord[] = [];
+  orgs: OrgRecord[] = [];
+  members: OrgMemberRecord[] = [];
+  projects: ProjectRef[] = [];
+  projectMembers: { orgId: string; projectId: string; userId: string; role: OrgRole }[] = [];
+  lists: TaskListRecord[] = [];
+  tasks: TaskRecord[] = [];
+  labels: LabelRecord[] = [];
+  seq = 80;
+
+  async findUserByEmail(email: string) {
+    return this.users.find((user) => user.email.toLowerCase() === email.toLowerCase()) ?? null;
+  }
+  async findUserById(id: string) {
+    return this.users.find((user) => user.id === id) ?? null;
+  }
+  async createRefreshToken(): Promise<void> {}
+  async findRefreshTokenByHash() {
+    return null;
+  }
+  async rotateRefreshToken(): Promise<void> {}
+  async revokeRefreshToken(): Promise<void> {}
+  async createPasswordResetToken(): Promise<void> {}
+  async findPasswordResetByHash() {
+    return null;
+  }
+  async completePasswordReset(): Promise<void> {}
+  async findOrgById(id: string) {
+    return this.orgs.find((org) => org.id === id) ?? null;
+  }
+  async findOrgBySlug() {
+    return null;
+  }
+  async listOrgsByIds(ids: string[]) {
+    return this.orgs.filter((org) => ids.includes(org.id));
+  }
+  async listMembers(orgId: string) {
+    return this.members.filter((row) => row.orgId === orgId);
+  }
+  async findMember(orgId: string, userId: string) {
+    const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
+    return row ? { orgId: row.orgId, userId: row.userId, role: row.role } : null;
+  }
+  async findPendingInvite() {
+    return null;
+  }
+  async findInviteByTokenHash() {
+    return null;
+  }
+  async listInvites() {
+    return [];
+  }
+  async createOrgWithInvite(): Promise<never> {
+    throw new Error("unused");
+  }
+  async createInvite(): Promise<never> {
+    throw new Error("unused");
+  }
+  async writeAuditLog(): Promise<void> {}
+  async acceptInvite(): Promise<never> {
+    throw new Error("unused");
+  }
+
+  async findProject(orgId: string, projectId: string) {
+    return this.projects.find((row) => row.id === projectId && row.orgId === orgId) ?? null;
+  }
+  async findProjectMember(orgId: string, projectId: string, userId: string) {
+    const row = this.projectMembers.find(
+      (member) => member.orgId === orgId && member.projectId === projectId && member.userId === userId,
+    );
+    return row ? { userId: row.userId, role: row.role } : null;
+  }
+  async findOrgMember(orgId: string, userId: string): Promise<MemberRef | null> {
+    const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
+    return row ? { userId: row.userId, role: row.role } : null;
+  }
+  async findUserEmail(userId: string) {
+    return this.users.find((user) => user.id === userId)?.email ?? null;
+  }
+  async listTaskLists(orgId: string, projectId: string) {
+    return this.lists
+      .filter((row) => row.orgId === orgId && row.projectId === projectId)
+      .sort((a, b) => a.position - b.position);
+  }
+  async findTaskList(orgId: string, projectId: string, taskListId: string) {
+    return (
+      this.lists.find((row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId) ??
+      null
+    );
+  }
+  async createTaskList(input: { orgId: string; projectId: string; name: string; isDoneColumn: boolean }) {
+    const row: TaskListRecord = {
+      id: `00000000-0000-4000-8000-0000000000${this.seq++}`,
+      orgId: input.orgId,
+      projectId: input.projectId,
+      name: input.name,
+      isDoneColumn: input.isDoneColumn,
+      position: this.lists.filter((list) => list.projectId === input.projectId).length,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    this.lists.push(row);
+    return row;
+  }
+  async updateTaskList(input: {
+    orgId: string;
+    projectId: string;
+    taskListId: string;
+    name?: string;
+    isDoneColumn?: boolean;
+  }) {
+    const row = await this.findTaskList(input.orgId, input.projectId, input.taskListId);
+    if (!row) {
+      return null;
+    }
+    if (input.name !== undefined) {
+      row.name = input.name;
+    }
+    if (input.isDoneColumn !== undefined) {
+      row.isDoneColumn = input.isDoneColumn;
+    }
+    return row;
+  }
+  async countTaskLists(orgId: string, projectId: string) {
+    return this.lists.filter((row) => row.orgId === orgId && row.projectId === projectId).length;
+  }
+  async countLiveTasksInList(orgId: string, projectId: string, taskListId: string) {
+    return this.tasks.filter(
+      (row) =>
+        row.orgId === orgId && row.projectId === projectId && row.taskListId === taskListId && !row.deletedAt,
+    ).length;
+  }
+  async deleteTaskList(orgId: string, projectId: string, taskListId: string) {
+    const index = this.lists.findIndex(
+      (row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId,
+    );
+    if (index === -1) {
+      return false;
+    }
+    this.lists.splice(index, 1);
+    return true;
+  }
+  async reorderTaskLists(orgId: string, projectId: string, orderedIds: string[]) {
+    orderedIds.forEach((id, position) => {
+      const row = this.lists.find((list) => list.id === id && list.projectId === projectId);
+      if (row) {
+        row.position = position;
+      }
+    });
+    return this.listTaskLists(orgId, projectId);
+  }
+  async listTasks(orgId: string, projectId: string) {
+    return this.tasks.filter((row) => row.orgId === orgId && row.projectId === projectId && !row.deletedAt);
+  }
+  async findTask(orgId: string, projectId: string, taskId: string) {
+    return (
+      this.tasks.find(
+        (row) => row.id === taskId && row.orgId === orgId && row.projectId === projectId && !row.deletedAt,
+      ) ?? null
+    );
+  }
+  async createTask(input: CreateTaskInput) {
+    const row: TaskRecord = {
+      id: `00000000-0000-4000-8000-0000000000${this.seq++}`,
+      orgId: input.orgId,
+      projectId: input.projectId,
+      taskListId: input.taskListId,
+      parentTaskId: input.parentTaskId,
+      number: this.tasks.length + 1,
+      title: input.title,
+      description: input.description,
+      priority: input.priority,
+      position: this.tasks.filter((task) => task.taskListId === input.taskListId && !task.deletedAt).length,
+      assigneeUserId: input.assigneeUserId,
+      dueDate: input.dueDate,
+      startDate: null,
+      endDate: null,
+      completedAt: input.completedAt,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      labels: [],
+    };
+    this.tasks.push(row);
+    return row;
+  }
+  async updateTask(input: UpdateTaskInput) {
+    const row = await this.findTask(input.orgId, input.projectId, input.taskId);
+    if (!row) {
+      return null;
+    }
+    if (input.title !== undefined) {
+      row.title = input.title;
+    }
+    return row;
+  }
+  async softDeleteTask(orgId: string, projectId: string, taskId: string, deletedAt: Date) {
+    const row = await this.findTask(orgId, projectId, taskId);
+    if (!row) {
+      return null;
+    }
+    row.deletedAt = deletedAt;
+    return row;
+  }
+  async moveTask(input: MoveTaskInput) {
+    const task = await this.findTask(input.orgId, input.projectId, input.taskId);
+    const dest = await this.findTaskList(input.orgId, input.projectId, input.destListId);
+    if (!task || !dest) {
+      return null;
+    }
+    const destIds = compactMove(
+      this.tasks
+        .filter((row) => row.taskListId === dest.id && !row.deletedAt)
+        .sort((a, b) => a.position - b.position)
+        .map((row) => row.id),
+      task.id,
+      input.index,
+    );
+    destIds.forEach((id, position) => {
+      const row = this.tasks.find((item) => item.id === id);
+      if (row) {
+        row.position = position;
+        row.taskListId = dest.id;
+      }
+    });
+    task.taskListId = dest.id;
+    task.completedAt = dest.isDoneColumn ? input.now : null;
+    return task;
+  }
+  async listLabels() {
+    return this.labels;
+  }
+  async createLabel(input: { orgId: string; projectId: string; name: string; color: string }) {
+    const row: LabelRecord = { id: `00000000-0000-4000-8000-0000000000${this.seq++}`, ...input };
+    this.labels.push(row);
+    return row;
+  }
+  async findLabelsByIds(orgId: string, projectId: string, ids: string[]) {
+    return this.labels.filter(
+      (row) => row.orgId === orgId && row.projectId === projectId && ids.includes(row.id),
+    );
+  }
+}
+
+function seedUser(id: string, email: string, name: string, orgId: string, role: OrgRole): AuthUserRecord {
+  return {
+    id,
+    email,
+    name,
+    timezone: "UTC",
+    passwordHash: "hashed",
+    deletedAt: null,
+    isPlatformSuperAdmin: false,
+    orgs: [{ orgId, role }],
+  };
+}
+
+async function createHarness() {
+  const store = new Store();
+  store.orgs.push(
+    { id: ORG_A, name: "Acme", slug: "acme", deletedAt: null },
+    { id: ORG_B, name: "Globex", slug: "globex", deletedAt: null },
+  );
+  const adminA = seedUser(ADMIN_A, "admin-a@acme.example", "Acme Admin", ORG_A, "admin");
+  const memberA = seedUser(MEMBER_A, "member-a@acme.example", "Acme Member", ORG_A, "member");
+  const clientA = seedUser(CLIENT_A, "client-a@acme.example", "Acme Client", ORG_A, "client");
+  const adminB = seedUser(ADMIN_B, "admin-b@globex.example", "Globex Admin", ORG_B, "admin");
+  store.users.push(adminA, memberA, clientA, adminB);
+  store.members.push(
+    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name },
+    { orgId: ORG_A, userId: MEMBER_A, role: "member", email: memberA.email, name: memberA.name },
+    { orgId: ORG_A, userId: CLIENT_A, role: "client", email: clientA.email, name: clientA.name },
+    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name },
+  );
+  store.projects.push(
+    { id: PROJECT_A1, orgId: ORG_A },
+    { id: PROJECT_A2, orgId: ORG_A },
+    { id: PROJECT_B, orgId: ORG_B },
+  );
+  store.projectMembers.push(
+    { orgId: ORG_A, projectId: PROJECT_A1, userId: ADMIN_A, role: "admin" },
+    { orgId: ORG_A, projectId: PROJECT_A1, userId: MEMBER_A, role: "member" },
+    { orgId: ORG_A, projectId: PROJECT_A1, userId: CLIENT_A, role: "client" },
+    { orgId: ORG_B, projectId: PROJECT_B, userId: ADMIN_B, role: "admin" },
+  );
+  const list = (id: string, orgId: string, projectId: string, name: string, position: number, done = false): TaskListRecord => ({
+    id,
+    orgId,
+    projectId,
+    name,
+    position,
+    isDoneColumn: done,
+    createdAt: NOW,
+    updatedAt: NOW,
+  });
+  store.lists.push(
+    list(LIST_A, ORG_A, PROJECT_A1, "To do", 0),
+    list(LIST_A_DONE, ORG_A, PROJECT_A1, "Done", 1, true),
+    list(LIST_B, ORG_B, PROJECT_B, "To do", 0),
+  );
+  const task = (id: string, orgId: string, projectId: string, listId: string, title: string): TaskRecord => ({
+    id,
+    orgId,
+    projectId,
+    taskListId: listId,
+    parentTaskId: null,
+    number: 1,
+    title,
+    description: "",
+    priority: "none",
+    position: 0,
+    assigneeUserId: null,
+    dueDate: null,
+    startDate: null,
+    endDate: null,
+    completedAt: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    deletedAt: null,
+    labels: [],
+  });
+  store.tasks.push(task(TASK_A, ORG_A, PROJECT_A1, LIST_A, "Acme task"), task(TASK_B, ORG_B, PROJECT_B, LIST_B, "Globex task"));
+
+  const jwt = createJwtSigner("tasks-isolation-secret", "15m");
+  const guards = createAuthGuards({ jwt, authRepo: store, orgRepo: store });
+  const app = Fastify({ logger: false });
+  await registerErrorHandler(app);
+  await registerTaskRoutes(app, new TasksService(store, noopTaskEventPublisher, { now: () => NOW }), guards);
+  const token = async (user: AuthUserRecord) =>
+    jwt.signAccessToken({
+      sub: user.id,
+      orgId: user.orgs[0].orgId,
+      isPlatformSuperAdmin: false,
+    });
+  return {
+    app,
+    tokenA: await token(adminA),
+    tokenMember: await token(memberA),
+    tokenClient: await token(clientA),
+    tokenB: await token(adminB),
+  };
+}
+
+function errorCode(body: unknown): string | undefined {
+  if (!body || typeof body !== "object" || !("error" in body)) {
+    return undefined;
+  }
+  return (body as { error?: { code?: string } }).error?.code;
+}
+
+describe("task tenant isolation", () => {
+  let harness: Awaited<ReturnType<typeof createHarness>>;
+
+  afterEach(async () => {
+    if (harness) {
+      await harness.app.close();
+    }
+  });
+
+  it("returns 404 when Org A guesses Org B's task id", async () => {
+    harness = await createHarness();
+    const res = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_B}`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(errorCode(res.json())).toBe(ErrorCode.TASK_NOT_FOUND);
+    expect(JSON.stringify(res.json())).not.toContain("Globex");
+  });
+
+  it("returns 404 or empty when Org A fetches a Globex task-list under Acme context", async () => {
+    harness = await createHarness();
+    const foreignProject = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_B}/task-lists`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(foreignProject.statusCode).toBe(404);
+    expect(errorCode(foreignProject.json())).toBe(ErrorCode.PROJECT_NOT_FOUND);
+    expect(JSON.stringify(foreignProject.json())).not.toContain("Globex");
+
+    const acmeLists = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/task-lists`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(acmeLists.statusCode).toBe(200);
+    const listIds = (acmeLists.json() as { data: { taskLists: { id: string }[] } }).data.taskLists.map(
+      (row) => row.id,
+    );
+    expect(listIds).not.toContain(LIST_B);
+    expect(JSON.stringify(acmeLists.json())).not.toContain("Globex");
+
+    const stolenList = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/task-lists/${LIST_B}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "x-org-id": ORG_A,
+        "content-type": "application/json",
+      },
+      payload: { name: "Stolen" },
+    });
+    expect(stolenList.statusCode).toBe(404);
+    expect(errorCode(stolenList.json())).toBe(ErrorCode.TASK_LIST_NOT_FOUND);
+    expect(JSON.stringify(stolenList.json())).not.toContain("Globex");
+  });
+
+  it("rejects Org A admin using Org B path/header for GET board and PATCH list", async () => {
+    harness = await createHarness();
+    const board = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/board`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_B },
+    });
+    expect(board.statusCode).toBe(403);
+    expect([ErrorCode.ORG_ACCESS_DENIED, ErrorCode.ORG_ID_MISMATCH]).toContain(errorCode(board.json()));
+    expect(JSON.stringify(board.json())).not.toContain("Globex");
+
+    const patch = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/task-lists/${LIST_B}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "x-org-id": ORG_B,
+        "content-type": "application/json",
+      },
+      payload: { name: "Stolen" },
+    });
+    expect(patch.statusCode).toBe(403);
+    expect([ErrorCode.ORG_ACCESS_DENIED, ErrorCode.ORG_ID_MISMATCH]).toContain(errorCode(patch.json()));
+    expect(JSON.stringify(patch.json())).not.toContain("Globex");
+  });
+
+  it("returns 404 when Org A patches Org B's task id under Acme context", async () => {
+    harness = await createHarness();
+    const res = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_B}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "x-org-id": ORG_A,
+        "content-type": "application/json",
+      },
+      payload: { title: "Stolen" },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(errorCode(res.json())).toBe(ErrorCode.TASK_NOT_FOUND);
+    expect(JSON.stringify(res.json())).not.toContain("Globex");
+  });
+
+  it("hides an unassigned project from an org member", async () => {
+    harness = await createHarness();
+    const res = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A2}/tasks`,
+      headers: { authorization: `Bearer ${harness.tokenMember}` },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(errorCode(res.json())).toBe(ErrorCode.PROJECT_NOT_FOUND);
+  });
+
+  it("forbids member list writes and client task writes", async () => {
+    harness = await createHarness();
+    const list = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/task-lists`,
+      headers: { authorization: `Bearer ${harness.tokenMember}`, "content-type": "application/json" },
+      payload: { name: "Blocked" },
+    });
+    expect(list.statusCode).toBe(403);
+    expect(errorCode(list.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+
+    const task = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { title: "Blocked", taskListId: LIST_A },
+    });
+    expect(task.statusCode).toBe(403);
+    expect(errorCode(task.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+  });
+
+  it("rejects assigning a Globex user onto an Acme task", async () => {
+    harness = await createHarness();
+    const res = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "x-org-id": ORG_A,
+        "content-type": "application/json",
+      },
+      payload: { title: "Assigned out", taskListId: LIST_A, assigneeUserId: ADMIN_B },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(errorCode(res.json())).toBe(ErrorCode.USER_NOT_ORG_MEMBER);
+    expect(JSON.stringify(res.json())).not.toContain("Globex");
+  });
+
+  it("lets a member create a task and an admin move it to done", async () => {
+    harness = await createHarness();
+    const created = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
+      headers: { authorization: `Bearer ${harness.tokenMember}`, "content-type": "application/json" },
+      payload: { title: "New", taskListId: LIST_A, dueDate: "2026-09-21" },
+    });
+    expect(created.statusCode).toBe(201);
+    const taskId = (created.json() as { data: { id: string; dueDate: string } }).data.id;
+    expect((created.json() as { data: { dueDate: string } }).data.dueDate).toBe("2026-09-21");
+
+    const moved = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${taskId}/move`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "content-type": "application/json" },
+      payload: { taskListId: LIST_A_DONE, index: 0 },
+    });
+    expect(moved.statusCode).toBe(200);
+    expect((moved.json() as { data: { taskListId: string; completedAt: string | null } }).data.taskListId).toBe(
+      LIST_A_DONE,
+    );
+    expect((moved.json() as { data: { completedAt: string | null } }).data.completedAt).toBe(NOW.toISOString());
+  });
+});

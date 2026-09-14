@@ -15,9 +15,9 @@
 - [ ] Scale architecture note + load test plan approved
 - [x] Auth module (backend + frontend)
 - [x] Projects module
-- [ ] Tasks/subtasks module
-- [ ] Kanban board
-- [ ] Table view
+- [x] Tasks/subtasks module
+- [x] Kanban board (backend: `GET /board` + move/reorder with FOR UPDATE; frontend Kanban UI still pending)
+- [ ] Table view (frontend; backend list/board endpoints exist from module 4)
 - [ ] Gantt chart view
 - [ ] Proofing/annotation tool
 - [ ] Comments
@@ -37,7 +37,6 @@
 
 ### In progress
 - Section 4 step 2: app shell (top bar + sidebar, org switcher, project switcher wired to `GET /api/v1/orgs/:orgId/projects`, search stub) is in `apps/web`.
-- Section 3 module 3: backend projects + project members is complete (visibility/PATCH/auth-source in [DECISIONS.md](DECISIONS.md)).
 - Go realtime-service implemented (ticket + SSE); frontend EventSource wiring still pending.
 
 ### Blocked / open questions
@@ -47,3 +46,5 @@
 
 ### Next up
 - Section 4 step 3 — Project list + create/edit project.
+- Section 4 step 4 — Task list/table view (frontend; backend module 4 is verified).
+- Section 4 step 5 — Kanban board UI (frontend; backend board/reorder is verified).

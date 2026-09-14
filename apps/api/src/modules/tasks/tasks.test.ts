@@ -1,0 +1,462 @@
+import { describe, expect, it } from "vitest";
+import type { OrgRole, TaskPriority } from "@prisma/client";
+import { ErrorCode } from "../../errors.js";
+import { formatCalendarDate, parseCalendarDate } from "./tasks.dates.js";
+import { noopTaskEventPublisher, type TaskEventPublisher } from "./tasks.events.js";
+import { compactMove } from "./tasks.order.js";
+import type {
+  CreateTaskInput,
+  LabelRecord,
+  MemberRef,
+  MoveTaskInput,
+  ProjectRef,
+  TaskListRecord,
+  TaskRecord,
+  TasksRepository,
+  UpdateTaskInput,
+} from "./tasks.repository.js";
+import { TasksService } from "./tasks.service.js";
+
+const ORG = "00000000-0000-4000-8000-000000000011";
+const OTHER_ORG = "00000000-0000-4000-8000-000000000012";
+const PROJECT = "00000000-0000-4000-8000-000000000021";
+const HIDDEN_PROJECT = "00000000-0000-4000-8000-000000000023";
+const ADMIN = "00000000-0000-4000-8000-000000000002";
+const MEMBER = "00000000-0000-4000-8000-000000000003";
+const CLIENT = "00000000-0000-4000-8000-000000000006";
+const OUTSIDER = "00000000-0000-4000-8000-000000000004";
+const LIST_TODO = "00000000-0000-4000-8000-000000000031";
+const LIST_DONE = "00000000-0000-4000-8000-000000000032";
+const NOW = new Date("2026-09-14T12:00:00.000Z");
+
+class RecordingPublisher implements TaskEventPublisher {
+  assigned: Parameters<TaskEventPublisher["taskAssigned"]>[0][] = [];
+  updated: Parameters<TaskEventPublisher["taskUpdated"]>[0][] = [];
+  async taskAssigned(input: Parameters<TaskEventPublisher["taskAssigned"]>[0]) {
+    this.assigned.push(input);
+  }
+  async taskUpdated(input: Parameters<TaskEventPublisher["taskUpdated"]>[0]) {
+    this.updated.push(input);
+  }
+}
+
+class FakeRepo implements TasksRepository {
+  projects: ProjectRef[] = [{ id: PROJECT, orgId: ORG }];
+  projectMembers: { orgId: string; projectId: string; userId: string; role: OrgRole }[] = [
+    { orgId: ORG, projectId: PROJECT, userId: ADMIN, role: "admin" },
+    { orgId: ORG, projectId: PROJECT, userId: MEMBER, role: "member" },
+    { orgId: ORG, projectId: PROJECT, userId: CLIENT, role: "client" },
+  ];
+  orgMembers: MemberRef[] = [
+    { userId: ADMIN, role: "admin" },
+    { userId: MEMBER, role: "member" },
+    { userId: CLIENT, role: "client" },
+  ];
+  emails = new Map<string, string>([
+    [ADMIN, "admin-a@acme.example"],
+    [MEMBER, "member-a@acme.example"],
+  ]);
+  lists: TaskListRecord[] = [];
+  tasks: TaskRecord[] = [];
+  labels: LabelRecord[] = [];
+  seq = 0;
+
+  async findProject(orgId: string, projectId: string) {
+    return this.projects.find((row) => row.id === projectId && row.orgId === orgId) ?? null;
+  }
+  async findProjectMember(orgId: string, projectId: string, userId: string) {
+    const row = this.projectMembers.find(
+      (member) => member.orgId === orgId && member.projectId === projectId && member.userId === userId,
+    );
+    return row ? { userId: row.userId, role: row.role } : null;
+  }
+  async findOrgMember(orgId: string, userId: string) {
+    void orgId;
+    return this.orgMembers.find((row) => row.userId === userId) ?? null;
+  }
+  async findUserEmail(userId: string) {
+    return this.emails.get(userId) ?? null;
+  }
+  async listTaskLists(orgId: string, projectId: string) {
+    return this.lists
+      .filter((row) => row.orgId === orgId && row.projectId === projectId)
+      .sort((a, b) => a.position - b.position);
+  }
+  async findTaskList(orgId: string, projectId: string, taskListId: string) {
+    return (
+      this.lists.find((row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId) ??
+      null
+    );
+  }
+  async createTaskList(input: { orgId: string; projectId: string; name: string; isDoneColumn: boolean }) {
+    const position = this.lists.filter((row) => row.projectId === input.projectId).length;
+    const row: TaskListRecord = {
+      id: `list-${++this.seq}`,
+      orgId: input.orgId,
+      projectId: input.projectId,
+      name: input.name,
+      isDoneColumn: input.isDoneColumn,
+      position,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    this.lists.push(row);
+    return row;
+  }
+  async updateTaskList(input: {
+    orgId: string;
+    projectId: string;
+    taskListId: string;
+    name?: string;
+    isDoneColumn?: boolean;
+  }) {
+    const row = await this.findTaskList(input.orgId, input.projectId, input.taskListId);
+    if (!row) {
+      return null;
+    }
+    if (input.name !== undefined) {
+      row.name = input.name;
+    }
+    if (input.isDoneColumn !== undefined) {
+      row.isDoneColumn = input.isDoneColumn;
+    }
+    return row;
+  }
+  async countTaskLists(orgId: string, projectId: string) {
+    return this.lists.filter((row) => row.orgId === orgId && row.projectId === projectId).length;
+  }
+  async countLiveTasksInList(orgId: string, projectId: string, taskListId: string) {
+    return this.tasks.filter(
+      (row) =>
+        row.orgId === orgId && row.projectId === projectId && row.taskListId === taskListId && !row.deletedAt,
+    ).length;
+  }
+  async deleteTaskList(orgId: string, projectId: string, taskListId: string) {
+    const index = this.lists.findIndex(
+      (row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId,
+    );
+    if (index === -1) {
+      return false;
+    }
+    this.lists.splice(index, 1);
+    return true;
+  }
+  async reorderTaskLists(orgId: string, projectId: string, orderedIds: string[]) {
+    orderedIds.forEach((id, position) => {
+      const row = this.lists.find((list) => list.id === id && list.orgId === orgId && list.projectId === projectId);
+      if (row) {
+        row.position = position;
+      }
+    });
+    return this.listTaskLists(orgId, projectId);
+  }
+  async listTasks(orgId: string, projectId: string) {
+    return this.tasks
+      .filter((row) => row.orgId === orgId && row.projectId === projectId && !row.deletedAt)
+      .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+  }
+  async findTask(orgId: string, projectId: string, taskId: string) {
+    return (
+      this.tasks.find(
+        (row) => row.id === taskId && row.orgId === orgId && row.projectId === projectId && !row.deletedAt,
+      ) ?? null
+    );
+  }
+  async createTask(input: CreateTaskInput) {
+    const siblings = this.tasks.filter(
+      (row) => row.taskListId === input.taskListId && row.projectId === input.projectId && !row.deletedAt,
+    );
+    const row: TaskRecord = {
+      id: `task-${++this.seq}`,
+      orgId: input.orgId,
+      projectId: input.projectId,
+      taskListId: input.taskListId,
+      parentTaskId: input.parentTaskId,
+      number: this.tasks.filter((task) => task.orgId === input.orgId).length + 1,
+      title: input.title,
+      description: input.description,
+      priority: input.priority,
+      position: siblings.length,
+      assigneeUserId: input.assigneeUserId,
+      dueDate: input.dueDate,
+      startDate: null,
+      endDate: null,
+      completedAt: input.completedAt,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      labels: this.labels.filter((label) => input.labelIds.includes(label.id)),
+    };
+    this.tasks.push(row);
+    return row;
+  }
+  async updateTask(input: UpdateTaskInput) {
+    const row = await this.findTask(input.orgId, input.projectId, input.taskId);
+    if (!row) {
+      return null;
+    }
+    if (input.title !== undefined) {
+      row.title = input.title;
+    }
+    if (input.description !== undefined) {
+      row.description = input.description;
+    }
+    if (input.assigneeUserId !== undefined) {
+      row.assigneeUserId = input.assigneeUserId;
+    }
+    if (input.dueDate !== undefined) {
+      row.dueDate = input.dueDate;
+    }
+    if (input.priority !== undefined) {
+      row.priority = input.priority;
+    }
+    if (input.labelIds) {
+      row.labels = this.labels.filter((label) => input.labelIds!.includes(label.id));
+    }
+    return row;
+  }
+  async softDeleteTask(orgId: string, projectId: string, taskId: string, deletedAt: Date) {
+    const row = await this.findTask(orgId, projectId, taskId);
+    if (!row) {
+      return null;
+    }
+    row.deletedAt = deletedAt;
+    return row;
+  }
+  async moveTask(input: MoveTaskInput) {
+    const task = await this.findTask(input.orgId, input.projectId, input.taskId);
+    const dest = await this.findTaskList(input.orgId, input.projectId, input.destListId);
+    if (!task || !dest) {
+      return null;
+    }
+    const destIds = compactMove(
+      this.tasks
+        .filter((row) => row.taskListId === dest.id && row.projectId === input.projectId && !row.deletedAt)
+        .sort((a, b) => a.position - b.position)
+        .map((row) => row.id),
+      task.id,
+      input.index,
+    );
+    if (task.taskListId !== dest.id) {
+      const source = this.tasks
+        .filter(
+          (row) =>
+            row.taskListId === task.taskListId &&
+            row.projectId === input.projectId &&
+            !row.deletedAt &&
+            row.id !== task.id,
+        )
+        .sort((a, b) => a.position - b.position);
+      source.forEach((row, position) => {
+        row.position = position;
+      });
+    }
+    destIds.forEach((id, position) => {
+      const row = this.tasks.find((taskRow) => taskRow.id === id);
+      if (!row) {
+        return;
+      }
+      row.position = position;
+      row.taskListId = dest.id;
+      if (id === task.id) {
+        row.completedAt = dest.isDoneColumn
+          ? task.taskListId === dest.id
+            ? (task.completedAt ?? input.now)
+            : input.now
+          : null;
+      }
+    });
+    return task;
+  }
+  async listLabels(orgId: string, projectId: string) {
+    return this.labels.filter((row) => row.orgId === orgId && row.projectId === projectId);
+  }
+  async createLabel(input: { orgId: string; projectId: string; name: string; color: string }) {
+    const row: LabelRecord = { id: `label-${++this.seq}`, ...input };
+    this.labels.push(row);
+    return row;
+  }
+  async findLabelsByIds(orgId: string, projectId: string, ids: string[]) {
+    return this.labels.filter(
+      (row) => row.orgId === orgId && row.projectId === projectId && ids.includes(row.id),
+    );
+  }
+}
+
+function seedLists(repo: FakeRepo) {
+  repo.lists.push(
+    {
+      id: LIST_TODO,
+      orgId: ORG,
+      projectId: PROJECT,
+      name: "To do",
+      position: 0,
+      isDoneColumn: false,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    {
+      id: LIST_DONE,
+      orgId: ORG,
+      projectId: PROJECT,
+      name: "Done",
+      position: 1,
+      isDoneColumn: true,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+  );
+}
+
+function service(repo: FakeRepo, events: TaskEventPublisher = noopTaskEventPublisher) {
+  return new TasksService(repo, events, { now: () => NOW });
+}
+
+const admin = { orgId: ORG, projectId: PROJECT, userId: ADMIN, role: "admin" as const };
+const member = { orgId: ORG, projectId: PROJECT, userId: MEMBER, role: "member" as const };
+const client = { orgId: ORG, projectId: PROJECT, userId: CLIENT, role: "client" as const };
+
+describe("calendar dates", () => {
+  it("round-trips YYYY-MM-DD without shifting the calendar day", () => {
+    expect(formatCalendarDate(parseCalendarDate("2026-09-01"))).toBe("2026-09-01");
+  });
+});
+
+describe("compactMove", () => {
+  it("keeps dense unique ids when two sequential last-writer-wins moves apply (math only, not a lock test)", () => {
+    let ids = ["a", "b", "c"];
+    ids = compactMove(ids, "c", 0);
+    ids = compactMove(ids, "b", 0);
+    expect(ids).toEqual(["b", "c", "a"]);
+    expect(new Set(ids).size).toBe(3);
+  });
+});
+
+describe("TasksService lists", () => {
+  it("lets admin create and reorder lists and forbids members", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const created = await svc.createTaskList(admin, { name: "Review" });
+    expect(created.name).toBe("Review");
+    await expect(svc.createTaskList(member, { name: "Nope" })).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+    const reordered = await svc.reorderTaskLists(admin, {
+      orderedIds: [created.id, LIST_DONE, LIST_TODO],
+    });
+    expect(reordered.map((row) => row.id)).toEqual([created.id, LIST_DONE, LIST_TODO]);
+  });
+
+  it("hides lists on a project the member is not on", async () => {
+    const repo = new FakeRepo();
+    repo.projects.push({ id: HIDDEN_PROJECT, orgId: ORG });
+    const svc = service(repo);
+    await expect(
+      svc.listTaskLists({ orgId: ORG, projectId: HIDDEN_PROJECT, userId: MEMBER, role: "member" }),
+    ).rejects.toMatchObject({ code: ErrorCode.PROJECT_NOT_FOUND });
+  });
+});
+
+describe("TasksService tasks", () => {
+  it("creates a task with calendar due date and assignee, and publishes events", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const events = new RecordingPublisher();
+    const svc = service(repo, events);
+    const created = await svc.createTask(admin, {
+      title: "Ship",
+      taskListId: LIST_TODO,
+      assigneeUserId: MEMBER,
+      dueDate: "2026-09-20",
+      priority: "high" as TaskPriority,
+    });
+    expect(created.dueDate).toBe("2026-09-20");
+    expect(created.assigneeUserId).toBe(MEMBER);
+    expect(events.updated[0].change).toBe("created");
+    expect(events.updated[0].orgId).toBe(ORG);
+    expect(events.assigned).toHaveLength(1);
+    expect(events.assigned[0].email).toBe("member-a@acme.example");
+  });
+
+  it("forbids client writes and rejects a Globex-scoped list id", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    await expect(svc.createTask(client, { title: "x", taskListId: LIST_TODO })).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+    repo.lists.push({
+      id: "00000000-0000-4000-8000-000000000099",
+      orgId: OTHER_ORG,
+      projectId: PROJECT,
+      name: "Foreign",
+      position: 0,
+      isDoneColumn: false,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    await expect(
+      svc.createTask(admin, { title: "x", taskListId: "00000000-0000-4000-8000-000000000099" }),
+    ).rejects.toMatchObject({ code: ErrorCode.TASK_LIST_NOT_FOUND });
+  });
+
+  it("rejects nested subtasks and allows one level", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const parent = await svc.createTask(admin, { title: "Parent", taskListId: LIST_TODO });
+    const child = await svc.createTask(admin, {
+      title: "Child",
+      taskListId: LIST_TODO,
+      parentTaskId: parent.id,
+    });
+    expect(child.parentTaskId).toBe(parent.id);
+    await expect(
+      svc.createTask(admin, { title: "Grandchild", taskListId: LIST_TODO, parentTaskId: child.id }),
+    ).rejects.toMatchObject({ code: ErrorCode.TASK_NESTING_NOT_ALLOWED, statusCode: 400 });
+  });
+
+  it("sets labels on a task and rejects foreign label ids", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const label = await svc.createLabel(member, { name: "Bug" });
+    const task = await svc.createTask(member, {
+      title: "Fix",
+      taskListId: LIST_TODO,
+      labelIds: [label.id],
+    });
+    expect(task.labels.map((row) => row.name)).toEqual(["Bug"]);
+    await expect(
+      svc.createTask(member, {
+        title: "Nope",
+        taskListId: LIST_TODO,
+        labelIds: ["00000000-0000-4000-8000-0000000000aa"],
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.LABEL_NOT_FOUND });
+  });
+
+  it("moves a task onto the done column and sets completedAt", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const events = new RecordingPublisher();
+    const svc = service(repo, events);
+    const task = await svc.createTask(admin, { title: "Do", taskListId: LIST_TODO });
+    const moved = await svc.moveTask(admin, task.id, { taskListId: LIST_DONE, index: 0 });
+    expect(moved.taskListId).toBe(LIST_DONE);
+    expect(moved.completedAt).toBe(NOW.toISOString());
+    expect(moved.position).toBe(0);
+    expect(events.updated.some((row) => row.change === "moved")).toBe(true);
+  });
+
+  it("rejects assigning a user who is not on the project", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    repo.orgMembers.push({ userId: OUTSIDER, role: "member" });
+    const svc = service(repo);
+    await expect(
+      svc.createTask(admin, { title: "x", taskListId: LIST_TODO, assigneeUserId: OUTSIDER }),
+    ).rejects.toMatchObject({ code: ErrorCode.TASK_ASSIGNEE_NOT_ALLOWED });
+  });
+});

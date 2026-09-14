@@ -1,0 +1,173 @@
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { AppError, ErrorCode } from "../../errors.js";
+import {
+  createLabelBodySchema,
+  createTaskBodySchema,
+  createTaskListBodySchema,
+  moveTaskBodySchema,
+  patchTaskBodySchema,
+  patchTaskListBodySchema,
+  projectParamsSchema,
+  reorderTaskListsBodySchema,
+  taskListParamsSchema,
+  taskParamsSchema,
+} from "./tasks.schemas.js";
+import type { TasksService } from "./tasks.service.js";
+
+function ok(reply: FastifyReply, data: unknown) {
+  return reply.send({ success: true, data, error: null });
+}
+
+function created(reply: FastifyReply, data: unknown) {
+  return reply.status(201).send({ success: true, data, error: null });
+}
+
+function requireAuth(request: FastifyRequest) {
+  if (!request.authUser) {
+    throw new AppError(ErrorCode.AUTH_UNAUTHORIZED, "Authentication required", 401);
+  }
+  return request.authUser;
+}
+
+function requireOrg(request: FastifyRequest) {
+  if (!request.orgContext) {
+    throw new AppError(ErrorCode.ORG_CONTEXT_REQUIRED, "Organization context is required", 400);
+  }
+  return request.orgContext;
+}
+
+function actor(request: FastifyRequest) {
+  const auth = requireAuth(request);
+  const org = requireOrg(request);
+  const params = projectParamsSchema.parse(request.params);
+  return {
+    orgId: org.orgId,
+    projectId: params.projectId,
+    userId: auth.userId,
+    role: org.role,
+  };
+}
+
+export function createTasksController(service: TasksService) {
+  return {
+    async listTaskLists(request: FastifyRequest, reply: FastifyReply) {
+      const lists = await service.listTaskLists(actor(request));
+      return ok(reply, { taskLists: lists });
+    },
+
+    async createTaskList(request: FastifyRequest, reply: FastifyReply) {
+      const body = createTaskListBodySchema.parse(request.body);
+      const data = await service.createTaskList(actor(request), {
+        name: body.name,
+        isDoneColumn: body.isDoneColumn,
+        bodyOrgId: body.orgId,
+      });
+      return created(reply, data);
+    },
+
+    async patchTaskList(request: FastifyRequest, reply: FastifyReply) {
+      const params = taskListParamsSchema.parse(request.params);
+      const body = patchTaskListBodySchema.parse(request.body);
+      const data = await service.patchTaskList(actor(request), params.taskListId, {
+        name: body.name,
+        isDoneColumn: body.isDoneColumn,
+        bodyOrgId: body.orgId,
+      });
+      return ok(reply, data);
+    },
+
+    async deleteTaskList(request: FastifyRequest, reply: FastifyReply) {
+      const params = taskListParamsSchema.parse(request.params);
+      const data = await service.deleteTaskList(actor(request), params.taskListId);
+      return ok(reply, data);
+    },
+
+    async reorderTaskLists(request: FastifyRequest, reply: FastifyReply) {
+      const body = reorderTaskListsBodySchema.parse(request.body);
+      const data = await service.reorderTaskLists(actor(request), {
+        orderedIds: body.orderedIds,
+        bodyOrgId: body.orgId,
+      });
+      return ok(reply, { taskLists: data });
+    },
+
+    async getBoard(request: FastifyRequest, reply: FastifyReply) {
+      const data = await service.getBoard(actor(request));
+      return ok(reply, data);
+    },
+
+    async listTasks(request: FastifyRequest, reply: FastifyReply) {
+      const tasks = await service.listTasks(actor(request));
+      return ok(reply, { tasks });
+    },
+
+    async getTask(request: FastifyRequest, reply: FastifyReply) {
+      const params = taskParamsSchema.parse(request.params);
+      const data = await service.getTask(actor(request), params.taskId);
+      return ok(reply, data);
+    },
+
+    async createTask(request: FastifyRequest, reply: FastifyReply) {
+      const body = createTaskBodySchema.parse(request.body);
+      const data = await service.createTask(actor(request), {
+        title: body.title,
+        taskListId: body.taskListId,
+        description: body.description,
+        parentTaskId: body.parentTaskId,
+        assigneeUserId: body.assigneeUserId,
+        dueDate: body.dueDate,
+        priority: body.priority,
+        labelIds: body.labelIds,
+        bodyOrgId: body.orgId,
+      });
+      return created(reply, data);
+    },
+
+    async patchTask(request: FastifyRequest, reply: FastifyReply) {
+      const params = taskParamsSchema.parse(request.params);
+      const body = patchTaskBodySchema.parse(request.body);
+      const data = await service.patchTask(actor(request), params.taskId, {
+        title: body.title,
+        description: body.description,
+        assigneeUserId: body.assigneeUserId,
+        dueDate: body.dueDate,
+        priority: body.priority,
+        labelIds: body.labelIds,
+        bodyOrgId: body.orgId,
+      });
+      return ok(reply, data);
+    },
+
+    async deleteTask(request: FastifyRequest, reply: FastifyReply) {
+      const params = taskParamsSchema.parse(request.params);
+      const data = await service.deleteTask(actor(request), params.taskId);
+      return ok(reply, data);
+    },
+
+    async moveTask(request: FastifyRequest, reply: FastifyReply) {
+      const params = taskParamsSchema.parse(request.params);
+      const body = moveTaskBodySchema.parse(request.body);
+      const data = await service.moveTask(actor(request), params.taskId, {
+        taskListId: body.taskListId,
+        index: body.index,
+        bodyOrgId: body.orgId,
+      });
+      return ok(reply, data);
+    },
+
+    async listLabels(request: FastifyRequest, reply: FastifyReply) {
+      const labels = await service.listLabels(actor(request));
+      return ok(reply, { labels });
+    },
+
+    async createLabel(request: FastifyRequest, reply: FastifyReply) {
+      const body = createLabelBodySchema.parse(request.body);
+      const data = await service.createLabel(actor(request), {
+        name: body.name,
+        color: body.color,
+        bodyOrgId: body.orgId,
+      });
+      return created(reply, data);
+    },
+  };
+}

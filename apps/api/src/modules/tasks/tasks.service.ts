@@ -1,0 +1,490 @@
+import type { OrgRole, TaskPriority } from "@prisma/client";
+import type { Clock } from "../../lib/crypto.js";
+import { AppError, ErrorCode } from "../../errors.js";
+import { formatCalendarDate, parseCalendarDate } from "./tasks.dates.js";
+import type { TaskEventPublisher } from "./tasks.events.js";
+import { isPermutation } from "./tasks.order.js";
+import { isTaskNestingDbError, type LabelRecord, type TaskListRecord, type TaskRecord, type TasksRepository } from "./tasks.repository.js";
+
+function canSeeAllProjects(role: OrgRole): boolean {
+  return role === "admin" || role === "manager";
+}
+
+function canWriteLists(role: OrgRole): boolean {
+  return role === "admin" || role === "manager";
+}
+
+function canWriteTasks(role: OrgRole): boolean {
+  return role === "admin" || role === "manager" || role === "member";
+}
+
+function canBeAssignee(role: OrgRole, isProjectMember: boolean): boolean {
+  return isProjectMember || role === "admin" || role === "manager";
+}
+
+function toPublicList(list: TaskListRecord) {
+  return {
+    id: list.id,
+    orgId: list.orgId,
+    projectId: list.projectId,
+    name: list.name,
+    position: list.position,
+    isDoneColumn: list.isDoneColumn,
+    createdAt: list.createdAt.toISOString(),
+    updatedAt: list.updatedAt.toISOString(),
+  };
+}
+
+function toPublicLabel(label: LabelRecord) {
+  return {
+    id: label.id,
+    orgId: label.orgId,
+    projectId: label.projectId,
+    name: label.name,
+    color: label.color,
+  };
+}
+
+function toPublicTask(task: TaskRecord) {
+  return {
+    id: task.id,
+    orgId: task.orgId,
+    projectId: task.projectId,
+    taskListId: task.taskListId,
+    parentTaskId: task.parentTaskId,
+    number: task.number,
+    title: task.title,
+    description: task.description,
+    priority: task.priority,
+    position: task.position,
+    assigneeUserId: task.assigneeUserId,
+    dueDate: formatCalendarDate(task.dueDate),
+    startDate: formatCalendarDate(task.startDate),
+    endDate: formatCalendarDate(task.endDate),
+    completedAt: task.completedAt ? task.completedAt.toISOString() : null,
+    createdAt: task.createdAt.toISOString(),
+    updatedAt: task.updatedAt.toISOString(),
+    labels: task.labels.map(toPublicLabel),
+  };
+}
+
+type Actor = { orgId: string; projectId: string; userId: string; role: OrgRole };
+
+export class TasksService {
+  constructor(
+    private readonly repo: TasksRepository,
+    private readonly events: TaskEventPublisher,
+    private readonly clock: Clock,
+  ) {}
+
+  async listTaskLists(actor: Actor) {
+    await this.requireVisibleProject(actor);
+    const rows = await this.repo.listTaskLists(actor.orgId, actor.projectId);
+    return rows.map(toPublicList);
+  }
+
+  async createTaskList(actor: Actor, input: { name: string; isDoneColumn?: boolean; bodyOrgId?: string }) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const row = await this.repo.createTaskList({
+      orgId: actor.orgId,
+      projectId: actor.projectId,
+      name: input.name,
+      isDoneColumn: input.isDoneColumn ?? false,
+    });
+    return toPublicList(row);
+  }
+
+  async patchTaskList(
+    actor: Actor,
+    taskListId: string,
+    input: { name?: string; isDoneColumn?: boolean; bodyOrgId?: string },
+  ) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const updated = await this.repo.updateTaskList({
+      orgId: actor.orgId,
+      projectId: actor.projectId,
+      taskListId,
+      name: input.name,
+      isDoneColumn: input.isDoneColumn,
+    });
+    if (!updated) {
+      throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+    }
+    return toPublicList(updated);
+  }
+
+  async deleteTaskList(actor: Actor, taskListId: string) {
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const list = await this.repo.findTaskList(actor.orgId, actor.projectId, taskListId);
+    if (!list) {
+      throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+    }
+    const remaining = await this.repo.countTaskLists(actor.orgId, actor.projectId);
+    if (remaining <= 1) {
+      throw new AppError(ErrorCode.TASK_LIST_LAST_REMAINING, "Cannot delete the last task list", 409);
+    }
+    const live = await this.repo.countLiveTasksInList(actor.orgId, actor.projectId, taskListId);
+    if (live > 0) {
+      throw new AppError(ErrorCode.TASK_LIST_NOT_EMPTY, "Task list still has tasks", 409);
+    }
+    await this.repo.deleteTaskList(actor.orgId, actor.projectId, taskListId);
+    return { deleted: true };
+  }
+
+  async reorderTaskLists(actor: Actor, input: { orderedIds: string[]; bodyOrgId?: string }) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const lists = await this.repo.listTaskLists(actor.orgId, actor.projectId);
+    if (!isPermutation(input.orderedIds, lists.map((row) => row.id))) {
+      throw new AppError(ErrorCode.TASK_LIST_REORDER_MISMATCH, "orderedIds must list every task list once", 400);
+    }
+    const rows = await this.repo.reorderTaskLists(actor.orgId, actor.projectId, input.orderedIds);
+    return rows.map(toPublicList);
+  }
+
+  async getBoard(actor: Actor) {
+    await this.requireVisibleProject(actor);
+    const [lists, tasks, labels] = await Promise.all([
+      this.repo.listTaskLists(actor.orgId, actor.projectId),
+      this.repo.listTasks(actor.orgId, actor.projectId),
+      this.repo.listLabels(actor.orgId, actor.projectId),
+    ]);
+    const byList = new Map<string, ReturnType<typeof toPublicTask>[]>();
+    for (const list of lists) {
+      byList.set(list.id, []);
+    }
+    for (const task of tasks) {
+      const bucket = byList.get(task.taskListId);
+      if (bucket) {
+        bucket.push(toPublicTask(task));
+      }
+    }
+    return {
+      lists: lists.map((list) => ({
+        ...toPublicList(list),
+        tasks: byList.get(list.id) ?? [],
+      })),
+      labels: labels.map(toPublicLabel),
+    };
+  }
+
+  async listTasks(actor: Actor) {
+    await this.requireVisibleProject(actor);
+    const rows = await this.repo.listTasks(actor.orgId, actor.projectId);
+    return rows.map(toPublicTask);
+  }
+
+  async getTask(actor: Actor, taskId: string) {
+    await this.requireVisibleProject(actor);
+    const task = await this.repo.findTask(actor.orgId, actor.projectId, taskId);
+    if (!task) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+    }
+    return toPublicTask(task);
+  }
+
+  async createTask(
+    actor: Actor,
+    input: {
+      title: string;
+      taskListId: string;
+      description?: string;
+      parentTaskId?: string;
+      assigneeUserId?: string | null;
+      dueDate?: string | null;
+      priority?: TaskPriority;
+      labelIds?: string[];
+      bodyOrgId?: string;
+    },
+  ) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireTaskWrite(actor.role);
+    const list = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
+    if (!list) {
+      throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+    }
+    if (input.parentTaskId) {
+      await this.requireValidParent(actor, input.parentTaskId);
+    }
+    await this.requireLabels(actor, input.labelIds ?? []);
+    const assigneeUserId = await this.requireAssignee(actor, input.assigneeUserId);
+    const dueDate = input.dueDate ? parseCalendarDate(input.dueDate) : input.dueDate === null ? null : null;
+    const now = this.clock.now();
+    let created: TaskRecord;
+    try {
+      created = await this.repo.createTask({
+        orgId: actor.orgId,
+        projectId: actor.projectId,
+        taskListId: input.taskListId,
+        parentTaskId: input.parentTaskId ?? null,
+        title: input.title,
+        description: input.description ?? "",
+        priority: input.priority ?? "none",
+        assigneeUserId,
+        dueDate,
+        labelIds: input.labelIds ?? [],
+        completedAt: list.isDoneColumn ? now : null,
+      });
+    } catch (error) {
+      if (isTaskNestingDbError(error)) {
+        throw new AppError(ErrorCode.TASK_NESTING_NOT_ALLOWED, "Subtasks cannot be nested", 400);
+      }
+      throw error;
+    }
+    await this.publishCreated(actor, created);
+    return toPublicTask(created);
+  }
+
+  async patchTask(
+    actor: Actor,
+    taskId: string,
+    input: {
+      title?: string;
+      description?: string;
+      assigneeUserId?: string | null;
+      dueDate?: string | null;
+      priority?: TaskPriority;
+      labelIds?: string[];
+      bodyOrgId?: string;
+    },
+  ) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireTaskWrite(actor.role);
+    const existing = await this.repo.findTask(actor.orgId, actor.projectId, taskId);
+    if (!existing) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+    }
+    if (input.labelIds) {
+      await this.requireLabels(actor, input.labelIds);
+    }
+    const assigneeUserId =
+      input.assigneeUserId === undefined ? undefined : await this.requireAssignee(actor, input.assigneeUserId);
+    const dueDate =
+      input.dueDate === undefined
+        ? undefined
+        : input.dueDate === null
+          ? null
+          : parseCalendarDate(input.dueDate);
+    const updated = await this.repo.updateTask({
+      orgId: actor.orgId,
+      projectId: actor.projectId,
+      taskId,
+      title: input.title,
+      description: input.description,
+      assigneeUserId,
+      dueDate,
+      priority: input.priority,
+      labelIds: input.labelIds,
+    });
+    if (!updated) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+    }
+    await this.publishUpdated(actor, existing, updated, "updated");
+    return toPublicTask(updated);
+  }
+
+  async deleteTask(actor: Actor, taskId: string) {
+    await this.requireVisibleProject(actor);
+    this.requireTaskWrite(actor.role);
+    const existing = await this.repo.findTask(actor.orgId, actor.projectId, taskId);
+    if (!existing) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+    }
+    const deleted = await this.repo.softDeleteTask(actor.orgId, actor.projectId, taskId, this.clock.now());
+    if (!deleted) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+    }
+    await this.events.taskUpdated({
+      orgId: deleted.orgId,
+      projectId: deleted.projectId,
+      taskId: deleted.id,
+      taskListId: deleted.taskListId,
+      title: deleted.title,
+      actorUserId: actor.userId,
+      change: "deleted",
+      occurredAt: this.clock.now(),
+    });
+    return { deleted: true };
+  }
+
+  async moveTask(actor: Actor, taskId: string, input: { taskListId: string; index: number; bodyOrgId?: string }) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireTaskWrite(actor.role);
+    const dest = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
+    if (!dest) {
+      throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+    }
+    const moved = await this.repo.moveTask({
+      orgId: actor.orgId,
+      projectId: actor.projectId,
+      taskId,
+      destListId: input.taskListId,
+      index: input.index,
+      now: this.clock.now(),
+    });
+    if (!moved) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+    }
+    await this.events.taskUpdated({
+      orgId: moved.orgId,
+      projectId: moved.projectId,
+      taskId: moved.id,
+      taskListId: moved.taskListId,
+      title: moved.title,
+      actorUserId: actor.userId,
+      change: "moved",
+      occurredAt: this.clock.now(),
+    });
+    return toPublicTask(moved);
+  }
+
+  async listLabels(actor: Actor) {
+    await this.requireVisibleProject(actor);
+    const rows = await this.repo.listLabels(actor.orgId, actor.projectId);
+    return rows.map(toPublicLabel);
+  }
+
+  async createLabel(actor: Actor, input: { name: string; color?: string; bodyOrgId?: string }) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireTaskWrite(actor.role);
+    const row = await this.repo.createLabel({
+      orgId: actor.orgId,
+      projectId: actor.projectId,
+      name: input.name,
+      color: input.color ?? "#185ae8",
+    });
+    return toPublicLabel(row);
+  }
+
+  private async requireVisibleProject(actor: Actor) {
+    const project = await this.repo.findProject(actor.orgId, actor.projectId);
+    if (!project) {
+      throw new AppError(ErrorCode.PROJECT_NOT_FOUND, "Project not found", 404);
+    }
+    if (canSeeAllProjects(actor.role)) {
+      return project;
+    }
+    const membership = await this.repo.findProjectMember(actor.orgId, actor.projectId, actor.userId);
+    if (!membership) {
+      throw new AppError(ErrorCode.PROJECT_NOT_FOUND, "Project not found", 404);
+    }
+    return project;
+  }
+
+  private requireListWrite(role: OrgRole) {
+    if (!canWriteLists(role)) {
+      throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
+    }
+  }
+
+  private requireTaskWrite(role: OrgRole) {
+    if (!canWriteTasks(role)) {
+      throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
+    }
+  }
+
+  private async requireValidParent(actor: Actor, parentTaskId: string) {
+    const parent = await this.repo.findTask(actor.orgId, actor.projectId, parentTaskId);
+    if (!parent) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Parent task not found", 404);
+    }
+    if (parent.parentTaskId) {
+      throw new AppError(ErrorCode.TASK_NESTING_NOT_ALLOWED, "Subtasks cannot be nested", 400);
+    }
+  }
+
+  private async requireLabels(actor: Actor, labelIds: string[]) {
+    if (labelIds.length === 0) {
+      return;
+    }
+    const unique = [...new Set(labelIds)];
+    const found = await this.repo.findLabelsByIds(actor.orgId, actor.projectId, unique);
+    if (found.length !== unique.length) {
+      throw new AppError(ErrorCode.LABEL_NOT_FOUND, "Label not found in this project", 404);
+    }
+  }
+
+  private async requireAssignee(
+    actor: Actor,
+    assigneeUserId: string | null | undefined,
+  ): Promise<string | null> {
+    if (!assigneeUserId) {
+      return null;
+    }
+    const orgMember = await this.repo.findOrgMember(actor.orgId, assigneeUserId);
+    if (!orgMember) {
+      throw new AppError(ErrorCode.USER_NOT_ORG_MEMBER, "User is not a member of this organization", 403);
+    }
+    const projectMember = await this.repo.findProjectMember(actor.orgId, actor.projectId, assigneeUserId);
+    if (!canBeAssignee(orgMember.role, Boolean(projectMember))) {
+      throw new AppError(ErrorCode.TASK_ASSIGNEE_NOT_ALLOWED, "Assignee must belong to this project", 403);
+    }
+    return assigneeUserId;
+  }
+
+  private async publishCreated(actor: Actor, created: TaskRecord) {
+    const occurredAt = this.clock.now();
+    await this.events.taskUpdated({
+      orgId: created.orgId,
+      projectId: created.projectId,
+      taskId: created.id,
+      taskListId: created.taskListId,
+      title: created.title,
+      actorUserId: actor.userId,
+      change: "created",
+      occurredAt,
+    });
+    if (created.assigneeUserId) {
+      const email = (await this.repo.findUserEmail(created.assigneeUserId)) ?? "";
+      await this.events.taskAssigned({
+        orgId: created.orgId,
+        projectId: created.projectId,
+        taskId: created.id,
+        title: created.title,
+        assigneeUserId: created.assigneeUserId,
+        email,
+        assignedByUserId: actor.userId,
+        dueDate: formatCalendarDate(created.dueDate),
+        occurredAt,
+      });
+    }
+  }
+
+  private async publishUpdated(actor: Actor, before: TaskRecord, after: TaskRecord, change: "updated") {
+    const occurredAt = this.clock.now();
+    await this.events.taskUpdated({
+      orgId: after.orgId,
+      projectId: after.projectId,
+      taskId: after.id,
+      taskListId: after.taskListId,
+      title: after.title,
+      actorUserId: actor.userId,
+      change,
+      occurredAt,
+    });
+    if (after.assigneeUserId && after.assigneeUserId !== before.assigneeUserId) {
+      const email = (await this.repo.findUserEmail(after.assigneeUserId)) ?? "";
+      await this.events.taskAssigned({
+        orgId: after.orgId,
+        projectId: after.projectId,
+        taskId: after.id,
+        title: after.title,
+        assigneeUserId: after.assigneeUserId,
+        email,
+        assignedByUserId: actor.userId,
+        dueDate: formatCalendarDate(after.dueDate),
+        occurredAt,
+      });
+    }
+  }
+}
