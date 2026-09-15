@@ -19,6 +19,7 @@ const ids = {
   memberA: "00000000-0000-4000-8000-000000000003",
   adminB: "00000000-0000-4000-8000-000000000004",
   memberB: "00000000-0000-4000-8000-000000000005",
+  clientA: "00000000-0000-4000-8000-000000000007",
   orgA: "00000000-0000-4000-8000-000000000011",
   orgB: "00000000-0000-4000-8000-000000000012",
   projectA: "00000000-0000-4000-8000-000000000021",
@@ -31,6 +32,7 @@ async function seedOrg(params: {
   slug: string;
   admin: { id: string; email: string; name: string; timezone: string };
   member: { id: string; email: string; name: string; timezone: string };
+  client?: { id: string; email: string; name: string; timezone: string };
   projectId: string;
   projectName: string;
   withInvite: boolean;
@@ -47,6 +49,9 @@ async function seedOrg(params: {
     data: [
       { orgId: org.id, userId: params.admin.id, role: OrgRole.admin },
       { orgId: org.id, userId: params.member.id, role: OrgRole.member },
+      ...(params.client
+        ? [{ orgId: org.id, userId: params.client.id, role: OrgRole.client }]
+        : []),
     ],
   });
 
@@ -73,6 +78,16 @@ async function seedOrg(params: {
         userId: params.member.id,
         role: OrgRole.member,
       },
+      ...(params.client
+        ? [
+            {
+              orgId: org.id,
+              projectId: project.id,
+              userId: params.client.id,
+              role: OrgRole.client,
+            },
+          ]
+        : []),
     ],
   });
 
@@ -330,6 +345,13 @@ async function main() {
         timezone: "Asia/Kolkata",
       },
       {
+        id: ids.clientA,
+        email: "client-a@acme.example",
+        name: "Acme Client",
+        passwordHash,
+        timezone: "UTC",
+      },
+      {
         id: ids.adminB,
         email: "admin-b@globex.example",
         name: "Globex Admin",
@@ -365,6 +387,12 @@ async function main() {
       email: "member-a@acme.example",
       name: "Acme Member",
       timezone: "Asia/Kolkata",
+    },
+    client: {
+      id: ids.clientA,
+      email: "client-a@acme.example",
+      name: "Acme Client",
+      timezone: "UTC",
     },
     projectId: ids.projectA,
     projectName: "Acme Website",
