@@ -134,3 +134,16 @@ export type TaskUpdatedV1 = {
     change: "created" | "updated" | "moved" | "deleted";
   };
 };
+
+export type CommentAddedV1 = {
+  name: typeof EventName.commentAdded;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    taskId: string;
+    commentId: string;
+    authorUserId: string;
+  };
+};

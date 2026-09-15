@@ -1,4 +1,4 @@
-## Current Status — 2026-09-14
+## Current Status — 2026-09-15
 
 ### Done
 - [x] GitHub repo created, dev + production branches, .gitignore, README
@@ -16,11 +16,12 @@
 - [x] Auth module (backend + frontend)
 - [x] Projects module
 - [x] Tasks/subtasks module
-- [x] Kanban board (backend: `GET /board` + move/reorder with FOR UPDATE; frontend Kanban UI still pending)
+- [x] Kanban board (frontend, dnd-kit drag-and-drop, manually verified by
+  real pointer drag — POST /move confirmed firing correctly)
 - [ ] Table view (frontend; backend list/board endpoints exist from module 4)
 - [ ] Gantt chart view
 - [ ] Proofing/annotation tool
-- [ ] Comments
+- [x] Comments (backend CRUD, client create/edit-own, admin/manager moderate; live smoke + Redis `comment_added`; 17 tests / 8 isolation)
 - [ ] File attachments (R2)
 - [ ] Time tracking
 - [ ] Reporting (5 fixed reports)
@@ -45,6 +46,7 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
+- Section 3 module 6 — File attachments (MinIO local stand-in, then R2 env later).
+- Section 3 module 7 — Time tracking (after attachments).
 - Section 4 step 3 — Project list + create/edit project.
 - Section 4 step 4 — Task list/table view (frontend; backend module 4 is verified).
-- Section 4 step 5 — Kanban board UI (frontend; backend board/reorder is verified).

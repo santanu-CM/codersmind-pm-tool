@@ -16,6 +16,10 @@ import { OrgService } from "./modules/orgs/orgs.service.js";
 import { createPrismaProjectsRepository } from "./modules/projects/projects.repository.js";
 import { registerProjectRoutes } from "./modules/projects/projects.routes.js";
 import { ProjectsService } from "./modules/projects/projects.service.js";
+import { createRedisCommentEventPublisher } from "./modules/comments/comments.events.js";
+import { createPrismaCommentsRepository } from "./modules/comments/comments.repository.js";
+import { registerCommentRoutes } from "./modules/comments/comments.routes.js";
+import { CommentsService } from "./modules/comments/comments.service.js";
 import { createRedisTaskEventPublisher } from "./modules/tasks/tasks.events.js";
 import { createPrismaTasksRepository } from "./modules/tasks/tasks.repository.js";
 import { registerTaskRoutes } from "./modules/tasks/tasks.routes.js";
@@ -69,6 +73,11 @@ export async function buildApp(config: AppConfig) {
     createRedisTaskEventPublisher(redis),
     systemClock,
   );
+  const commentsService = new CommentsService(
+    createPrismaCommentsRepository(prisma),
+    createRedisCommentEventPublisher(redis),
+    systemClock,
+  );
 
   const guards = createAuthGuards({ jwt, authRepo, orgRepo });
 
@@ -76,6 +85,7 @@ export async function buildApp(config: AppConfig) {
   await registerOrgRoutes(app, orgService, guards);
   await registerProjectRoutes(app, projectsService, guards);
   await registerTaskRoutes(app, tasksService, guards);
+  await registerCommentRoutes(app, commentsService, guards);
   await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
 
   return app;

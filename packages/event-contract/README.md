@@ -38,6 +38,12 @@ are skipped. No tokens in the payload.
 Allow-listed for realtime-service SSE. notification-service does not email
 this type yet.
 
+## comment_added (v1)
+
+Published by the Node API after a task comment is persisted. Payload has no
+tokens. Allow-listed for realtime-service SSE. notification-service does not
+email this type yet (SSE-only for module 5).
+
 ## invite_created (v1)
 
 Published by the Node API after an invite token is persisted (platform first-admin
