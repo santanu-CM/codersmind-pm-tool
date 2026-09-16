@@ -11,6 +11,7 @@ export function BoardColumn({
   membersById,
   timeZone,
   canWrite,
+  canCreate,
   createPending,
   createError,
   onCreate,
@@ -20,6 +21,7 @@ export function BoardColumn({
   membersById: Map<string, OrgMember>;
   timeZone: string;
   canWrite: boolean;
+  canCreate: boolean;
   createPending: boolean;
   createError?: string;
   onCreate: (title: string) => Promise<void> | void;
@@ -56,7 +58,7 @@ export function BoardColumn({
             ))
           )}
         </SortableContext>
-        {canWrite ? (
+        {canCreate ? (
           <AddTaskForm
             listId={list.id}
             onSubmit={onCreate}

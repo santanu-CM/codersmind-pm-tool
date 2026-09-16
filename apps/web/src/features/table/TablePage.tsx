@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiErrorMessage } from "../auth/formErrors";
 import { useAuth } from "../auth/AuthContext";
-import { useBoard } from "../board/useBoard";
+import { useBoard, createErrorMessage } from "../board/useBoard";
+import { canCreateTasks } from "../board/permissions";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
 import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
@@ -18,8 +19,9 @@ export function TablePage() {
   const { accessToken, user } = useAuth();
   const { orgId, current: org, ready: orgReady } = useOrg();
   const { projectsResolved, projects, projectId, setProjectId } = useProject();
+  const canCreate = canCreateTasks(org?.role);
   const openTaskId = searchParams.get("task");
-  const { boardQuery, membersQuery } = useBoard(accessToken, orgId, pathProjectId ?? null);
+  const { boardQuery, membersQuery, createMutation } = useBoard(accessToken, orgId, pathProjectId ?? null);
 
   useEffect(() => {
     if (!orgReady || !projectsResolved || !pathProjectId) {
@@ -80,6 +82,14 @@ export function TablePage() {
           board={boardQuery.data}
           members={membersQuery.data ?? []}
           timeZone={user?.timezone ?? "UTC"}
+          canCreate={canCreate}
+          createPending={createMutation.isPending}
+          createError={
+            createMutation.isError ? createErrorMessage(t, tc, createMutation.error) : undefined
+          }
+          onCreate={async (taskListId, title) => {
+            await createMutation.mutateAsync({ title, taskListId });
+          }}
           onOpenTask={(taskId) => {
             setSearchParams(
               (current) => {

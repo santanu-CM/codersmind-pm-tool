@@ -54,6 +54,7 @@ export function BoardView({
   members,
   timeZone,
   canWrite,
+  canCreate,
   createPending,
   createError,
   onCreate,
@@ -64,6 +65,7 @@ export function BoardView({
   members: OrgMember[];
   timeZone: string;
   canWrite: boolean;
+  canCreate: boolean;
   createPending: boolean;
   createError?: string;
   onCreate: (taskListId: string, title: string) => Promise<void> | void;
@@ -116,6 +118,7 @@ export function BoardView({
       membersById={membersById}
       timeZone={timeZone}
       canWrite={canWrite}
+      canCreate={canCreate}
       createPending={createPending}
       createError={createError}
       onCreate={(title) => onCreate(list.id, title)}

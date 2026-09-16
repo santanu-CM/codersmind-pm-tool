@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AddTaskForm } from "../board/AddTaskForm";
 import type { BoardData, OrgMember, TaskPriority } from "../board/api";
 import { formatDueDate } from "../board/dates";
 import {
@@ -21,11 +22,19 @@ export function TableView({
   board,
   members,
   timeZone,
+  canCreate,
+  createPending,
+  createError,
+  onCreate,
   onOpenTask,
 }: {
   board: BoardData;
   members: OrgMember[];
   timeZone: string;
+  canCreate: boolean;
+  createPending: boolean;
+  createError?: string;
+  onCreate: (taskListId: string, title: string) => Promise<void> | void;
   onOpenTask: (taskId: string) => void;
 }) {
   const { t } = useTranslation("board");
@@ -42,6 +51,7 @@ export function TableView({
   );
 
   const memberById = useMemo(() => new Map(members.map((member) => [member.userId, member])), [members]);
+  const createListId = listId !== "all" ? listId : (board.lists[0]?.id ?? "");
 
   function toggleSort(key: SortKey) {
     if (sortKey !== key) {
@@ -134,6 +144,16 @@ export function TableView({
           </select>
         </label>
       </div>
+      {canCreate && createListId ? (
+        <div className="border-b border-neutral-200 px-6 py-2">
+          <AddTaskForm
+            listId={createListId}
+            onSubmit={(title) => onCreate(createListId, title)}
+            pending={createPending}
+            error={createError}
+          />
+        </div>
+      ) : null}
       {all.length === 0 ? (
         <p className="px-6 py-8 text-body text-neutral-700">{t("table.empty")}</p>
       ) : visible.length === 0 ? (

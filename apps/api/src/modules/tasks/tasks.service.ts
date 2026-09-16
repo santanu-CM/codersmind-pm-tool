@@ -14,6 +14,10 @@ function canWriteLists(role: OrgRole): boolean {
   return role === "admin" || role === "manager";
 }
 
+function canCreateTasks(role: OrgRole): boolean {
+  return role === "admin" || role === "manager" || role === "member" || role === "client";
+}
+
 function canWriteTasks(role: OrgRole): boolean {
   return role === "admin" || role === "manager" || role === "member";
 }
@@ -205,7 +209,7 @@ export class TasksService {
   ) {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
-    this.requireTaskWrite(actor.role);
+    this.requireTaskCreate(actor.role);
     const list = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
     if (!list) {
       throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
@@ -383,6 +387,12 @@ export class TasksService {
 
   private requireListWrite(role: OrgRole) {
     if (!canWriteLists(role)) {
+      throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
+    }
+  }
+
+  private requireTaskCreate(role: OrgRole) {
+    if (!canCreateTasks(role)) {
       throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
     }
   }

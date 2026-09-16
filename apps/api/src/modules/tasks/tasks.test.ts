@@ -379,13 +379,40 @@ describe("TasksService tasks", () => {
     expect(events.assigned[0].email).toBe("member-a@acme.example");
   });
 
-  it("forbids client writes and rejects a Globex-scoped list id", async () => {
+  it("lets a client create a task with an assignee but forbids patch, move, and delete", async () => {
     const repo = new FakeRepo();
     seedLists(repo);
     const svc = service(repo);
-    await expect(svc.createTask(client, { title: "x", taskListId: LIST_TODO })).rejects.toMatchObject({
-      code: ErrorCode.AUTH_FORBIDDEN,
+    const created = await svc.createTask(client, {
+      title: "Client request",
+      taskListId: LIST_TODO,
+      assigneeUserId: MEMBER,
     });
+    expect(created.title).toBe("Client request");
+    expect(created.assigneeUserId).toBe(MEMBER);
+
+    await expect(svc.patchTask(client, created.id, { title: "Edited" })).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+      statusCode: 403,
+    });
+    await expect(
+      svc.moveTask(client, created.id, { taskListId: LIST_DONE, index: 0 }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+      statusCode: 403,
+    });
+    await expect(svc.deleteTask(client, created.id)).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+      statusCode: 403,
+    });
+    expect((await svc.getTask(client, created.id)).title).toBe("Client request");
+    expect((await svc.getTask(client, created.id)).assigneeUserId).toBe(MEMBER);
+  });
+
+  it("rejects a Globex-scoped list id", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
     repo.lists.push({
       id: "00000000-0000-4000-8000-000000000099",
       orgId: OTHER_ORG,

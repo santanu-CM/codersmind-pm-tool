@@ -7,7 +7,7 @@ import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
 import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
 import { BoardView } from "./BoardView";
-import { canWriteTasks } from "./permissions";
+import { canCreateTasks, canWriteTasks } from "./permissions";
 import { createErrorMessage, moveErrorMessage, useBoard } from "./useBoard";
 
 export function BoardPage() {
@@ -20,6 +20,7 @@ export function BoardPage() {
   const { orgId, current: org, ready: orgReady } = useOrg();
   const { projectsResolved, projects, projectId, setProjectId } = useProject();
   const canWrite = canWriteTasks(org?.role);
+  const canCreate = canCreateTasks(org?.role);
   const openTaskId = searchParams.get("task");
   const { boardQuery, membersQuery, moveMutation, createMutation } = useBoard(
     accessToken,
@@ -92,6 +93,7 @@ export function BoardPage() {
           members={membersQuery.data ?? []}
           timeZone={user?.timezone ?? "UTC"}
           canWrite={canWrite}
+          canCreate={canCreate}
           createPending={createMutation.isPending}
           createError={
             createMutation.isError ? createErrorMessage(t, tc, createMutation.error) : undefined

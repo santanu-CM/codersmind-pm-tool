@@ -20,8 +20,9 @@ const base = "/api/v1/orgs/:orgId/projects/:projectId";
  * Visibility: admin/manager see all org projects; member/client only with
  * a project_members row (404 PROJECT_NOT_FOUND otherwise).
  *
- * List writes: admin|manager. Task writes (incl. labels): admin|manager|member.
- * Client is GET-only (403 AUTH_FORBIDDEN on writes).
+ * List writes: admin|manager. Task create: admin|manager|member|client.
+ * Task edit/move/delete and labels: admin|manager|member.
+ * Clients cannot PATCH/move/DELETE tasks, including ones they created.
  */
 export async function registerTaskRoutes(
   app: FastifyInstance,
@@ -32,6 +33,7 @@ export async function registerTaskRoutes(
   const { authenticate, requireOrgContext, requireOrgRoles } = guards;
   const reader = [authenticate, requireOrgContext];
   const listWriter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager")];
+  const taskCreator = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
   const taskWriter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member")];
 
   app.get(`${base}/task-lists`, { preHandler: reader }, (request, reply) =>
@@ -52,7 +54,7 @@ export async function registerTaskRoutes(
 
   app.get(`${base}/board`, { preHandler: reader }, (request, reply) => controller.getBoard(request, reply));
   app.get(`${base}/tasks`, { preHandler: reader }, (request, reply) => controller.listTasks(request, reply));
-  app.post(`${base}/tasks`, { preHandler: taskWriter, ...writeRateLimit }, (request, reply) =>
+  app.post(`${base}/tasks`, { preHandler: taskCreator, ...writeRateLimit }, (request, reply) =>
     controller.createTask(request, reply),
   );
   app.get(`${base}/tasks/:taskId`, { preHandler: reader }, (request, reply) => controller.getTask(request, reply));
