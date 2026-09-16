@@ -1,0 +1,149 @@
+openapi: 3.0.3
+info:
+  title: CodersMind PM Tool API — Task attachments
+  version: 0.1.0
+paths:
+  /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/attachments:
+    get:
+      summary: List attachments on a task (metadata only; no r2Key or download URL)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: projectId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Attachments for the task
+        "404":
+          description: PROJECT_NOT_FOUND or TASK_NOT_FOUND
+    post:
+      summary: Complete an upload after the client PUTs to the presigned URL (admin, manager, member)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: projectId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attachmentId, filename, contentType, byteSize]
+              properties:
+                attachmentId: { type: string, format: uuid }
+                filename: { type: string }
+                contentType: { type: string, enum: [image/png, image/jpeg, image/webp, image/gif, application/pdf] }
+                byteSize: { type: integer, maximum: 26214400 }
+      responses:
+        "201":
+          description: Created (version=1, approvalStatus=pending)
+        "400":
+          description: ATTACHMENT_UPLOAD_INCOMPLETE or ATTACHMENT_TYPE_MISMATCH
+        "403":
+          description: AUTH_FORBIDDEN
+  /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/attachments/uploads:
+    post:
+      summary: Initiate a presigned PUT (admin, manager, member)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: projectId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, contentType, byteSize]
+              properties:
+                filename: { type: string }
+                contentType: { type: string, enum: [image/png, image/jpeg, image/webp, image/gif, application/pdf] }
+                byteSize: { type: integer, maximum: 26214400 }
+      responses:
+        "201":
+          description: attachmentId, key, uploadUrl, requiredHeaders, expiresAt
+        "403":
+          description: AUTH_FORBIDDEN
+  /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/attachments/{attachmentId}/download:
+    get:
+      summary: Short-lived presigned GET (project readers, including client)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: projectId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: attachmentId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: downloadUrl and expiresAt
+        "404":
+          description: ATTACHMENT_NOT_FOUND
+  /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/attachments/{attachmentId}:
+    delete:
+      summary: Delete DB row and object (admin, manager, member)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: projectId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: attachmentId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Deleted
+        "403":
+          description: AUTH_FORBIDDEN
+        "404":
+          description: ATTACHMENT_NOT_FOUND

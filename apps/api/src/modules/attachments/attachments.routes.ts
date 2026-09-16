@@ -1,0 +1,47 @@
+import type { FastifyInstance } from "fastify";
+import type { createAuthGuards } from "../../plugins/auth-guards.js";
+import { createAttachmentsController } from "./attachments.controller.js";
+import type { AttachmentsService } from "./attachments.service.js";
+
+type AuthGuards = ReturnType<typeof createAuthGuards>;
+
+const writeRateLimit = {
+  config: {
+    rateLimit: {
+      max: 30,
+      timeWindow: "1 minute",
+    },
+  },
+};
+
+const base = "/api/v1/orgs/:orgId/projects/:projectId/tasks/:taskId/attachments";
+
+/**
+ * Visibility: same as tasks. Upload/complete/delete: admin|manager|member.
+ * Client/viewer is GET-only (list + download). List metadata never includes
+ * r2Key or a download URL.
+ */
+export async function registerAttachmentRoutes(
+  app: FastifyInstance,
+  service: AttachmentsService,
+  guards: AuthGuards,
+): Promise<void> {
+  const controller = createAttachmentsController(service);
+  const { authenticate, requireOrgContext, requireOrgRoles } = guards;
+  const reader = [authenticate, requireOrgContext];
+  const writer = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member")];
+
+  app.get(base, { preHandler: reader }, (request, reply) => controller.listAttachments(request, reply));
+  app.post(`${base}/uploads`, { preHandler: writer, ...writeRateLimit }, (request, reply) =>
+    controller.initiateUpload(request, reply),
+  );
+  app.post(base, { preHandler: writer, ...writeRateLimit }, (request, reply) =>
+    controller.completeUpload(request, reply),
+  );
+  app.get(`${base}/:attachmentId/download`, { preHandler: reader }, (request, reply) =>
+    controller.downloadAttachment(request, reply),
+  );
+  app.delete(`${base}/:attachmentId`, { preHandler: writer, ...writeRateLimit }, (request, reply) =>
+    controller.deleteAttachment(request, reply),
+  );
+}

@@ -28,6 +28,14 @@ export type AppConfig = {
   sseTicketExpiresIn: string;
   bcryptCost: number;
   redisUrl: string;
+  r2Endpoint: string;
+  r2AccessKeyId: string;
+  r2SecretAccessKey: string;
+  r2Bucket: string;
+  r2Region: string;
+  r2ForcePathStyle: boolean;
+  r2PresignPutExpiresIn: string;
+  r2PresignGetExpiresIn: string;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -49,5 +57,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sseTicketExpiresIn: env.SSE_TICKET_EXPIRES_IN ?? "2m",
     bcryptCost: Number(env.BCRYPT_COST ?? 10),
     redisUrl: env.REDIS_URL ?? "redis://localhost:6380",
+    r2Endpoint: env.R2_ENDPOINT ?? "http://localhost:9000",
+    r2AccessKeyId: env.R2_ACCESS_KEY_ID ?? "pmtool",
+    r2SecretAccessKey: env.R2_SECRET_ACCESS_KEY ?? "pmtoolminio",
+    r2Bucket: env.R2_BUCKET ?? "pm-tool-dev",
+    r2Region: env.R2_REGION ?? "us-east-1",
+    r2ForcePathStyle: env.R2_FORCE_PATH_STYLE !== "false",
+    r2PresignPutExpiresIn: env.R2_PRESIGN_PUT_EXPIRES_IN ?? "15m",
+    r2PresignGetExpiresIn: env.R2_PRESIGN_GET_EXPIRES_IN ?? "5m",
   };
 }

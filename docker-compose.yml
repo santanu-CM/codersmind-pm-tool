@@ -1,6 +1,6 @@
 # CodersMind PM Tool — local development skeleton (Section 1d)
 #
-# Default `docker compose up -d` starts Postgres, Redis, and Mailpit only.
+# Default `docker compose up -d` starts Postgres, Redis, Mailpit, and MinIO.
 # Application, Go, reverse-proxy, PgBouncer, and observability services are
 # Compose profiles and will be filled in as those modules are built.
 #
@@ -66,6 +66,51 @@ services:
     ports:
       - "${MAILPIT_UI_PORT:-8025}:8025"
       - "${MAILPIT_SMTP_PORT:-1025}:1025"
+    networks:
+      - pm-tool
+
+  minio:
+    image: quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: cm-pm-minio
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-pmtool}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-pmtoolminio}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-http://localhost:5173}
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      # curl /minio/health/live — same check MinIO's image uses. `mc ready local`
+      # is flaky here because the server container has no `local` mc alias.
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - pm-tool
+
+  minio-init:
+    image: quay.io/minio/mc:RELEASE.2025-04-16T18-13-26Z
+    container_name: cm-pm-minio-init
+    restart: "no"
+    environment:
+      TZ: UTC
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-pmtool}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-pmtoolminio}
+      R2_BUCKET: ${R2_BUCKET:-pm-tool-dev}
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$R2_BUCKET"
     networks:
       - pm-tool
 
@@ -240,6 +285,7 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  minio_data:
 
 networks:
   pm-tool:

@@ -3,6 +3,7 @@ import { createClient } from "redis";
 import type { AppConfig } from "./config.js";
 import { systemClock, systemTokenGenerator } from "./lib/crypto.js";
 import { prisma } from "./lib/prisma.js";
+import { createS3ObjectStore } from "./lib/object-store.js";
 import { createRedisAuthEventPublisher } from "./modules/auth/auth.events.js";
 import { createJwtSigner } from "./modules/auth/auth.jwt.js";
 import { createPrismaAuthRepository } from "./modules/auth/auth.repository.js";
@@ -16,6 +17,9 @@ import { OrgService } from "./modules/orgs/orgs.service.js";
 import { createPrismaProjectsRepository } from "./modules/projects/projects.repository.js";
 import { registerProjectRoutes } from "./modules/projects/projects.routes.js";
 import { ProjectsService } from "./modules/projects/projects.service.js";
+import { createPrismaAttachmentsRepository } from "./modules/attachments/attachments.repository.js";
+import { registerAttachmentRoutes } from "./modules/attachments/attachments.routes.js";
+import { AttachmentsService, systemIdGenerator } from "./modules/attachments/attachments.service.js";
 import { createRedisCommentEventPublisher } from "./modules/comments/comments.events.js";
 import { createPrismaCommentsRepository } from "./modules/comments/comments.repository.js";
 import { registerCommentRoutes } from "./modules/comments/comments.routes.js";
@@ -78,6 +82,13 @@ export async function buildApp(config: AppConfig) {
     createRedisCommentEventPublisher(redis),
     systemClock,
   );
+  const attachmentsService = new AttachmentsService(
+    createPrismaAttachmentsRepository(prisma),
+    createS3ObjectStore(config),
+    systemClock,
+    systemIdGenerator,
+    config,
+  );
 
   const guards = createAuthGuards({ jwt, authRepo, orgRepo });
 
@@ -86,6 +97,7 @@ export async function buildApp(config: AppConfig) {
   await registerProjectRoutes(app, projectsService, guards);
   await registerTaskRoutes(app, tasksService, guards);
   await registerCommentRoutes(app, commentsService, guards);
+  await registerAttachmentRoutes(app, attachmentsService, guards);
   await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
 
   return app;
