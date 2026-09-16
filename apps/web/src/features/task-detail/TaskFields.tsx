@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { BoardLabel, BoardTask, OrgMember, TaskPriority } from "../board/api";
 import { formatDueDate } from "../board/dates";
+import { sanitizeDescriptionHtml } from "../../lib/html";
+import { DescriptionEditor } from "./DescriptionEditor";
 
 const PRIORITIES: TaskPriority[] = ["none", "low", "medium", "high", "urgent"];
 
@@ -34,12 +36,10 @@ export function TaskFields({
   const { t } = useTranslation("task");
   const { t: tb } = useTranslation("board");
   const [title, setTitle] = useState(task.title);
-  const [description, setDescription] = useState(task.description);
 
   useEffect(() => {
     setTitle(task.title);
-    setDescription(task.description);
-  }, [task.id, task.title, task.description]);
+  }, [task.id, task.title]);
 
   const saveTitle = () => {
     const next = title.trim();
@@ -50,18 +50,10 @@ export function TaskFields({
     void onPatch({ title: next }).catch(() => setTitle(task.title));
   };
 
-  const saveDescription = () => {
-    if (!canWrite || pending || description === task.description) {
-      setDescription(task.description);
-      return;
-    }
-    void onPatch({ description }).catch(() => setDescription(task.description));
-  };
-
   const selected = new Set(task.labels.map((label) => label.id));
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {canWrite ? (
         <input
           aria-label={t("titleLabel")}
@@ -81,95 +73,103 @@ export function TaskFields({
         <h2 className="text-heading font-semibold text-neutral-900">{task.title}</h2>
       )}
 
-      <label className="block">
+      <div className="section-well">
         <span className="text-caption font-medium text-neutral-500">{t("descriptionLabel")}</span>
         {canWrite ? (
-          <textarea
-            value={description}
+          <DescriptionEditor
+            key={task.id}
+            value={task.description}
             disabled={pending}
-            rows={4}
             placeholder={t("descriptionPlaceholder")}
-            onChange={(event) => setDescription(event.target.value)}
-            onBlur={saveDescription}
-            className="mt-1 w-full border border-neutral-200 bg-white px-2 py-1.5 text-body text-neutral-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-50"
+            onSave={(html) => {
+              if (pending || html === task.description) {
+                return;
+              }
+              void onPatch({ description: html });
+            }}
+          />
+        ) : task.description.trim() ? (
+          <div
+            className="rich-text mt-1 text-body text-neutral-700"
+            dangerouslySetInnerHTML={{ __html: sanitizeDescriptionHtml(task.description) }}
           />
         ) : (
-          <p className="mt-1 whitespace-pre-wrap text-body text-neutral-700">
-            {task.description.trim() ? task.description : t("noDescription")}
-          </p>
+          <p className="mt-1 text-body text-neutral-500">{t("noDescription")}</p>
         )}
-      </label>
+      </div>
 
-      <label className="block">
-        <span className="text-caption font-medium text-neutral-500">{t("assigneeLabel")}</span>
-        {canWrite ? (
-          <select
-            value={task.assigneeUserId ?? ""}
-            disabled={pending}
-            onChange={(event) => {
-              const value = event.target.value;
-              void onPatch({ assigneeUserId: value === "" ? null : value });
-            }}
-            className="mt-1 w-full border border-neutral-200 bg-white px-2 py-1.5 text-body text-neutral-900 outline-none focus:border-brand-500"
-          >
-            <option value="">{t("unassigned")}</option>
-            {members.map((member) => (
-              <option key={member.userId} value={member.userId}>
-                {member.name}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <p className="mt-1 text-body text-neutral-700">
-            {members.find((member) => member.userId === task.assigneeUserId)?.name ?? t("unassigned")}
-          </p>
-        )}
-      </label>
+      <div className="section-well space-y-3">
+        <label className="block">
+          <span className="text-caption font-medium text-neutral-500">{t("assigneeLabel")}</span>
+          {canWrite ? (
+            <select
+              value={task.assigneeUserId ?? ""}
+              disabled={pending}
+              onChange={(event) => {
+                const value = event.target.value;
+                void onPatch({ assigneeUserId: value === "" ? null : value });
+              }}
+              className="field mt-1 w-full"
+            >
+              <option value="">{t("unassigned")}</option>
+              {members.map((member) => (
+                <option key={member.userId} value={member.userId}>
+                  {member.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="mt-1 text-body text-neutral-700">
+              {members.find((member) => member.userId === task.assigneeUserId)?.name ?? t("unassigned")}
+            </p>
+          )}
+        </label>
 
-      <label className="block">
-        <span className="text-caption font-medium text-neutral-500">{t("dueDateLabel")}</span>
-        {canWrite ? (
-          <input
-            type="date"
-            value={task.dueDate ?? ""}
-            disabled={pending}
-            onChange={(event) => {
-              const value = event.target.value;
-              void onPatch({ dueDate: value === "" ? null : value });
-            }}
-            className="mt-1 w-full border border-neutral-200 bg-white px-2 py-1.5 text-body text-neutral-900 outline-none focus:border-brand-500"
-          />
-        ) : (
-          <p className="mt-1 text-body text-neutral-700">
-            {formatDueDate(task.dueDate, timeZone) ?? t("noDueDate")}
-          </p>
-        )}
-      </label>
+        <label className="block">
+          <span className="text-caption font-medium text-neutral-500">{t("dueDateLabel")}</span>
+          {canWrite ? (
+            <input
+              type="date"
+              value={task.dueDate ?? ""}
+              disabled={pending}
+              onChange={(event) => {
+                const value = event.target.value;
+                void onPatch({ dueDate: value === "" ? null : value });
+              }}
+              className="field mt-1 w-full"
+            />
+          ) : (
+            <p className="mt-1 text-body text-neutral-700">
+              {formatDueDate(task.dueDate, timeZone) ?? t("noDueDate")}
+            </p>
+          )}
+        </label>
 
-      <label className="block">
-        <span className="text-caption font-medium text-neutral-500">{t("priorityLabel")}</span>
-        {canWrite ? (
-          <select
-            value={task.priority}
-            disabled={pending}
-            onChange={(event) => {
-              void onPatch({ priority: event.target.value as TaskPriority });
-            }}
-            className="mt-1 w-full border border-neutral-200 bg-white px-2 py-1.5 text-body text-neutral-900 outline-none focus:border-brand-500"
-          >
-            {PRIORITIES.map((priority) => (
-              <option key={priority} value={priority}>
-                {tb(`priority.${priority}`)}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <p className="mt-1 text-body text-neutral-700">{tb(`priority.${task.priority}`)}</p>
-        )}
-      </label>
+        <label className="block">
+          <span className="text-caption font-medium text-neutral-500">{t("priorityLabel")}</span>
+          {canWrite ? (
+            <select
+              value={task.priority}
+              disabled={pending}
+              onChange={(event) => {
+                void onPatch({ priority: event.target.value as TaskPriority });
+              }}
+              className="field mt-1 w-full"
+            >
+              {PRIORITIES.map((priority) => (
+                <option key={priority} value={priority}>
+                  {tb(`priority.${priority}`)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="mt-1 text-body text-neutral-700">{tb(`priority.${task.priority}`)}</p>
+          )}
+        </label>
+      </div>
 
-      <fieldset>
-        <legend className="text-caption font-medium text-neutral-500">{t("labelsLabel")}</legend>
+      <div className="section-well">
+        <p className="text-caption font-medium text-neutral-500">{t("labelsLabel")}</p>
         {labels.length === 0 ? (
           <p className="mt-1 text-body text-neutral-500">{t("noLabels")}</p>
         ) : (
@@ -217,7 +217,7 @@ export function TaskFields({
         {!canWrite && task.labels.length === 0 ? (
           <p className="mt-1 text-body text-neutral-500">{t("noLabels")}</p>
         ) : null}
-      </fieldset>
+      </div>
 
       {error ? (
         <p className="text-caption text-danger" role="alert">

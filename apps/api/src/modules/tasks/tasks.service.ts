@@ -1,6 +1,7 @@
 import type { OrgRole, TaskPriority } from "@prisma/client";
 import type { Clock } from "../../lib/crypto.js";
 import { AppError, ErrorCode } from "../../errors.js";
+import { sanitizeDescriptionHtml } from "../../lib/html.js";
 import { formatCalendarDate, parseCalendarDate } from "./tasks.dates.js";
 import type { TaskEventPublisher } from "./tasks.events.js";
 import { isPermutation } from "./tasks.order.js";
@@ -230,7 +231,7 @@ export class TasksService {
         taskListId: input.taskListId,
         parentTaskId: input.parentTaskId ?? null,
         title: input.title,
-        description: input.description ?? "",
+        description: sanitizeDescriptionHtml(input.description ?? ""),
         priority: input.priority ?? "none",
         assigneeUserId,
         createdByUserId: actor.userId,
@@ -284,7 +285,7 @@ export class TasksService {
       projectId: actor.projectId,
       taskId,
       title: input.title,
-      description: input.description,
+      description: input.description === undefined ? undefined : sanitizeDescriptionHtml(input.description),
       assigneeUserId,
       dueDate,
       priority: input.priority,

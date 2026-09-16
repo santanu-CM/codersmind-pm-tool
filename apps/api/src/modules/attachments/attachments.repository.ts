@@ -22,6 +22,7 @@ export type AttachmentRecord = {
   projectId: string;
   taskId: string;
   uploadedByUserId: string;
+  commentId: string | null;
   r2Key: string;
   originalFilename: string;
   contentType: string;
@@ -58,6 +59,7 @@ const attachmentSelect = {
   projectId: true,
   taskId: true,
   uploadedByUserId: true,
+  commentId: true,
   r2Key: true,
   originalFilename: true,
   contentType: true,

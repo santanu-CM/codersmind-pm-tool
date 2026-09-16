@@ -1,4 +1,11 @@
-import type { OrgRole, PrismaClient } from "@prisma/client";
+import type { OrgRole, PrismaClient, ProofApprovalStatus } from "@prisma/client";
+
+export class CommentAttachmentLinkError extends Error {
+  constructor() {
+    super("COMMENT_ATTACHMENT_INVALID");
+    this.name = "CommentAttachmentLinkError";
+  }
+}
 
 export type ProjectRef = {
   id: string;
@@ -16,6 +23,22 @@ export type TaskRef = {
   projectId: string;
 };
 
+export type CommentAttachmentRecord = {
+  id: string;
+  orgId: string;
+  projectId: string;
+  taskId: string;
+  commentId: string | null;
+  uploadedByUserId: string;
+  originalFilename: string;
+  contentType: string;
+  byteSize: number;
+  version: number;
+  approvalStatus: ProofApprovalStatus;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 export type CommentRecord = {
   id: string;
   orgId: string;
@@ -24,6 +47,7 @@ export type CommentRecord = {
   body: string;
   createdAt: Date;
   updatedAt: Date;
+  attachments: CommentAttachmentRecord[];
 };
 
 export type CommentsRepository = {
@@ -32,7 +56,13 @@ export type CommentsRepository = {
   findTask(orgId: string, projectId: string, taskId: string): Promise<TaskRef | null>;
   listComments(orgId: string, taskId: string): Promise<CommentRecord[]>;
   findComment(orgId: string, taskId: string, commentId: string): Promise<CommentRecord | null>;
-  createComment(input: { orgId: string; taskId: string; authorId: string; body: string }): Promise<CommentRecord>;
+  createComment(input: {
+    orgId: string;
+    taskId: string;
+    authorId: string;
+    body: string;
+    attachmentIds?: string[];
+  }): Promise<CommentRecord>;
   updateComment(input: {
     orgId: string;
     taskId: string;
@@ -42,6 +72,22 @@ export type CommentsRepository = {
   deleteComment(orgId: string, taskId: string, commentId: string): Promise<boolean>;
 };
 
+const commentAttachmentSelect = {
+  id: true,
+  orgId: true,
+  projectId: true,
+  taskId: true,
+  commentId: true,
+  uploadedByUserId: true,
+  originalFilename: true,
+  contentType: true,
+  byteSize: true,
+  version: true,
+  approvalStatus: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
 const commentSelect = {
   id: true,
   orgId: true,
@@ -50,6 +96,10 @@ const commentSelect = {
   body: true,
   createdAt: true,
   updatedAt: true,
+  attachments: {
+    orderBy: { createdAt: "asc" as const },
+    select: commentAttachmentSelect,
+  },
 } as const;
 
 export function createPrismaCommentsRepository(prisma: PrismaClient): CommentsRepository {
@@ -91,14 +141,36 @@ export function createPrismaCommentsRepository(prisma: PrismaClient): CommentsRe
     },
 
     async createComment(input) {
-      return prisma.taskComment.create({
-        data: {
-          orgId: input.orgId,
-          taskId: input.taskId,
-          authorId: input.authorId,
-          body: input.body,
-        },
-        select: commentSelect,
+      const attachmentIds = [...new Set(input.attachmentIds ?? [])];
+      return prisma.$transaction(async (tx) => {
+        const comment = await tx.taskComment.create({
+          data: {
+            orgId: input.orgId,
+            taskId: input.taskId,
+            authorId: input.authorId,
+            body: input.body,
+          },
+          select: { id: true },
+        });
+        if (attachmentIds.length > 0) {
+          const result = await tx.taskAttachment.updateMany({
+            where: {
+              id: { in: attachmentIds },
+              orgId: input.orgId,
+              taskId: input.taskId,
+              uploadedByUserId: input.authorId,
+              commentId: null,
+            },
+            data: { commentId: comment.id },
+          });
+          if (result.count !== attachmentIds.length) {
+            throw new CommentAttachmentLinkError();
+          }
+        }
+        return tx.taskComment.findUniqueOrThrow({
+          where: { id: comment.id },
+          select: commentSelect,
+        });
       });
     },
 

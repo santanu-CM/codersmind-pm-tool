@@ -8,7 +8,15 @@ import { createAuthGuards } from "../../plugins/auth-guards.js";
 import { registerErrorHandler } from "../../plugins/error-handler.js";
 import type { OrgMemberRecord, OrgRecord, OrgRepository } from "../orgs/orgs.repository.js";
 import { noopCommentEventPublisher } from "./comments.events.js";
-import type { CommentRecord, CommentsRepository, MemberRef, ProjectRef, TaskRef } from "./comments.repository.js";
+import {
+  CommentAttachmentLinkError,
+  type CommentAttachmentRecord,
+  type CommentRecord,
+  type CommentsRepository,
+  type MemberRef,
+  type ProjectRef,
+  type TaskRef,
+} from "./comments.repository.js";
 import { registerCommentRoutes } from "./comments.routes.js";
 import { CommentsService } from "./comments.service.js";
 
@@ -26,6 +34,8 @@ const TASK_A2 = "00000000-0000-4000-8000-000000000043";
 const TASK_B = "00000000-0000-4000-8000-000000000042";
 const COMMENT_A = "00000000-0000-4000-8000-000000000081";
 const COMMENT_B = "00000000-0000-4000-8000-000000000082";
+const ATTACH_A = "00000000-0000-4000-8000-000000000091";
+const ATTACH_B = "00000000-0000-4000-8000-000000000092";
 const NOW = new Date("2026-09-15T12:00:00.000Z");
 
 class Store implements AuthRepository, OrgRepository, CommentsRepository {
@@ -36,6 +46,7 @@ class Store implements AuthRepository, OrgRepository, CommentsRepository {
   projectMembers: { orgId: string; projectId: string; userId: string; role: OrgRole }[] = [];
   tasks: TaskRef[] = [];
   comments: CommentRecord[] = [];
+  attachments: CommentAttachmentRecord[] = [];
   seq = 90;
 
   async findUserByEmail(email: string) {
@@ -104,14 +115,41 @@ class Store implements AuthRepository, OrgRepository, CommentsRepository {
     return this.tasks.find((row) => row.id === taskId && row.orgId === orgId && row.projectId === projectId) ?? null;
   }
   async listComments(orgId: string, taskId: string) {
-    return this.comments.filter((row) => row.orgId === orgId && row.taskId === taskId);
+    return this.comments
+      .filter((row) => row.orgId === orgId && row.taskId === taskId)
+      .map((row) => ({
+        ...row,
+        attachments: this.attachments.filter((item) => item.commentId === row.id),
+      }));
   }
   async findComment(orgId: string, taskId: string, commentId: string) {
     return (
       this.comments.find((row) => row.id === commentId && row.orgId === orgId && row.taskId === taskId) ?? null
     );
   }
-  async createComment(input: { orgId: string; taskId: string; authorId: string; body: string }) {
+  async createComment(input: {
+    orgId: string;
+    taskId: string;
+    authorId: string;
+    body: string;
+    attachmentIds?: string[];
+  }) {
+    const attachmentIds = [...new Set(input.attachmentIds ?? [])];
+    const linked: CommentAttachmentRecord[] = [];
+    for (const id of attachmentIds) {
+      const row = this.attachments.find(
+        (item) =>
+          item.id === id &&
+          item.orgId === input.orgId &&
+          item.taskId === input.taskId &&
+          item.uploadedByUserId === input.authorId &&
+          item.commentId === null,
+      );
+      if (!row) {
+        throw new CommentAttachmentLinkError();
+      }
+      linked.push(row);
+    }
     const row: CommentRecord = {
       id: `00000000-0000-4000-8000-0000000000${this.seq++}`,
       orgId: input.orgId,
@@ -120,7 +158,11 @@ class Store implements AuthRepository, OrgRepository, CommentsRepository {
       body: input.body,
       createdAt: NOW,
       updatedAt: NOW,
+      attachments: linked,
     };
+    for (const attachment of linked) {
+      attachment.commentId = row.id;
+    }
     this.comments.push(row);
     return row;
   }
@@ -140,6 +182,11 @@ class Store implements AuthRepository, OrgRepository, CommentsRepository {
       return false;
     }
     this.comments.splice(index, 1);
+    for (const attachment of this.attachments) {
+      if (attachment.commentId === commentId) {
+        attachment.commentId = null;
+      }
+    }
     return true;
   }
 }
@@ -199,6 +246,7 @@ async function createHarness() {
       body: "Acme client note",
       createdAt: NOW,
       updatedAt: NOW,
+      attachments: [],
     },
     {
       id: COMMENT_B,
@@ -206,6 +254,39 @@ async function createHarness() {
       taskId: TASK_B,
       authorId: ADMIN_B,
       body: "Globex secret comment",
+      createdAt: NOW,
+      updatedAt: NOW,
+      attachments: [],
+    },
+  );
+  store.attachments.push(
+    {
+      id: ATTACH_A,
+      orgId: ORG_A,
+      projectId: PROJECT_A1,
+      taskId: TASK_A,
+      commentId: null,
+      uploadedByUserId: CLIENT_A,
+      originalFilename: "acme.png",
+      contentType: "image/png",
+      byteSize: 12,
+      version: 1,
+      approvalStatus: "pending",
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    {
+      id: ATTACH_B,
+      orgId: ORG_B,
+      projectId: PROJECT_B,
+      taskId: TASK_B,
+      commentId: null,
+      uploadedByUserId: ADMIN_B,
+      originalFilename: "globex-secret.png",
+      contentType: "image/png",
+      byteSize: 12,
+      version: 1,
+      approvalStatus: "pending",
       createdAt: NOW,
       updatedAt: NOW,
     },
@@ -375,5 +456,49 @@ describe("comment tenant isolation", () => {
     });
     expect(res.statusCode).toBe(400);
     expect(errorCode(res.json())).toBe(ErrorCode.VALIDATION_ERROR);
+  });
+
+  it("links a client-owned Acme file and rejects a Globex attachment id", async () => {
+    harness = await createHarness();
+    const created = await harness.app.inject({
+      method: "POST",
+      url: commentsUrl(ORG_A, PROJECT_A1, TASK_A),
+      headers: {
+        authorization: `Bearer ${harness.tokenClient}`,
+        "content-type": "application/json",
+      },
+      payload: { body: "", attachmentIds: [ATTACH_A] },
+    });
+    expect(created.statusCode).toBe(201);
+    const data = (created.json() as { data: { id: string; attachments: { id: string; commentId: string }[] } }).data;
+    expect(data.attachments).toEqual([
+      expect.objectContaining({ id: ATTACH_A, commentId: data.id, taskId: TASK_A }),
+    ]);
+
+    const listed = await harness.app.inject({
+      method: "GET",
+      url: commentsUrl(ORG_A, PROJECT_A1, TASK_A),
+      headers: { authorization: `Bearer ${harness.tokenClient}` },
+    });
+    expect(listed.statusCode).toBe(200);
+    const body = JSON.stringify(listed.json());
+    expect(body).toContain(ATTACH_A);
+    expect(body).toContain(data.id);
+    expect(body).not.toContain(ATTACH_B);
+    expect(body).not.toContain("Globex");
+
+    const stolen = await harness.app.inject({
+      method: "POST",
+      url: commentsUrl(ORG_A, PROJECT_A1, TASK_A),
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { body: "Stolen file", attachmentIds: [ATTACH_B] },
+    });
+    expect(stolen.statusCode).toBe(400);
+    expect(errorCode(stolen.json())).toBe(ErrorCode.COMMENT_ATTACHMENT_INVALID);
+    expect(JSON.stringify(stolen.json())).not.toContain("Globex");
+    expect(JSON.stringify(stolen.json())).not.toContain(ATTACH_B);
   });
 });

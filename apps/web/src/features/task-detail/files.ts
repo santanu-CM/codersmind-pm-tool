@@ -28,6 +28,7 @@ export function formatDuration(seconds: number): string {
 }
 
 export const ALLOWED_ATTACHMENT_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"] as const;
+export const IMAGE_ATTACHMENT_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 const EXT_TYPES: Record<string, (typeof ALLOWED_ATTACHMENT_TYPES)[number]> = {
@@ -45,4 +46,25 @@ export function declaredContentType(file: File): (typeof ALLOWED_ATTACHMENT_TYPE
   }
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   return EXT_TYPES[ext] ?? null;
+}
+
+export function isImageAttachmentType(type: string): boolean {
+  return (IMAGE_ATTACHMENT_TYPES as readonly string[]).includes(type);
+}
+
+export function clipboardImageFiles(clipboardData: DataTransfer | null): File[] {
+  if (!clipboardData) {
+    return [];
+  }
+  const fromFiles = Array.from(clipboardData.files).filter((file) => {
+    const declared = declaredContentType(file);
+    return Boolean(declared && isImageAttachmentType(declared));
+  });
+  if (fromFiles.length > 0) {
+    return fromFiles;
+  }
+  return Array.from(clipboardData.items)
+    .filter((item) => item.kind === "file" && isImageAttachmentType(item.type))
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => Boolean(file));
 }

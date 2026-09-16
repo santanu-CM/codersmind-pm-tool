@@ -166,6 +166,7 @@ function attachment(
     projectId,
     taskId,
     uploadedByUserId: ADMIN_A,
+    commentId: null,
     r2Key: `orgs/${orgId}/projects/${projectId}/tasks/${taskId}/${id}/${filename}`,
     originalFilename: filename,
     contentType: "image/png",
@@ -360,7 +361,7 @@ describe("attachment tenant isolation", () => {
     expect(leaksStorage(res.body)).toBe(false);
   });
 
-  it("forbids client upload and delete without leaking a URL", async () => {
+  it("lets a client initiate on their org task, 404s across orgs, and forbids delete", async () => {
     harness = await createHarness();
     const upload = await harness.app.inject({
       method: "POST",
@@ -371,9 +372,22 @@ describe("attachment tenant isolation", () => {
       },
       payload: { filename: "client.png", contentType: "image/png", byteSize: 12 },
     });
-    expect(upload.statusCode).toBe(403);
-    expect(errorCode(upload.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
-    expect(leaksStorage(upload.body)).toBe(false);
+    expect(upload.statusCode).toBe(201);
+    expect(errorCode(upload.json())).toBeUndefined();
+    expect((upload.json() as { data: { uploadUrl: string } }).data.uploadUrl).toContain("sig=put");
+
+    const cross = await harness.app.inject({
+      method: "POST",
+      url: attachmentsUrl(ORG_A, PROJECT_A1, TASK_B, "/uploads"),
+      headers: {
+        authorization: `Bearer ${harness.tokenClient}`,
+        "content-type": "application/json",
+      },
+      payload: { filename: "stolen.png", contentType: "image/png", byteSize: 12 },
+    });
+    expect(cross.statusCode).toBe(404);
+    expect(errorCode(cross.json())).toBe(ErrorCode.TASK_NOT_FOUND);
+    expect(leaksStorage(cross.body)).toBe(false);
 
     const del = await harness.app.inject({
       method: "DELETE",

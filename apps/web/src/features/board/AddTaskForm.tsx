@@ -54,20 +54,20 @@ export function AddTaskForm({
         onChange={(event) => setTitle(event.target.value)}
         placeholder={t("addTaskPlaceholder")}
         autoFocus
-        className="w-full border border-neutral-200 bg-white px-2 py-1.5 text-body text-neutral-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-50"
+        className="field w-full"
       />
       {error ? <p className="text-caption text-danger">{error}</p> : null}
       <div className="flex gap-2">
         <button
           type="submit"
           disabled={pending || !title.trim()}
-          className="bg-brand-500 px-2.5 py-1 text-caption font-medium text-white hover:bg-brand-600 disabled:bg-brand-400"
+          className="btn-primary px-2.5 py-1 text-caption"
         >
           {t("addTaskSubmit")}
         </button>
         <button
           type="button"
-          className="px-2.5 py-1 text-caption text-neutral-700 hover:text-neutral-900"
+          className="btn-quiet px-2.5 py-1 text-caption"
           onClick={() => {
             setOpen(false);
             setTitle("");

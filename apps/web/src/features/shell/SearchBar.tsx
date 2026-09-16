@@ -71,7 +71,7 @@ export function SearchBar() {
             setOpen(true);
           }
         }}
-        className="w-full border border-neutral-200 bg-white px-3 py-1.5 text-body text-neutral-900 outline-none placeholder:text-neutral-500 focus:border-brand-500 focus:ring-2 focus:ring-brand-50"
+        className="field w-full px-3 py-1.5 placeholder:text-neutral-500"
       />
       {showPanel ? (
         <div className="absolute left-0 right-0 z-20 mt-1 border border-neutral-200 bg-white py-2">

@@ -3,7 +3,7 @@ import { calendarDateSchema } from "./tasks.dates.js";
 
 const nameSchema = z.string().trim().min(1).max(120);
 const titleSchema = z.string().trim().min(1).max(200);
-const descriptionSchema = z.string().max(4000);
+const descriptionSchema = z.string().max(20_000);
 const colorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 const prioritySchema = z.enum(["none", "low", "medium", "high", "urgent"]);
 

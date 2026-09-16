@@ -39,7 +39,7 @@ export function OrgSwitcher() {
                 <button
                   type="button"
                   className={`block w-full px-3 py-2 text-left text-body hover:bg-neutral-50 ${
-                    selected ? "font-medium text-brand-500" : "text-neutral-900"
+                    selected ? "bg-brand-50 font-medium text-brand-500" : "text-neutral-900"
                   }`}
                   onClick={() => {
                     setOrgId(org.id);

@@ -38,6 +38,7 @@ export type TaskComment = {
   body: string;
   createdAt: string;
   updatedAt: string;
+  attachments: TaskAttachment[];
 };
 
 export function listComments(accessToken: string, orgId: string, projectId: string, taskId: string) {
@@ -52,13 +53,13 @@ export function createComment(
   orgId: string,
   projectId: string,
   taskId: string,
-  body: string,
+  body: { body: string; attachmentIds?: string[] },
 ) {
   return apiRequest<TaskComment>(`/api/v1/orgs/${orgId}/projects/${projectId}/tasks/${taskId}/comments`, {
     method: "POST",
     accessToken,
     orgId,
-    body: { body },
+    body,
   });
 }
 
@@ -94,6 +95,7 @@ export type TaskAttachment = {
   orgId: string;
   projectId: string;
   taskId: string;
+  commentId: string | null;
   uploadedByUserId: string;
   originalFilename: string;
   contentType: string;

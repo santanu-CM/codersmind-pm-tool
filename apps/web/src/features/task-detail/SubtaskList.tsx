@@ -24,7 +24,7 @@ export function SubtaskList({
   const [title, setTitle] = useState("");
 
   return (
-    <section>
+    <section className="section-well">
       <h3 className="text-label font-medium text-neutral-900">{t("subtasksTitle")}</h3>
       {subtasks.length === 0 ? (
         <p className="mt-2 text-caption text-neutral-500">{t("subtasksEmpty")}</p>
@@ -65,20 +65,20 @@ export function SubtaskList({
               value={title}
               onChange={(event) => setTitle(event.target.value)}
               placeholder={t("addSubtaskPlaceholder")}
-              className="w-full border border-neutral-200 bg-white px-2 py-1.5 text-body outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-50"
+              className="field w-full"
             />
             {error ? <p className="text-caption text-danger">{error}</p> : null}
             <div className="flex gap-2">
               <button
                 type="submit"
                 disabled={pending || !title.trim()}
-                className="bg-brand-500 px-2.5 py-1 text-caption font-medium text-white hover:bg-brand-600 disabled:bg-brand-400"
+                className="btn-primary px-2.5 py-1 text-caption"
               >
                 {t("addSubtaskSubmit")}
               </button>
               <button
                 type="button"
-                className="px-2.5 py-1 text-caption text-neutral-700"
+                className="btn-quiet px-2.5 py-1 text-caption"
                 onClick={() => {
                   setOpen(false);
                   setTitle("");

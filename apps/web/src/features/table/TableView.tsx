@@ -14,10 +14,6 @@ import {
 
 const PRIORITIES: TaskPriority[] = ["none", "low", "medium", "high", "urgent"];
 
-function selectClass() {
-  return "border border-neutral-200 bg-white px-2 py-1.5 text-body text-neutral-900";
-}
-
 export function TableView({
   board,
   members,
@@ -87,7 +83,7 @@ export function TableView({
         <label className="flex items-center gap-2 text-caption text-neutral-700">
           {t("table.filters.list")}
           <select
-            className={selectClass()}
+            className="field"
             value={listId}
             onChange={(event) => setListId(event.target.value)}
           >
@@ -102,7 +98,7 @@ export function TableView({
         <label className="flex items-center gap-2 text-caption text-neutral-700">
           {t("table.filters.assignee")}
           <select
-            className={selectClass()}
+            className="field"
             value={assignee}
             onChange={(event) => setAssignee(event.target.value as AssigneeFilter)}
           >
@@ -118,7 +114,7 @@ export function TableView({
         <label className="flex items-center gap-2 text-caption text-neutral-700">
           {t("table.filters.priority")}
           <select
-            className={selectClass()}
+            className="field"
             value={priority}
             onChange={(event) => setPriority(event.target.value as PriorityFilter)}
           >
@@ -133,7 +129,7 @@ export function TableView({
         <label className="flex items-center gap-2 text-caption text-neutral-700">
           {t("table.filters.due")}
           <select
-            className={selectClass()}
+            className="field"
             value={due}
             onChange={(event) => setDue(event.target.value as DueFilter)}
           >
@@ -161,12 +157,12 @@ export function TableView({
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full min-w-[56rem] border-collapse text-left">
-            <thead className="sticky top-0 bg-white">
+            <thead className="sticky top-0 bg-neutral-50">
               <tr className="border-b border-neutral-200">
                 <th aria-sort={ariaSort("title")} className="px-6 py-2 text-caption font-medium text-neutral-500">
                   <button
                     type="button"
-                    className={`text-caption font-medium ${sortKey === "title" ? "text-brand-500" : "text-neutral-500"}`}
+                    className={`block w-full p-0 text-left text-caption font-medium ${sortKey === "title" ? "text-brand-500" : "text-neutral-500"}`}
                     onClick={() => toggleSort("title")}
                     aria-label={`${t("table.columns.title")}. ${sortHint("title")}`}
                   >
@@ -177,7 +173,7 @@ export function TableView({
                 <th aria-sort={ariaSort("dueDate")} className="px-3 py-2 text-caption font-medium text-neutral-500">
                   <button
                     type="button"
-                    className={`text-caption font-medium ${sortKey === "dueDate" ? "text-brand-500" : "text-neutral-500"}`}
+                    className={`block w-full p-0 text-left text-caption font-medium ${sortKey === "dueDate" ? "text-brand-500" : "text-neutral-500"}`}
                     onClick={() => toggleSort("dueDate")}
                     aria-label={`${t("table.columns.dueDate")}. ${sortHint("dueDate")}`}
                   >
@@ -187,7 +183,7 @@ export function TableView({
                 <th aria-sort={ariaSort("priority")} className="px-3 py-2 text-caption font-medium text-neutral-500">
                   <button
                     type="button"
-                    className={`text-caption font-medium ${sortKey === "priority" ? "text-brand-500" : "text-neutral-500"}`}
+                    className={`block w-full p-0 text-left text-caption font-medium ${sortKey === "priority" ? "text-brand-500" : "text-neutral-500"}`}
                     onClick={() => toggleSort("priority")}
                     aria-label={`${t("table.columns.priority")}. ${sortHint("priority")}`}
                   >
@@ -199,16 +195,17 @@ export function TableView({
               </tr>
             </thead>
             <tbody>
-              {visible.map((row) => {
+              {visible.map((row, index) => {
                 const assigneeMember = row.assigneeUserId ? memberById.get(row.assigneeUserId) : undefined;
                 const dueLabel = formatDueDate(row.dueDate, timeZone);
+                const nested = Boolean(row.parentTaskId && visible[index - 1]?.id === row.parentTaskId);
                 return (
-                  <tr key={row.id} className="border-b border-neutral-200">
+                  <tr key={row.id} className="border-b border-neutral-200 even:bg-neutral-50 hover:bg-brand-50">
                     <td className="px-6 py-2.5">
                       <button
                         type="button"
-                        className={`text-left text-body font-medium text-brand-500 hover:text-brand-600 ${
-                          row.parentTaskId ? "pl-4" : ""
+                        className={`block w-full p-0 text-left text-body font-medium text-brand-500 hover:text-brand-600 ${
+                          nested ? "pl-4" : ""
                         }`}
                         onClick={() => onOpenTask(row.id)}
                         aria-label={t("table.openTask", { title: row.title })}

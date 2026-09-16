@@ -2,7 +2,12 @@ import type { OrgRole } from "@prisma/client";
 import type { Clock } from "../../lib/crypto.js";
 import { AppError, ErrorCode } from "../../errors.js";
 import type { CommentEventPublisher } from "./comments.events.js";
-import type { CommentRecord, CommentsRepository } from "./comments.repository.js";
+import {
+  CommentAttachmentLinkError,
+  type CommentAttachmentRecord,
+  type CommentRecord,
+  type CommentsRepository,
+} from "./comments.repository.js";
 
 export type Actor = {
   orgId: string;
@@ -23,6 +28,24 @@ function canModerateComments(role: OrgRole): boolean {
   return role === "admin" || role === "manager";
 }
 
+function toPublicAttachment(row: CommentAttachmentRecord) {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    projectId: row.projectId,
+    taskId: row.taskId,
+    commentId: row.commentId,
+    uploadedByUserId: row.uploadedByUserId,
+    originalFilename: row.originalFilename,
+    contentType: row.contentType,
+    byteSize: row.byteSize,
+    version: row.version,
+    approvalStatus: row.approvalStatus,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 function toPublicComment(row: CommentRecord) {
   return {
     id: row.id,
@@ -32,6 +55,7 @@ function toPublicComment(row: CommentRecord) {
     body: row.body,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    attachments: row.attachments.map(toPublicAttachment),
   };
 }
 
@@ -48,16 +72,29 @@ export class CommentsService {
     return rows.map(toPublicComment);
   }
 
-  async createComment(actor: Actor, taskId: string, input: { body: string; bodyOrgId?: string }) {
+  async createComment(
+    actor: Actor,
+    taskId: string,
+    input: { body: string; attachmentIds?: string[]; bodyOrgId?: string },
+  ) {
     void input.bodyOrgId;
     await this.requireVisibleTask(actor, taskId);
     this.requireCommentWrite(actor.role);
-    const row = await this.repo.createComment({
-      orgId: actor.orgId,
-      taskId,
-      authorId: actor.userId,
-      body: input.body,
-    });
+    let row: CommentRecord;
+    try {
+      row = await this.repo.createComment({
+        orgId: actor.orgId,
+        taskId,
+        authorId: actor.userId,
+        body: input.body,
+        attachmentIds: input.attachmentIds,
+      });
+    } catch (error) {
+      if (error instanceof CommentAttachmentLinkError) {
+        throw new AppError(ErrorCode.COMMENT_ATTACHMENT_INVALID, "Comment attachments are invalid", 400);
+      }
+      throw error;
+    }
     await this.events.commentAdded({
       orgId: actor.orgId,
       projectId: actor.projectId,

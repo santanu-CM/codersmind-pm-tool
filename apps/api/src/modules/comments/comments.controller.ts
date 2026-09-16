@@ -56,6 +56,7 @@ export function createCommentsController(service: CommentsService) {
       const body = createCommentBodySchema.parse(request.body);
       const data = await service.createComment(actor(request), params.taskId, {
         body: body.body,
+        attachmentIds: body.attachmentIds,
         bodyOrgId: body.orgId,
       });
       return created(reply, data);

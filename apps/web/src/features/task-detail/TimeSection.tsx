@@ -40,19 +40,19 @@ export function TimeSection({
   const [billable, setBillable] = useState(true);
 
   return (
-    <section>
+    <section className="section-well">
       <h3 className="text-label font-medium text-neutral-900">{t("timeTitle")}</h3>
       {canWrite ? (
         <div className="mt-2 space-y-2">
           {runningOnThis ? (
-            <div className="flex items-center justify-between gap-2 border border-neutral-200 px-2 py-2">
+            <div className="flex items-center justify-between gap-2 border border-neutral-200 bg-white px-2 py-2">
               <p className="text-body text-neutral-900">
                 {t("timerRunningHere")} · {formatDuration(elapsedSeconds)}
               </p>
               <button
                 type="button"
                 disabled={pending}
-                className="bg-brand-500 px-2.5 py-1 text-caption font-medium text-white hover:bg-brand-600 disabled:bg-brand-400"
+                className="btn-primary px-2.5 py-1 text-caption"
                 onClick={() => {
                   void onStop();
                 }}
@@ -61,7 +61,7 @@ export function TimeSection({
               </button>
             </div>
           ) : runningElsewhereTitle !== null ? (
-            <div className="space-y-2 border border-neutral-200 px-2 py-2">
+            <div className="space-y-2 border border-neutral-200 bg-white px-2 py-2">
               <p className="text-body text-neutral-700">
                 {runningElsewhereTitle
                   ? t("timerRunningElsewhere", { title: runningElsewhereTitle })
@@ -70,7 +70,7 @@ export function TimeSection({
               <button
                 type="button"
                 disabled={pending}
-                className="text-caption font-medium text-brand-500 hover:text-brand-600"
+                className="btn-primary px-2.5 py-1 text-caption"
                 onClick={() => {
                   void onStopOther();
                 }}
@@ -82,7 +82,7 @@ export function TimeSection({
             <button
               type="button"
               disabled={pending}
-              className="bg-brand-500 px-2.5 py-1 text-caption font-medium text-white hover:bg-brand-600 disabled:bg-brand-400"
+              className="btn-primary px-2.5 py-1 text-caption"
               onClick={() => {
                 void onStart();
               }}
@@ -91,7 +91,7 @@ export function TimeSection({
             </button>
           )}
           <form
-            className="space-y-2 border border-neutral-200 px-2 py-2"
+            className="space-y-2 border border-neutral-200 bg-white px-2 py-2"
             onSubmit={(event) => {
               event.preventDefault();
               if (!startedAt || !endedAt || pending) {
@@ -113,7 +113,7 @@ export function TimeSection({
                 type="datetime-local"
                 value={startedAt}
                 onChange={(event) => setStartedAt(event.target.value)}
-                className="mt-1 w-full border border-neutral-200 px-2 py-1 text-body outline-none focus:border-brand-500"
+                className="field mt-1 w-full"
               />
             </label>
             <label className="block text-caption text-neutral-700">
@@ -122,7 +122,7 @@ export function TimeSection({
                 type="datetime-local"
                 value={endedAt}
                 onChange={(event) => setEndedAt(event.target.value)}
-                className="mt-1 w-full border border-neutral-200 px-2 py-1 text-body outline-none focus:border-brand-500"
+                className="field mt-1 w-full"
               />
             </label>
             <label className="flex items-center gap-2 text-caption text-neutral-700">
@@ -132,7 +132,7 @@ export function TimeSection({
             <button
               type="submit"
               disabled={pending || !startedAt || !endedAt}
-              className="bg-brand-500 px-2.5 py-1 text-caption font-medium text-white hover:bg-brand-600 disabled:bg-brand-400"
+              className="btn-primary px-2.5 py-1 text-caption"
             >
               {t("manualSubmit")}
             </button>
@@ -149,7 +149,7 @@ export function TimeSection({
       ) : (
         <ul className="mt-2 space-y-1">
           {entries.map((entry) => (
-            <li key={entry.id} className="border border-neutral-200 px-2 py-1.5 text-caption text-neutral-700">
+            <li key={entry.id} className="border border-neutral-200 bg-white px-2 py-1.5 text-caption text-neutral-700">
               <span className="font-medium text-neutral-900">
                 {nameById.get(entry.userId) ?? t("byUser", { name: entry.userId.slice(0, 8) })}
               </span>

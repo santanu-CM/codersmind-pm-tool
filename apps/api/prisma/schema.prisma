@@ -1,6 +1,7 @@
 // CodersMind PM Tool — Node API owns this schema (Prisma).
-// search_vector (tsvector) is added in the init migration as a generated column
-// and is intentionally omitted here so Prisma does not try to write it.
+// search_vector (tsvector) is added in SQL migrations as a generated column
+// (init, then tag-stripped description in 20260916153000) and is intentionally
+// omitted here so Prisma does not try to write it.
 
 generator client {
   provider = "prisma-client-js"
@@ -378,9 +379,10 @@ model TaskComment {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  task   Task         @relation(fields: [taskId, orgId], references: [id, orgId], onDelete: Cascade)
-  author User         @relation(fields: [authorId], references: [id])
+  org         Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  task        Task             @relation(fields: [taskId, orgId], references: [id, orgId], onDelete: Cascade)
+  author      User             @relation(fields: [authorId], references: [id])
+  attachments TaskAttachment[]
 
   @@index([orgId, taskId, createdAt])
   @@map("task_comments")
@@ -398,6 +400,7 @@ model TaskAttachment {
   byteSize         Int                 @map("byte_size")
   version          Int                 @default(1)
   approvalStatus   ProofApprovalStatus @default(pending) @map("approval_status")
+  commentId        String?             @map("comment_id") @db.Uuid
   createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -405,10 +408,12 @@ model TaskAttachment {
   project     Project           @relation(fields: [projectId, orgId], references: [id, orgId], onDelete: Cascade)
   task        Task              @relation(fields: [taskId, orgId], references: [id, orgId], onDelete: Cascade)
   uploadedBy  User              @relation(fields: [uploadedByUserId], references: [id])
+  comment     TaskComment?      @relation(fields: [commentId], references: [id], onDelete: SetNull)
   annotations ProofAnnotation[]
 
   @@unique([id, orgId])
   @@index([orgId, taskId])
+  @@index([orgId, commentId])
   @@index([orgId, originalFilename])
   @@map("task_attachments")
 }

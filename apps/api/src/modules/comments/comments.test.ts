@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { OrgRole } from "@prisma/client";
 import { ErrorCode } from "../../errors.js";
 import { noopCommentEventPublisher, type CommentEventPublisher } from "./comments.events.js";
-import type { CommentRecord, CommentsRepository, MemberRef, ProjectRef, TaskRef } from "./comments.repository.js";
+import {
+  CommentAttachmentLinkError,
+  type CommentAttachmentRecord,
+  type CommentRecord,
+  type CommentsRepository,
+  type MemberRef,
+  type ProjectRef,
+  type TaskRef,
+} from "./comments.repository.js";
 import { CommentsService } from "./comments.service.js";
 
 const ORG = "00000000-0000-4000-8000-000000000011";
@@ -30,6 +38,7 @@ class FakeRepo implements CommentsRepository {
   ];
   tasks: TaskRef[] = [{ id: TASK, orgId: ORG, projectId: PROJECT }];
   comments: CommentRecord[] = [];
+  attachments: CommentAttachmentRecord[] = [];
   seq = 0;
 
   async findProject(orgId: string, projectId: string) {
@@ -47,14 +56,40 @@ class FakeRepo implements CommentsRepository {
   async listComments(orgId: string, taskId: string) {
     return this.comments
       .filter((row) => row.orgId === orgId && row.taskId === taskId)
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((row) => ({
+        ...row,
+        attachments: this.attachments.filter((item) => item.commentId === row.id),
+      }));
   }
   async findComment(orgId: string, taskId: string, commentId: string) {
     return (
       this.comments.find((row) => row.id === commentId && row.orgId === orgId && row.taskId === taskId) ?? null
     );
   }
-  async createComment(input: { orgId: string; taskId: string; authorId: string; body: string }) {
+  async createComment(input: {
+    orgId: string;
+    taskId: string;
+    authorId: string;
+    body: string;
+    attachmentIds?: string[];
+  }) {
+    const attachmentIds = [...new Set(input.attachmentIds ?? [])];
+    const linked: CommentAttachmentRecord[] = [];
+    for (const id of attachmentIds) {
+      const row = this.attachments.find(
+        (item) =>
+          item.id === id &&
+          item.orgId === input.orgId &&
+          item.taskId === input.taskId &&
+          item.uploadedByUserId === input.authorId &&
+          item.commentId === null,
+      );
+      if (!row) {
+        throw new CommentAttachmentLinkError();
+      }
+      linked.push(row);
+    }
     const row: CommentRecord = {
       id: `00000000-0000-4000-8000-0000000001${String(++this.seq).padStart(2, "0")}`,
       orgId: input.orgId,
@@ -63,7 +98,11 @@ class FakeRepo implements CommentsRepository {
       body: input.body,
       createdAt: NOW,
       updatedAt: NOW,
+      attachments: linked,
     };
+    for (const attachment of linked) {
+      attachment.commentId = row.id;
+    }
     this.comments.push(row);
     return row;
   }
@@ -84,6 +123,11 @@ class FakeRepo implements CommentsRepository {
       return false;
     }
     this.comments.splice(index, 1);
+    for (const attachment of this.attachments) {
+      if (attachment.commentId === commentId) {
+        attachment.commentId = null;
+      }
+    }
     return true;
   }
 }
@@ -103,6 +147,7 @@ describe("CommentsService", () => {
     const rows = await service.listComments(admin, TASK);
     expect(rows).toHaveLength(1);
     expect(rows[0].body).toBe("First");
+    expect(rows[0].attachments).toEqual([]);
     expect(rows[0].createdAt).toBe("2026-09-15T12:00:00.000Z");
   });
 
@@ -177,5 +222,57 @@ describe("CommentsService", () => {
       code: ErrorCode.TASK_NOT_FOUND,
       statusCode: 404,
     });
+  });
+
+  it("links actor-owned attachments on create and rejects foreign ids", async () => {
+    const { repo, service } = svc();
+    const own: CommentAttachmentRecord = {
+      id: "00000000-0000-4000-8000-000000000091",
+      orgId: ORG,
+      projectId: PROJECT,
+      taskId: TASK,
+      commentId: null,
+      uploadedByUserId: CLIENT,
+      originalFilename: "shot.png",
+      contentType: "image/png",
+      byteSize: 12,
+      version: 1,
+      approvalStatus: "pending",
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const otherUser: CommentAttachmentRecord = {
+      ...own,
+      id: "00000000-0000-4000-8000-000000000092",
+      uploadedByUserId: MEMBER,
+      originalFilename: "member.png",
+    };
+    const otherTask: CommentAttachmentRecord = {
+      ...own,
+      id: "00000000-0000-4000-8000-000000000093",
+      taskId: "00000000-0000-4000-8000-000000000048",
+      originalFilename: "other-task.png",
+    };
+    repo.attachments.push(own, otherUser, otherTask);
+
+    const created = await service.createComment(client, TASK, {
+      body: "",
+      attachmentIds: [own.id],
+    });
+    expect(created.body).toBe("");
+    expect(created.attachments).toHaveLength(1);
+    expect(created.attachments[0].id).toBe(own.id);
+    expect(created.attachments[0].commentId).toBe(created.id);
+    expect(own.commentId).toBe(created.id);
+
+    await expect(
+      service.createComment(client, TASK, { body: "Nope", attachmentIds: [otherUser.id] }),
+    ).rejects.toMatchObject({ code: ErrorCode.COMMENT_ATTACHMENT_INVALID, statusCode: 400 });
+    expect(otherUser.commentId).toBeNull();
+
+    await expect(
+      service.createComment(client, TASK, { body: "Nope", attachmentIds: [otherTask.id] }),
+    ).rejects.toMatchObject({ code: ErrorCode.COMMENT_ATTACHMENT_INVALID, statusCode: 400 });
+    expect(otherTask.commentId).toBeNull();
   });
 });

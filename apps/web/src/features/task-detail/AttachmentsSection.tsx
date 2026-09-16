@@ -22,14 +22,14 @@ export function AttachmentsSection({
   const inputRef = useRef<HTMLInputElement>(null);
 
   return (
-    <section>
+    <section className="section-well">
       <h3 className="text-label font-medium text-neutral-900">{t("attachmentsTitle")}</h3>
       {attachments.length === 0 ? (
         <p className="mt-2 text-caption text-neutral-500">{t("attachmentsEmpty")}</p>
       ) : (
         <ul className="mt-2 space-y-1">
           {attachments.map((attachment) => (
-            <li key={attachment.id} className="flex items-center justify-between gap-2 border border-neutral-200 px-2 py-1.5">
+            <li key={attachment.id} className="flex items-center justify-between gap-2 border border-neutral-200 bg-white px-2 py-1.5">
               <span className="min-w-0 truncate text-body text-neutral-900">{attachment.originalFilename}</span>
               <button
                 type="button"
@@ -63,7 +63,7 @@ export function AttachmentsSection({
           <button
             type="button"
             disabled={pending}
-            className="text-caption font-medium text-brand-500 hover:text-brand-600 disabled:text-brand-400"
+            className="btn-primary px-2.5 py-1 text-caption"
             onClick={() => inputRef.current?.click()}
           >
             {t("attachmentUpload")}

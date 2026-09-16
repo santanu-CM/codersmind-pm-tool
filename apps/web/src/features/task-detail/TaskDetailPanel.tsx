@@ -174,9 +174,11 @@ export function TaskDetailPanel({
   });
 
   const commentCreate = useMutation({
-    mutationFn: (body: string) => createComment(accessToken, orgId, projectId, taskId, body),
+    mutationFn: (input: { body: string; attachmentIds?: string[] }) =>
+      createComment(accessToken, orgId, projectId, taskId, input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
     },
   });
   const commentPatch = useMutation({
@@ -273,7 +275,7 @@ export function TaskDetailPanel({
       <button type="button" className="absolute inset-0 bg-neutral-900/20" aria-label={t("close")} onClick={onClose} />
       <aside
         ref={panelRef}
-        className="absolute inset-y-0 right-0 flex w-full max-w-[32rem] flex-col border-l border-neutral-200 bg-white"
+        className="absolute inset-y-0 right-0 flex w-full max-w-[40rem] flex-col border-l border-neutral-200 bg-white"
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-detail-title"
@@ -290,7 +292,7 @@ export function TaskDetailPanel({
             {t("close")}
           </button>
         </header>
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
           {missing ? (
             <div>
               <h3 className="text-heading font-semibold text-neutral-900">{t("notFoundTitle")}</h3>
@@ -332,7 +334,12 @@ export function TaskDetailPanel({
                 role={role}
                 timeZone={timeZone}
                 canWrite={writeComments}
-                pending={commentCreate.isPending || commentPatch.isPending || commentDelete.isPending}
+                pending={
+                  commentCreate.isPending ||
+                  commentPatch.isPending ||
+                  commentDelete.isPending ||
+                  uploadMutation.isPending
+                }
                 error={
                   commentCreate.isError || commentPatch.isError || commentDelete.isError
                     ? sectionError(
@@ -343,14 +350,22 @@ export function TaskDetailPanel({
                       ? sectionError(commentsQuery.error, t("errors.commentFailed"))
                       : undefined
                 }
-                onCreate={async (body) => {
-                  await commentCreate.mutateAsync(body);
+                onCreate={async (body, attachmentIds) => {
+                  await commentCreate.mutateAsync({ body, attachmentIds });
                 }}
                 onPatch={async (commentId, body) => {
                   await commentPatch.mutateAsync({ commentId, body });
                 }}
                 onDelete={async (commentId) => {
                   await commentDelete.mutateAsync(commentId);
+                }}
+                onUploadFile={async (file) => uploadMutation.mutateAsync(file)}
+                onPreviewUrl={async (attachment) => {
+                  const data = await downloadAttachment(accessToken, orgId, projectId, taskId, attachment.id);
+                  return data.downloadUrl;
+                }}
+                onOpenAttachment={async (attachment) => {
+                  await downloadMutation.mutateAsync(attachment);
                 }}
               />
               <AttachmentsSection

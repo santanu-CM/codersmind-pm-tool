@@ -64,7 +64,7 @@ export function TextField({
         id={id}
         type={type}
         autoComplete={autoComplete}
-        className="w-full border border-neutral-200 bg-white px-3 py-2 text-body text-neutral-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-50"
+        className="field w-full px-3 py-2"
         {...inputProps}
       />
       <FieldError message={error} />
@@ -83,7 +83,7 @@ export function PrimaryButton({
     <button
       type="submit"
       disabled={disabled}
-      className="w-full bg-brand-500 px-4 py-2.5 text-body font-medium text-white hover:bg-brand-600 active:bg-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:bg-brand-400"
+      className="btn-primary w-full px-4 py-2.5 text-body"
     >
       {children}
     </button>

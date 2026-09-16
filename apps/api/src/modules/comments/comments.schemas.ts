@@ -17,10 +17,23 @@ export const commentParamsSchema = taskParamsSchema.extend({
 
 export const createCommentBodySchema = z
   .object({
-    body: commentBodySchema,
+    body: z.string().max(10_000).optional(),
+    attachmentIds: z.array(z.string().uuid()).max(20).optional(),
     orgId: z.string().uuid().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const body = (value.body ?? "").trim();
+    const ids = value.attachmentIds ?? [];
+    if (body.length < 1 && ids.length < 1) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["body"], message: "Required" });
+    }
+  })
+  .transform((value) => ({
+    body: (value.body ?? "").trim(),
+    attachmentIds: [...new Set(value.attachmentIds ?? [])],
+    orgId: value.orgId,
+  }));
 
 export const patchCommentBodySchema = z
   .object({

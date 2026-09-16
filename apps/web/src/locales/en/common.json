@@ -49,6 +49,7 @@
     "TASK_NOT_FOUND": "That task could not be found.",
     "TASK_LIST_NOT_FOUND": "That column could not be found.",
     "COMMENT_NOT_FOUND": "That comment could not be found.",
+    "COMMENT_ATTACHMENT_INVALID": "Those files could not be attached to the comment.",
     "ATTACHMENT_NOT_FOUND": "That file could not be found.",
     "ATTACHMENT_INVALID_TYPE": "That file type is not allowed.",
     "ATTACHMENT_TOO_LARGE": "That file is too large.",

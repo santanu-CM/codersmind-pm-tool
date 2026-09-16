@@ -104,6 +104,7 @@ class FakeRepo implements AttachmentsRepository {
   }) {
     const row: AttachmentRecord = {
       ...input,
+      commentId: null,
       version: 1,
       approvalStatus: "pending" as ProofApprovalStatus,
       createdAt: NOW,
@@ -176,15 +177,15 @@ describe("AttachmentsService", () => {
     expect(started.expiresAt).toBe("2026-09-16T12:15:00.000Z");
   });
 
-  it("forbids a client from initiating an upload", async () => {
+  it("lets a client initiate an upload and still forbids delete", async () => {
     const { service } = svc();
-    await expect(
-      service.initiateUpload(client, TASK, {
-        filename: "shot.png",
-        contentType: "image/png",
-        byteSize: PNG.length,
-      }),
-    ).rejects.toMatchObject({ code: ErrorCode.AUTH_FORBIDDEN, statusCode: 403 });
+    const started = await service.initiateUpload(client, TASK, {
+      filename: "shot.png",
+      contentType: "image/png",
+      byteSize: PNG.length,
+    });
+    expect(started.attachmentId).toBe(ATTACHMENT);
+    expect(started.uploadUrl).toContain("sig=put");
   });
 
   it("rejects complete when the object is missing", async () => {

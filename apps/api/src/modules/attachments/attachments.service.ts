@@ -32,7 +32,11 @@ function canSeeAllProjects(role: OrgRole): boolean {
   return role === "admin" || role === "manager";
 }
 
-function canWriteAttachments(role: OrgRole): boolean {
+function canUploadAttachments(role: OrgRole): boolean {
+  return role === "admin" || role === "manager" || role === "member" || role === "client";
+}
+
+function canDeleteAttachments(role: OrgRole): boolean {
   return role === "admin" || role === "manager" || role === "member";
 }
 
@@ -42,6 +46,7 @@ function toPublicAttachment(row: AttachmentRecord) {
     orgId: row.orgId,
     projectId: row.projectId,
     taskId: row.taskId,
+    commentId: row.commentId,
     uploadedByUserId: row.uploadedByUserId,
     originalFilename: row.originalFilename,
     contentType: row.contentType,
@@ -75,7 +80,7 @@ export class AttachmentsService {
   ) {
     void input.bodyOrgId;
     await this.requireVisibleTask(actor, taskId);
-    this.requireAttachmentWrite(actor.role);
+    this.requireAttachmentUpload(actor.role);
     this.requireDeclaredFile(input);
     const attachmentId = this.ids.uuid();
     const originalFilename = sanitizeFilename(input.filename);
@@ -119,7 +124,7 @@ export class AttachmentsService {
   ) {
     void input.bodyOrgId;
     await this.requireVisibleTask(actor, taskId);
-    this.requireAttachmentWrite(actor.role);
+    this.requireAttachmentUpload(actor.role);
     this.requireDeclaredFile(input);
     const existing = await this.repo.findAttachment(actor.orgId, taskId, input.attachmentId);
     if (existing) {
@@ -179,7 +184,7 @@ export class AttachmentsService {
 
   async deleteAttachment(actor: Actor, taskId: string, attachmentId: string) {
     await this.requireVisibleTask(actor, taskId);
-    this.requireAttachmentWrite(actor.role);
+    this.requireAttachmentDelete(actor.role);
     const row = await this.repo.findAttachment(actor.orgId, taskId, attachmentId);
     if (!row) {
       throw new AppError(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found", 404);
@@ -219,8 +224,14 @@ export class AttachmentsService {
     return task;
   }
 
-  private requireAttachmentWrite(role: OrgRole) {
-    if (!canWriteAttachments(role)) {
+  private requireAttachmentUpload(role: OrgRole) {
+    if (!canUploadAttachments(role)) {
+      throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
+    }
+  }
+
+  private requireAttachmentDelete(role: OrgRole) {
+    if (!canDeleteAttachments(role)) {
       throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
     }
   }

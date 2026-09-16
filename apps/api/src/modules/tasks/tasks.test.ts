@@ -380,6 +380,25 @@ describe("TasksService tasks", () => {
     expect(events.assigned[0].email).toBe("member-a@acme.example");
   });
 
+  it("sanitizes HTML in description on create and patch", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const created = await svc.createTask(admin, {
+      title: "Rich",
+      taskListId: LIST_TODO,
+      description: `<p>Hi<script>alert(1)</script></p><p><a href="javascript:alert(1)">x</a></p>`,
+    });
+    expect(created.description).not.toContain("script");
+    expect(created.description).not.toContain("javascript:");
+    expect(created.description).toContain("Hi");
+    const patched = await svc.patchTask(admin, created.id, {
+      description: `<p style="text-align:center"><strong>Note</strong></p>`,
+    });
+    expect(patched.description).toContain("<strong>Note</strong>");
+    expect(patched.description).toContain("text-align:center");
+  });
+
   it("lets a client mutate their own task but not someone else's, and never delete", async () => {
     const repo = new FakeRepo();
     seedLists(repo);
