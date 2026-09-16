@@ -54,6 +54,10 @@
     "ATTACHMENT_TOO_LARGE": "That file is too large.",
     "ATTACHMENT_UPLOAD_INCOMPLETE": "The file upload did not finish. Try again.",
     "ATTACHMENT_TYPE_MISMATCH": "That file does not match the declared type.",
+    "TIME_TIMER_ALREADY_RUNNING": "You already have a timer running in this organization.",
+    "TIME_TIMER_NOT_RUNNING": "You do not have a timer running.",
+    "TIME_ENTRY_INVALID_RANGE": "The end time must be after the start time.",
+    "TIME_ENTRY_NOT_FOUND": "That time entry could not be found.",
     "VALIDATION_ERROR": "Check the form and try again.",
     "RATE_LIMITED": "Too many attempts. Wait a minute and try again.",
     "INTERNAL_ERROR": "Something went wrong. Try again."

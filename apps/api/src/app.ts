@@ -20,6 +20,9 @@ import { ProjectsService } from "./modules/projects/projects.service.js";
 import { createPrismaAttachmentsRepository } from "./modules/attachments/attachments.repository.js";
 import { registerAttachmentRoutes } from "./modules/attachments/attachments.routes.js";
 import { AttachmentsService, systemIdGenerator } from "./modules/attachments/attachments.service.js";
+import { createPrismaTimeRepository } from "./modules/time/time.repository.js";
+import { registerTimeRoutes } from "./modules/time/time.routes.js";
+import { TimeService } from "./modules/time/time.service.js";
 import { createRedisCommentEventPublisher } from "./modules/comments/comments.events.js";
 import { createPrismaCommentsRepository } from "./modules/comments/comments.repository.js";
 import { registerCommentRoutes } from "./modules/comments/comments.routes.js";
@@ -89,6 +92,7 @@ export async function buildApp(config: AppConfig) {
     systemIdGenerator,
     config,
   );
+  const timeService = new TimeService(createPrismaTimeRepository(prisma), systemClock);
 
   const guards = createAuthGuards({ jwt, authRepo, orgRepo });
 
@@ -98,6 +102,7 @@ export async function buildApp(config: AppConfig) {
   await registerTaskRoutes(app, tasksService, guards);
   await registerCommentRoutes(app, commentsService, guards);
   await registerAttachmentRoutes(app, attachmentsService, guards);
+  await registerTimeRoutes(app, timeService, guards);
   await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
 
   return app;

@@ -1,4 +1,4 @@
-## Current Status — 2026-09-15
+## Current Status — 2026-09-16
 
 ### Done
 - [x] GitHub repo created, dev + production branches, .gitignore, README
@@ -22,8 +22,10 @@
 - [ ] Gantt chart view
 - [ ] Proofing/annotation tool
 - [x] Comments (backend CRUD, client create/edit-own, admin/manager moderate; live smoke + Redis `comment_added`; 17 tests / 8 isolation)
-- [ ] File attachments (R2)
-- [ ] Time tracking
+- [x] File attachments (R2) [note: MinIO locally, same S3 API, env-swap
+  to real R2 when deploying]
+- [x] Time tracking (start/stop + manual; org+user unique running timer with
+  live Postgres concurrent-start / P2002 test; client GET-only; no org-wide list)
 - [ ] Reporting (5 fixed reports)
 - [x] Go: notification-service
 - [x] Go: job-service
@@ -46,7 +48,6 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Section 3 module 6 — File attachments (MinIO local stand-in, then R2 env later).
-- Section 3 module 7 — Time tracking (after attachments).
+- Section 3 module 8 — Gantt data endpoints (after time tracking).
 - Section 4 step 3 — Project list + create/edit project.
 - Section 4 step 4 — Task list/table view (frontend; backend module 4 is verified).
