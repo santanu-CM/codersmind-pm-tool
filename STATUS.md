@@ -18,7 +18,8 @@
 - [x] Tasks/subtasks module
 - [x] Kanban board (frontend, dnd-kit drag-and-drop, manually verified by
   real pointer drag — POST /move confirmed firing correctly)
-- [ ] Table view (frontend; backend list/board endpoints exist from module 4)
+- [x] Table view (frontend, Section 4 step 4 — sortable/filterable list
+  reusing GET /board; click title opens existing task detail slide-over)
 - [ ] Gantt chart view
 - [ ] Proofing/annotation tool
 - [x] Comments (backend CRUD, client create/edit-own, admin/manager moderate; live smoke + Redis `comment_added`; 17 tests / 8 isolation)
@@ -26,8 +27,9 @@
   to real R2 when deploying]
 - [x] Time tracking (start/stop + manual; org+user unique running timer with
   live Postgres concurrent-start / P2002 test; client GET-only; no org-wide list)
-- [x] Task detail panel (Section 4 step 8 — slide-over from Kanban card; comments,
-  attachments, time, subtasks; client comment-write / attachment+time read-only)
+- [x] Task detail panel/modal (frontend, Section 4 step 8 — right-hand
+  slide-over from Kanban card; fields/subtasks/comments/attachments/time;
+  client comment-write / attachment+time read-only; live PNG upload+download e2e)
 - [ ] Reporting (5 fixed reports)
 - [x] Go: notification-service
 - [x] Go: job-service
@@ -52,4 +54,3 @@
 ### Next up
 - Section 3 module 8 — Gantt data endpoints (after time tracking).
 - Section 4 step 3 — Project list + create/edit project.
-- Section 4 step 4 — Task list/table view (frontend; backend module 4 is verified).

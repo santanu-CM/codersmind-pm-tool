@@ -10,6 +10,7 @@ export function ProjectSwitcher() {
   const location = useLocation();
   const { ready, projects, current, setProjectId } = useProject();
   const onBoard = location.pathname.endsWith("/board");
+  const onTable = location.pathname.endsWith("/table");
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -47,7 +48,9 @@ export function ProjectSwitcher() {
                   }`}
                   onClick={() => {
                     setProjectId(project.id);
-                    if (onBoard) {
+                    if (onTable) {
+                      navigate(`/projects/${project.id}/table`);
+                    } else if (onBoard) {
                       navigate(`/projects/${project.id}/board`);
                     }
                     setOpen(false);

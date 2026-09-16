@@ -2,7 +2,24 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useProject } from "./ProjectContext";
 
-const placeholders = ["navTable", "navGantt", "navFiles", "navReports"] as const;
+const placeholders = ["navGantt", "navFiles", "navReports"] as const;
+
+function projectViewPath(pathname: string, projectId: string) {
+  if (pathname.endsWith("/table")) {
+    return `/projects/${projectId}/table`;
+  }
+  if (pathname.endsWith("/board")) {
+    return `/projects/${projectId}/board`;
+  }
+  return null;
+}
+
+const navClass = ({ isActive }: { isActive: boolean }) =>
+  `border-l-2 px-4 py-2 text-body ${
+    isActive
+      ? "border-brand-500 font-medium text-brand-500"
+      : "border-transparent text-neutral-700 hover:bg-neutral-50"
+  }`;
 
 export function Sidebar() {
   const { t } = useTranslation("common");
@@ -10,7 +27,7 @@ export function Sidebar() {
   const location = useLocation();
   const { projects, current, setProjectId } = useProject();
   const boardTo = current ? `/projects/${current.id}/board` : undefined;
-  const onBoard = location.pathname.endsWith("/board");
+  const tableTo = current ? `/projects/${current.id}/table` : undefined;
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-neutral-200 bg-white py-3">
@@ -46,8 +63,9 @@ export function Sidebar() {
                 }`}
                 onClick={() => {
                   setProjectId(project.id);
-                  if (onBoard) {
-                    navigate(`/projects/${project.id}/board`);
+                  const next = projectViewPath(location.pathname, project.id);
+                  if (next) {
+                    navigate(next);
                   }
                 }}
               >
@@ -59,16 +77,7 @@ export function Sidebar() {
       ) : null}
       <div className="mt-3">
         {boardTo ? (
-          <NavLink
-            to={boardTo}
-            className={({ isActive }) =>
-              `border-l-2 px-4 py-2 text-body ${
-                isActive
-                  ? "border-brand-500 font-medium text-brand-500"
-                  : "border-transparent text-neutral-700 hover:bg-neutral-50"
-              }`
-            }
-          >
+          <NavLink to={boardTo} className={navClass}>
             {t("navBoard")}
           </NavLink>
         ) : (
@@ -78,6 +87,19 @@ export function Sidebar() {
             className="block cursor-not-allowed border-l-2 border-transparent px-4 py-2 text-body text-neutral-500"
           >
             {t("navBoard")}
+          </span>
+        )}
+        {tableTo ? (
+          <NavLink to={tableTo} className={navClass}>
+            {t("navTable")}
+          </NavLink>
+        ) : (
+          <span
+            aria-disabled="true"
+            title={t("projectSwitcherUnavailable")}
+            className="block cursor-not-allowed border-l-2 border-transparent px-4 py-2 text-body text-neutral-500"
+          >
+            {t("navTable")}
           </span>
         )}
         {placeholders.map((key) => (

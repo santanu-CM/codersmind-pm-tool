@@ -1,0 +1,130 @@
+import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { apiErrorMessage } from "../auth/formErrors";
+import { useAuth } from "../auth/AuthContext";
+import { useBoard } from "../board/useBoard";
+import { useOrg } from "../shell/OrgContext";
+import { useProject } from "../shell/ProjectContext";
+import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
+import { TableView } from "./TableView";
+
+export function TablePage() {
+  const { t } = useTranslation("board");
+  const { t: tc } = useTranslation("common");
+  const { projectId: pathProjectId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { accessToken, user } = useAuth();
+  const { orgId, current: org, ready: orgReady } = useOrg();
+  const { projectsResolved, projects, projectId, setProjectId } = useProject();
+  const openTaskId = searchParams.get("task");
+  const { boardQuery, membersQuery } = useBoard(accessToken, orgId, pathProjectId ?? null);
+
+  useEffect(() => {
+    if (!orgReady || !projectsResolved || !pathProjectId) {
+      return;
+    }
+    if (!orgId) {
+      navigate("/", { replace: true });
+      return;
+    }
+    if (projects.some((project) => project.id === pathProjectId)) {
+      if (projectId !== pathProjectId) {
+        setProjectId(pathProjectId);
+      }
+      return;
+    }
+    if (projectId) {
+      navigate(`/projects/${projectId}/table`, { replace: true });
+      return;
+    }
+    navigate("/", { replace: true });
+  }, [orgReady, orgId, pathProjectId, projectsResolved, projects, projectId, setProjectId, navigate]);
+
+  if (!pathProjectId) {
+    return (
+      <div className="px-8 py-10">
+        <h1 className="text-heading font-semibold text-neutral-900">{t("noProjectTitle")}</h1>
+        <p className="mt-2 text-body text-neutral-700">{t("noProjectBody")}</p>
+      </div>
+    );
+  }
+
+  if (boardQuery.isPending) {
+    return (
+      <div className="px-8 py-10">
+        <p className="text-body text-neutral-700">{t("table.loading")}</p>
+      </div>
+    );
+  }
+
+  if (boardQuery.isError || !boardQuery.data) {
+    return (
+      <div className="px-8 py-10">
+        <h1 className="text-heading font-semibold text-neutral-900">{t("table.title")}</h1>
+        <p className="mt-2 text-body text-danger" role="alert">
+          {boardQuery.error ? apiErrorMessage(tc, boardQuery.error) : t("table.loadError")}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-3">
+        <h1 className="text-heading font-semibold text-neutral-900">{t("table.title")}</h1>
+      </div>
+      <div className="min-h-0 flex-1">
+        <TableView
+          board={boardQuery.data}
+          members={membersQuery.data ?? []}
+          timeZone={user?.timezone ?? "UTC"}
+          onOpenTask={(taskId) => {
+            setSearchParams(
+              (current) => {
+                const next = new URLSearchParams(current);
+                next.set("task", taskId);
+                return next;
+              },
+              { replace: false },
+            );
+          }}
+        />
+      </div>
+      {openTaskId && accessToken && orgId && pathProjectId && user ? (
+        <TaskDetailPanel
+          accessToken={accessToken}
+          orgId={orgId}
+          projectId={pathProjectId}
+          taskId={openTaskId}
+          role={org?.role}
+          userId={user.id}
+          timeZone={user.timezone ?? "UTC"}
+          members={membersQuery.data ?? []}
+          board={boardQuery.data}
+          onClose={() => {
+            setSearchParams(
+              (current) => {
+                const next = new URLSearchParams(current);
+                next.delete("task");
+                return next;
+              },
+              { replace: true },
+            );
+          }}
+          onOpenTask={(taskId) => {
+            setSearchParams(
+              (current) => {
+                const next = new URLSearchParams(current);
+                next.set("task", taskId);
+                return next;
+              },
+              { replace: true },
+            );
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}

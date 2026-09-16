@@ -27,3 +27,17 @@ export function formatDueDate(
     day: "numeric",
   }).format(new Date(utcNoon));
 }
+
+/** Today's calendar date in the user's timezone as YYYY-MM-DD. */
+export function todayCalendarDate(timeZone: string, now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: timeZone || "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const year = parts.find((part) => part.type === "year")?.value ?? "0000";
+  const month = parts.find((part) => part.type === "month")?.value ?? "01";
+  const day = parts.find((part) => part.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
+}

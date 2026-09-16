@@ -24,5 +24,38 @@
     "moveFailed": "Couldn't move that task. Try again.",
     "moveForbidden": "You can view this board, but you cannot move tasks.",
     "createFailed": "Couldn't add that task. Try again."
+  },
+  "table": {
+    "title": "Table",
+    "loading": "Loading the table…",
+    "loadError": "The table could not be loaded.",
+    "empty": "No tasks in this project yet.",
+    "noMatches": "No tasks match these filters.",
+    "columns": {
+      "title": "Title",
+      "assignee": "Assignee",
+      "dueDate": "Due date",
+      "priority": "Priority",
+      "status": "Status",
+      "labels": "Labels"
+    },
+    "filters": {
+      "list": "Status",
+      "assignee": "Assignee",
+      "priority": "Priority",
+      "due": "Due date",
+      "all": "All"
+    },
+    "due": {
+      "overdue": "Overdue",
+      "hasDate": "Has due date",
+      "none": "No due date"
+    },
+    "sort": {
+      "asc": "Sorted ascending",
+      "desc": "Sorted descending",
+      "none": "Not sorted"
+    },
+    "openTask": "Open {{title}}"
   }
 }
