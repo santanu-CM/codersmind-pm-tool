@@ -29,9 +29,9 @@ import { AttachmentsSection } from "./AttachmentsSection";
 import { CommentsSection } from "./CommentsSection";
 import { MAX_ATTACHMENT_BYTES, declaredContentType } from "./files";
 import {
+  canMutateTask,
   canWriteAttachments,
   canWriteComments,
-  canWriteTasks,
   canWriteTime,
 } from "./permissions";
 import { SubtaskList } from "./SubtaskList";
@@ -137,7 +137,7 @@ export function TaskDetailPanel({
 
   const elapsed = useElapsedSeconds(runningOnThis ? timer?.startedAt ?? null : null, runningOnThis);
 
-  const writeTasks = canWriteTasks(role);
+  const writeTasks = canMutateTask(role, userId, task?.createdByUserId);
   const writeComments = canWriteComments(role);
   const writeAttachments = canWriteAttachments(role);
   const writeTime = canWriteTime(role);

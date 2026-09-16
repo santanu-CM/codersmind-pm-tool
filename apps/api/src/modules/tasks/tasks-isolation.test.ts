@@ -214,6 +214,7 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
       priority: input.priority,
       position: this.tasks.filter((task) => task.taskListId === input.taskListId && !task.deletedAt).length,
       assigneeUserId: input.assigneeUserId,
+      createdByUserId: input.createdByUserId,
       dueDate: input.dueDate,
       startDate: null,
       endDate: null,
@@ -352,6 +353,7 @@ async function createHarness() {
     priority: "none",
     position: 0,
     assigneeUserId: null,
+    createdByUserId: null,
     dueDate: null,
     startDate: null,
     endDate: null,
@@ -503,7 +505,7 @@ describe("task tenant isolation", () => {
     expect(errorCode(res.json())).toBe(ErrorCode.PROJECT_NOT_FOUND);
   });
 
-  it("forbids member list writes; lets a client create a task but not edit, move, or delete it", async () => {
+  it("forbids member list writes; lets a client mutate own tasks but not others' or delete", async () => {
     harness = await createHarness();
     const list = await harness.app.inject({
       method: "POST",
@@ -521,17 +523,32 @@ describe("task tenant isolation", () => {
       payload: { title: "Client request", taskListId: LIST_A, assigneeUserId: MEMBER_A },
     });
     expect(created.statusCode).toBe(201);
-    const task = (created.json() as { data: { id: string; assigneeUserId: string | null } }).data;
+    const task = (
+      created.json() as { data: { id: string; assigneeUserId: string | null; createdByUserId: string | null } }
+    ).data;
     expect(task.assigneeUserId).toBe(MEMBER_A);
+    expect(task.createdByUserId).toBe(CLIENT_A);
 
     const patched = await harness.app.inject({
       method: "PATCH",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${task.id}`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { title: "Stolen" },
+      payload: { title: "Client edited" },
     });
-    expect(patched.statusCode).toBe(403);
-    expect(errorCode(patched.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+    expect(patched.statusCode).toBe(200);
+    expect((patched.json() as { data: { title: string; createdByUserId: string | null } }).data.title).toBe(
+      "Client edited",
+    );
+    expect((patched.json() as { data: { createdByUserId: string | null } }).data.createdByUserId).toBe(CLIENT_A);
+
+    const spoof = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${task.id}`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { title: "Still mine", createdByUserId: MEMBER_A },
+    });
+    expect(spoof.statusCode).toBe(400);
+    expect(errorCode(spoof.json())).toBe(ErrorCode.VALIDATION_ERROR);
 
     const moved = await harness.app.inject({
       method: "POST",
@@ -539,8 +556,16 @@ describe("task tenant isolation", () => {
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
       payload: { taskListId: LIST_A_DONE, index: 0 },
     });
-    expect(moved.statusCode).toBe(403);
-    expect(errorCode(moved.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+    expect(moved.statusCode).toBe(200);
+    expect((moved.json() as { data: { taskListId: string } }).data.taskListId).toBe(LIST_A_DONE);
+
+    const child = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { title: "Own subtask", taskListId: LIST_A_DONE, parentTaskId: task.id },
+    });
+    expect(child.statusCode).toBe(201);
 
     const deleted = await harness.app.inject({
       method: "DELETE",
@@ -549,6 +574,33 @@ describe("task tenant isolation", () => {
     });
     expect(deleted.statusCode).toBe(403);
     expect(errorCode(deleted.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+
+    const foreignPatch = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_A}`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { title: "Stolen" },
+    });
+    expect(foreignPatch.statusCode).toBe(403);
+    expect(errorCode(foreignPatch.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+
+    const foreignMove = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_A}/move`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { taskListId: LIST_A_DONE, index: 0 },
+    });
+    expect(foreignMove.statusCode).toBe(403);
+    expect(errorCode(foreignMove.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+
+    const foreignChild = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { title: "Hijack", taskListId: LIST_A, parentTaskId: TASK_A },
+    });
+    expect(foreignChild.statusCode).toBe(403);
+    expect(errorCode(foreignChild.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
   });
 
   it("rejects assigning a Globex user onto an Acme task", async () => {

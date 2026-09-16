@@ -21,8 +21,9 @@ const base = "/api/v1/orgs/:orgId/projects/:projectId";
  * a project_members row (404 PROJECT_NOT_FOUND otherwise).
  *
  * List writes: admin|manager. Task create: admin|manager|member|client.
- * Task edit/move/delete and labels: admin|manager|member.
- * Clients cannot PATCH/move/DELETE tasks, including ones they created.
+ * Task PATCH/move: admin|manager|member, or a client on a task they created.
+ * Task DELETE and labels: admin|manager|member. Clients cannot DELETE,
+ * including tasks they created, and cannot PATCH/move anyone else's.
  */
 export async function registerTaskRoutes(
   app: FastifyInstance,
@@ -34,6 +35,7 @@ export async function registerTaskRoutes(
   const reader = [authenticate, requireOrgContext];
   const listWriter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager")];
   const taskCreator = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
+  const taskMutator = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
   const taskWriter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member")];
 
   app.get(`${base}/task-lists`, { preHandler: reader }, (request, reply) =>
@@ -58,13 +60,13 @@ export async function registerTaskRoutes(
     controller.createTask(request, reply),
   );
   app.get(`${base}/tasks/:taskId`, { preHandler: reader }, (request, reply) => controller.getTask(request, reply));
-  app.patch(`${base}/tasks/:taskId`, { preHandler: taskWriter, ...writeRateLimit }, (request, reply) =>
+  app.patch(`${base}/tasks/:taskId`, { preHandler: taskMutator, ...writeRateLimit }, (request, reply) =>
     controller.patchTask(request, reply),
   );
   app.delete(`${base}/tasks/:taskId`, { preHandler: taskWriter, ...writeRateLimit }, (request, reply) =>
     controller.deleteTask(request, reply),
   );
-  app.post(`${base}/tasks/:taskId/move`, { preHandler: taskWriter, ...writeRateLimit }, (request, reply) =>
+  app.post(`${base}/tasks/:taskId/move`, { preHandler: taskMutator, ...writeRateLimit }, (request, reply) =>
     controller.moveTask(request, reply),
   );
 

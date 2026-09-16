@@ -1,6 +1,6 @@
-import { canWriteTasks } from "../board/permissions";
+import { canWriteTasks, canMutateTask } from "../board/permissions";
 
-export { canWriteTasks };
+export { canWriteTasks, canMutateTask };
 
 export function canWriteComments(role: string | undefined | null): boolean {
   return role === "admin" || role === "manager" || role === "member" || role === "client";

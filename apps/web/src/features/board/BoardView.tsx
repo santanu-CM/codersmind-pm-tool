@@ -55,6 +55,8 @@ export function BoardView({
   timeZone,
   canWrite,
   canCreate,
+  userId,
+  role,
   createPending,
   createError,
   onCreate,
@@ -66,6 +68,8 @@ export function BoardView({
   timeZone: string;
   canWrite: boolean;
   canCreate: boolean;
+  userId: string | undefined;
+  role: string | undefined;
   createPending: boolean;
   createError?: string;
   onCreate: (taskListId: string, title: string) => Promise<void> | void;
@@ -117,14 +121,18 @@ export function BoardView({
       list={list}
       membersById={membersById}
       timeZone={timeZone}
-      canWrite={canWrite}
       canCreate={canCreate}
+      canDrag={canWrite || canCreate}
+      userId={userId}
+      role={role}
       createPending={createPending}
       createError={createError}
       onCreate={(title) => onCreate(list.id, title)}
       onOpenTask={openTask}
     />
   ));
+
+  const canReorder = canWrite || canCreate;
 
   if (board.lists.length === 0) {
     return (
@@ -135,7 +143,7 @@ export function BoardView({
     );
   }
 
-  if (!canWrite) {
+  if (!canReorder) {
     return <div className="flex h-full gap-4 overflow-x-auto px-6 py-6">{columns}</div>;
   }
 

@@ -62,6 +62,7 @@ function toPublicTask(task: TaskRecord) {
     priority: task.priority,
     position: task.position,
     assigneeUserId: task.assigneeUserId,
+    createdByUserId: task.createdByUserId,
     dueDate: formatCalendarDate(task.dueDate),
     startDate: formatCalendarDate(task.startDate),
     endDate: formatCalendarDate(task.endDate),
@@ -232,6 +233,7 @@ export class TasksService {
         description: input.description ?? "",
         priority: input.priority ?? "none",
         assigneeUserId,
+        createdByUserId: actor.userId,
         dueDate,
         labelIds: input.labelIds ?? [],
         completedAt: list.isDoneColumn ? now : null,
@@ -261,11 +263,11 @@ export class TasksService {
   ) {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
-    this.requireTaskWrite(actor.role);
     const existing = await this.repo.findTask(actor.orgId, actor.projectId, taskId);
     if (!existing) {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
     }
+    this.requireTaskMutate(actor, existing);
     if (input.labelIds) {
       await this.requireLabels(actor, input.labelIds);
     }
@@ -322,7 +324,11 @@ export class TasksService {
   async moveTask(actor: Actor, taskId: string, input: { taskListId: string; index: number; bodyOrgId?: string }) {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
-    this.requireTaskWrite(actor.role);
+    const existing = await this.repo.findTask(actor.orgId, actor.projectId, taskId);
+    if (!existing) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+    }
+    this.requireTaskMutate(actor, existing);
     const dest = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
     if (!dest) {
       throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
@@ -403,6 +409,16 @@ export class TasksService {
     }
   }
 
+  private requireTaskMutate(actor: Actor, task: TaskRecord) {
+    if (canWriteTasks(actor.role)) {
+      return;
+    }
+    if (actor.role === "client" && task.createdByUserId === actor.userId) {
+      return;
+    }
+    throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
+  }
+
   private async requireValidParent(actor: Actor, parentTaskId: string) {
     const parent = await this.repo.findTask(actor.orgId, actor.projectId, parentTaskId);
     if (!parent) {
@@ -410,6 +426,9 @@ export class TasksService {
     }
     if (parent.parentTaskId) {
       throw new AppError(ErrorCode.TASK_NESTING_NOT_ALLOWED, "Subtasks cannot be nested", 400);
+    }
+    if (actor.role === "client") {
+      this.requireTaskMutate(actor, parent);
     }
   }
 

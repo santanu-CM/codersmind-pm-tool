@@ -43,6 +43,7 @@ export type TaskRecord = {
   priority: TaskPriority;
   position: number;
   assigneeUserId: string | null;
+  createdByUserId: string | null;
   dueDate: Date | null;
   startDate: Date | null;
   endDate: Date | null;
@@ -62,6 +63,7 @@ export type CreateTaskInput = {
   description: string;
   priority: TaskPriority;
   assigneeUserId: string | null;
+  createdByUserId: string;
   dueDate: Date | null;
   labelIds: string[];
   completedAt: Date | null;
@@ -169,6 +171,7 @@ function toTaskRecord(row: TaskRow): TaskRecord {
     priority: row.priority,
     position: row.position,
     assigneeUserId: row.assigneeUserId,
+    createdByUserId: row.createdByUserId,
     dueDate: row.dueDate,
     startDate: row.startDate,
     endDate: row.endDate,
@@ -356,6 +359,7 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
             priority: input.priority,
             position: (maxPosition._max.position ?? -1) + 1,
             assigneeUserId: input.assigneeUserId,
+            createdByUserId: input.createdByUserId,
             dueDate: input.dueDate,
             completedAt: input.completedAt,
             labels: {

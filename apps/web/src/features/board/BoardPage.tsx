@@ -94,6 +94,8 @@ export function BoardPage() {
           timeZone={user?.timezone ?? "UTC"}
           canWrite={canWrite}
           canCreate={canCreate}
+          userId={user?.id}
+          role={org?.role}
           createPending={createMutation.isPending}
           createError={
             createMutation.isError ? createErrorMessage(t, tc, createMutation.error) : undefined

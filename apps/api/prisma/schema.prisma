@@ -117,6 +117,7 @@ model User {
   invitesSent        Invite[]             @relation("InvitedBy")
   projectMemberships ProjectMember[]
   assignedTasks      Task[]               @relation("TaskAssignee")
+  createdTasks       Task[]               @relation("TaskCreator")
   comments           TaskComment[]
   attachments        TaskAttachment[]
   timeEntries        TimeEntry[]
@@ -280,6 +281,7 @@ model Task {
   priority       TaskPriority @default(none)
   position       Int
   assigneeUserId String?      @map("assignee_user_id") @db.Uuid
+  createdByUserId String?     @map("created_by_user_id") @db.Uuid
   dueDate        DateTime?    @map("due_date") @db.Date
   startDate      DateTime?    @map("start_date") @db.Date
   endDate        DateTime?    @map("end_date") @db.Date
@@ -296,6 +298,7 @@ model Task {
   parentTask   Task?            @relation("TaskHierarchy", fields: [parentTaskId, orgId], references: [id, orgId])
   subtasks     Task[]           @relation("TaskHierarchy")
   assignee     User?            @relation("TaskAssignee", fields: [assigneeUserId], references: [id])
+  createdBy    User?            @relation("TaskCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
   importBatch  ImportBatch?     @relation(fields: [importBatchId], references: [id])
   comments     TaskComment[]
   attachments  TaskAttachment[]
@@ -308,6 +311,7 @@ model Task {
   @@unique([orgId, number])
   @@index([orgId, projectId, taskListId, position])
   @@index([orgId, assigneeUserId])
+  @@index([orgId, createdByUserId])
   @@index([orgId, dueDate])
   @@index([importBatchId])
   @@map("tasks")

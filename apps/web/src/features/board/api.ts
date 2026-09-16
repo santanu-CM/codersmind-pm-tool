@@ -22,6 +22,7 @@ export type BoardTask = {
   priority: TaskPriority;
   position: number;
   assigneeUserId: string | null;
+  createdByUserId: string | null;
   dueDate: string | null;
   startDate: string | null;
   endDate: string | null;
