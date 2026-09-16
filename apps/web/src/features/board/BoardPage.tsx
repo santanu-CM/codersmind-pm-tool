@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiErrorMessage } from "../auth/formErrors";
 import { useAuth } from "../auth/AuthContext";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
+import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
 import { BoardView } from "./BoardView";
 import { canWriteTasks } from "./permissions";
 import { createErrorMessage, moveErrorMessage, useBoard } from "./useBoard";
@@ -13,11 +14,13 @@ export function BoardPage() {
   const { t } = useTranslation("board");
   const { t: tc } = useTranslation("common");
   const { projectId: pathProjectId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { accessToken, user } = useAuth();
   const { orgId, current: org, ready: orgReady } = useOrg();
   const { projectsResolved, projects, projectId, setProjectId } = useProject();
   const canWrite = canWriteTasks(org?.role);
+  const openTaskId = searchParams.get("task");
   const { boardQuery, membersQuery, moveMutation, createMutation } = useBoard(
     accessToken,
     orgId,
@@ -99,8 +102,51 @@ export function BoardPage() {
           onMove={(move) => {
             moveMutation.mutate(move);
           }}
+          onOpenTask={(taskId) => {
+            setSearchParams(
+              (current) => {
+                const next = new URLSearchParams(current);
+                next.set("task", taskId);
+                return next;
+              },
+              { replace: false },
+            );
+          }}
         />
       </div>
+      {openTaskId && accessToken && orgId && pathProjectId && user ? (
+        <TaskDetailPanel
+          accessToken={accessToken}
+          orgId={orgId}
+          projectId={pathProjectId}
+          taskId={openTaskId}
+          role={org?.role}
+          userId={user.id}
+          timeZone={user.timezone ?? "UTC"}
+          members={membersQuery.data ?? []}
+          board={boardQuery.data}
+          onClose={() => {
+            setSearchParams(
+              (current) => {
+                const next = new URLSearchParams(current);
+                next.delete("task");
+                return next;
+              },
+              { replace: true },
+            );
+          }}
+          onOpenTask={(taskId) => {
+            setSearchParams(
+              (current) => {
+                const next = new URLSearchParams(current);
+                next.set("task", taskId);
+                return next;
+              },
+              { replace: true },
+            );
+          }}
+        />
+      ) : null}
     </div>
   );
 }

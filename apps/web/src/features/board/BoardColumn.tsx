@@ -14,6 +14,7 @@ export function BoardColumn({
   createPending,
   createError,
   onCreate,
+  onOpenTask,
 }: {
   list: BoardList;
   membersById: Map<string, OrgMember>;
@@ -22,6 +23,7 @@ export function BoardColumn({
   createPending: boolean;
   createError?: string;
   onCreate: (title: string) => Promise<void> | void;
+  onOpenTask: (taskId: string) => void;
 }) {
   const { t } = useTranslation("board");
   const { setNodeRef, isOver } = useDroppable({ id: listDropId(list.id), disabled: !canWrite });
@@ -49,6 +51,7 @@ export function BoardColumn({
                 assignee={task.assigneeUserId ? membersById.get(task.assigneeUserId) : undefined}
                 timeZone={timeZone}
                 sortable={canWrite}
+                onOpen={onOpenTask}
               />
             ))
           )}

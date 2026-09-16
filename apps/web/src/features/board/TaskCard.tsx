@@ -74,11 +74,13 @@ export function TaskCard({
   assignee,
   timeZone,
   sortable,
+  onOpen,
 }: {
   task: BoardTask;
   assignee: OrgMember | undefined;
   timeZone: string;
   sortable: boolean;
+  onOpen: (taskId: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({
     id: task.id,
@@ -94,8 +96,9 @@ export function TaskCard({
         transition: undefined,
         opacity: isDragging ? 0.4 : 1,
       }}
-      className={sortable ? "cursor-grab touch-none active:cursor-grabbing" : undefined}
+      className={sortable ? "cursor-grab touch-none active:cursor-grabbing" : "cursor-pointer"}
       {...(sortable ? { ...attributes, ...listeners } : {})}
+      onClick={() => onOpen(task.id)}
     >
       <TaskCardFace task={task} assignee={assignee} timeZone={timeZone} />
     </div>

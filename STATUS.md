@@ -26,6 +26,8 @@
   to real R2 when deploying]
 - [x] Time tracking (start/stop + manual; org+user unique running timer with
   live Postgres concurrent-start / P2002 test; client GET-only; no org-wide list)
+- [x] Task detail panel (Section 4 step 8 — slide-over from Kanban card; comments,
+  attachments, time, subtasks; client comment-write / attachment+time read-only)
 - [ ] Reporting (5 fixed reports)
 - [x] Go: notification-service
 - [x] Go: job-service

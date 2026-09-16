@@ -82,7 +82,7 @@ export function createTask(
   accessToken: string,
   orgId: string,
   projectId: string,
-  body: { title: string; taskListId: string },
+  body: { title: string; taskListId: string; parentTaskId?: string },
 ) {
   return apiRequest<BoardTask>(`/api/v1/orgs/${orgId}/projects/${projectId}/tasks`, {
     method: "POST",

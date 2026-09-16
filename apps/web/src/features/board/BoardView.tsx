@@ -58,6 +58,7 @@ export function BoardView({
   createError,
   onCreate,
   onMove,
+  onOpenTask,
 }: {
   board: BoardData;
   members: OrgMember[];
@@ -67,6 +68,7 @@ export function BoardView({
   createError?: string;
   onCreate: (taskListId: string, title: string) => Promise<void> | void;
   onMove: (move: ComputedMove) => void;
+  onOpenTask: (taskId: string) => void;
 }) {
   const { t } = useTranslation("board");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -74,6 +76,7 @@ export function BoardView({
   const originRef = useRef<ColumnOrder | null>(null);
   const draftRef = useRef<ColumnOrder | null>(null);
 
+  const skipClickRef = useRef(false);
   const writeDraft = (next: ColumnOrder | null) => {
     draftRef.current = next;
     setDraft(next);
@@ -92,6 +95,12 @@ export function BoardView({
     return map;
   }, [board]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const openTask = (id: string) => {
+    if (skipClickRef.current) {
+      return;
+    }
+    onOpenTask(id);
+  };
   const activeTask = activeId ? taskById.get(activeId) ?? findTask(board, activeId) : undefined;
   const lists = board.lists.map((list) => ({
     ...list,
@@ -110,6 +119,7 @@ export function BoardView({
       createPending={createPending}
       createError={createError}
       onCreate={(title) => onCreate(list.id, title)}
+      onOpenTask={openTask}
     />
   ));
 
@@ -127,6 +137,7 @@ export function BoardView({
   }
 
   const handleDragStart = (event: DragStartEvent) => {
+    skipClickRef.current = true;
     const origin = columnsFromBoard(board);
     originRef.current = origin;
     writeDraft(origin);
@@ -159,6 +170,9 @@ export function BoardView({
     originRef.current = null;
     writeDraft(null);
     setActiveId(null);
+    window.setTimeout(() => {
+      skipClickRef.current = false;
+    }, 0);
   };
 
   return (
@@ -171,6 +185,7 @@ export function BoardView({
         originRef.current = null;
         writeDraft(null);
         setActiveId(null);
+        skipClickRef.current = false;
       }}
       onDragEnd={handleDragEnd}
     >
