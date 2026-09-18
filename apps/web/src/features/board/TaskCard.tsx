@@ -4,8 +4,8 @@ import { Calendar, Clock, MessageCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatDuration } from "../task-detail/files";
 import type { BoardTask, OrgMember } from "./api";
+import { AssigneeAvatars } from "./AssigneeAvatars";
 import { formatDueDate } from "./dates";
-import { initials } from "./order";
 import { TaskActionsMenu } from "./TaskActionsMenu";
 
 const priorityClass: Record<BoardTask["priority"], string> = {
@@ -37,7 +37,7 @@ function dateLabel(
 
 export function TaskCardFace({
   task,
-  assignee,
+  assignees,
   timeZone,
   parentTitle,
   role,
@@ -47,7 +47,7 @@ export function TaskCardFace({
   onDelete,
 }: {
   task: BoardTask;
-  assignee: OrgMember | undefined;
+  assignees: OrgMember[];
   timeZone: string;
   parentTitle?: string;
   role?: string;
@@ -112,12 +112,10 @@ export function TaskCardFace({
         </ul>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-neutral-50 text-caption font-medium text-neutral-700"
-          title={assignee?.name ?? t("unassigned")}
-        >
-          {assignee ? initials(assignee.name) : "—"}
-        </span>
+        <AssigneeAvatars
+          people={assignees.map((a) => ({ userId: a.userId, name: a.name }))}
+          unassignedLabel={t("unassigned")}
+        />
         {dates ? (
           <span className="inline-flex items-center gap-1 text-caption text-neutral-500">
             <Calendar size={12} strokeWidth={2} aria-hidden />
@@ -143,7 +141,7 @@ export function TaskCardFace({
 
 export function TaskCard({
   task,
-  assignee,
+  assignees,
   timeZone,
   parentTitle,
   role,
@@ -153,7 +151,7 @@ export function TaskCard({
   onDelete,
 }: {
   task: BoardTask;
-  assignee: OrgMember | undefined;
+  assignees: OrgMember[];
   timeZone: string;
   parentTitle?: string;
   role: string | undefined;
@@ -182,7 +180,7 @@ export function TaskCard({
     >
       <TaskCardFace
         task={task}
-        assignee={assignee}
+        assignees={assignees}
         timeZone={timeZone}
         parentTitle={parentTitle}
         role={role}

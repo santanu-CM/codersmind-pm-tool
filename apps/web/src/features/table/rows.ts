@@ -52,10 +52,10 @@ export function filterRows(
       return false;
     }
     if (filters.assignee === "unassigned") {
-      if (row.assigneeUserId !== null) {
+      if (row.assigneeUserIds.length > 0) {
         return false;
       }
-    } else if (filters.assignee !== "all" && row.assigneeUserId !== filters.assignee) {
+    } else if (filters.assignee !== "all" && !row.assigneeUserIds.includes(filters.assignee)) {
       return false;
     }
     if (filters.priority !== "all" && row.priority !== filters.priority) {

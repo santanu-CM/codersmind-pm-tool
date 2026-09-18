@@ -97,6 +97,7 @@ model Organization {
   discussionMessages DiscussionMessage[]
   importBatchRows    ImportBatchRow[]
   taskLabels         TaskLabel[]
+  taskAssignees      TaskAssignee[]
 
   @@map("organizations")
 }
@@ -117,16 +118,17 @@ model User {
   passwordResets     PasswordResetToken[]
   invitesSent        Invite[]             @relation("InvitedBy")
   projectMemberships ProjectMember[]
-  assignedTasks      Task[]               @relation("TaskAssignee")
-  createdTasks       Task[]               @relation("TaskCreator")
-  comments           TaskComment[]
-  attachments        TaskAttachment[]
-  timeEntries        TimeEntry[]
-  notifications      Notification[]
-  auditLogs          AuditLog[]
-  discussionMessages DiscussionMessage[]
-  proofAnnotations   ProofAnnotation[]
-  importBatches      ImportBatch[]
+  createdTasks         Task[]          @relation("TaskCreator")
+  taskAssignments      TaskAssignee[]  @relation("TaskAssigneeUser")
+  taskAssignmentsMade  TaskAssignee[]  @relation("TaskAssigneeAssignedBy")
+  comments             TaskComment[]
+  attachments          TaskAttachment[]
+  timeEntries          TimeEntry[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+  discussionMessages   DiscussionMessage[]
+  proofAnnotations     ProofAnnotation[]
+  importBatches        ImportBatch[]
 
   @@map("users")
 }
@@ -279,32 +281,31 @@ model Task {
   number         Int
   title          String
   description    String       @default("")
-  priority       TaskPriority @default(none)
-  position       Int
-  assigneeUserId String?      @map("assignee_user_id") @db.Uuid
-  createdByUserId String?     @map("created_by_user_id") @db.Uuid
-  dueDate        DateTime?    @map("due_date") @db.Date
-  startDate      DateTime?    @map("start_date") @db.Date
-  endDate        DateTime?    @map("end_date") @db.Date
-  completedAt    DateTime?    @map("completed_at") @db.Timestamptz(6)
-  importBatchId  String?      @map("import_batch_id") @db.Uuid
-  customFields   Json         @default("{}") @map("custom_fields")
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt      DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  priority        TaskPriority @default(none)
+  position        Int
+  createdByUserId String?      @map("created_by_user_id") @db.Uuid
+  dueDate         DateTime?    @map("due_date") @db.Date
+  startDate       DateTime?    @map("start_date") @db.Date
+  endDate         DateTime?    @map("end_date") @db.Date
+  completedAt     DateTime?    @map("completed_at") @db.Timestamptz(6)
+  importBatchId   String?      @map("import_batch_id") @db.Uuid
+  customFields    Json         @default("{}") @map("custom_fields")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
   org          Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
   project      Project          @relation(fields: [projectId, orgId], references: [id, orgId], onDelete: Cascade)
   taskList     TaskList         @relation(fields: [taskListId, orgId], references: [id, orgId])
   parentTask   Task?            @relation("TaskHierarchy", fields: [parentTaskId, orgId], references: [id, orgId])
   subtasks     Task[]           @relation("TaskHierarchy")
-  assignee     User?            @relation("TaskAssignee", fields: [assigneeUserId], references: [id])
   createdBy    User?            @relation("TaskCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
   importBatch  ImportBatch?     @relation(fields: [importBatchId], references: [id])
   comments     TaskComment[]
   attachments  TaskAttachment[]
   timeEntries  TimeEntry[]
   labels       TaskLabel[]
+  assignees    TaskAssignee[]
   auditLogs    AuditLog[]
   predecessors TaskDependency[] @relation("DepSuccessor")
   successors   TaskDependency[] @relation("DepPredecessor")
@@ -312,11 +313,29 @@ model Task {
   @@unique([id, orgId])
   @@unique([orgId, number])
   @@index([orgId, projectId, taskListId, position])
-  @@index([orgId, assigneeUserId])
   @@index([orgId, createdByUserId])
   @@index([orgId, dueDate])
   @@index([importBatchId])
   @@map("tasks")
+}
+
+model TaskAssignee {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId            String   @map("org_id") @db.Uuid
+  taskId           String   @map("task_id") @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  assignedByUserId String?  @map("assigned_by_user_id") @db.Uuid
+  assignedAt       DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
+
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  task       Task         @relation(fields: [taskId, orgId], references: [id, orgId], onDelete: Cascade)
+  user       User         @relation("TaskAssigneeUser", fields: [userId], references: [id], onDelete: Cascade)
+  assignedBy User?        @relation("TaskAssigneeAssignedBy", fields: [assignedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([taskId, userId])
+  @@index([orgId, userId])
+  @@index([orgId, taskId])
+  @@map("task_assignees")
 }
 
 model TaskDependency {

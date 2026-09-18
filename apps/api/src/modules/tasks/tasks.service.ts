@@ -8,6 +8,8 @@ import type { TaskEventPublisher } from "./tasks.events.js";
 import { isPermutation } from "./tasks.order.js";
 import { isTaskNestingDbError, type LabelRecord, type TaskListRecord, type TaskRecord, type TasksRepository } from "./tasks.repository.js";
 
+const MAX_ASSIGNEES = 25;
+
 function canSeeAllProjects(role: OrgRole): boolean {
   return role === "admin" || role === "manager";
 }
@@ -66,7 +68,7 @@ function toPublicTask(
     description: task.description,
     priority: task.priority,
     position: task.position,
-    assigneeUserId: task.assigneeUserId,
+    assigneeUserIds: task.assigneeUserIds,
     createdByUserId: task.createdByUserId,
     dueDate: formatCalendarDate(task.dueDate),
     startDate: formatCalendarDate(task.startDate),
@@ -100,7 +102,7 @@ function taskFieldChanges(
   input: {
     title?: string;
     description?: string;
-    assigneeUserId?: string | null;
+    assigneeUserIds?: string[];
     dueDate?: Date | null;
     startDate?: Date | null;
     priority?: TaskPriority;
@@ -115,8 +117,12 @@ function taskFieldChanges(
   if (input.description !== undefined && input.description !== before.description) {
     changes.push({ field: "description" });
   }
-  if (input.assigneeUserId !== undefined && input.assigneeUserId !== before.assigneeUserId) {
-    changes.push({ field: "assigneeUserId", from: before.assigneeUserId, to: input.assigneeUserId });
+  if (input.assigneeUserIds !== undefined) {
+    const fromSorted = [...before.assigneeUserIds].sort();
+    const toSorted = [...input.assigneeUserIds].sort();
+    if (!sameStringList(fromSorted, toSorted)) {
+      changes.push({ field: "assigneeUserIds", from: before.assigneeUserIds, to: input.assigneeUserIds });
+    }
   }
   if (input.dueDate !== undefined) {
     const from = formatCalendarDate(before.dueDate);
@@ -296,7 +302,7 @@ export class TasksService {
       taskListId: string;
       description?: string;
       parentTaskId?: string;
-      assigneeUserId?: string | null;
+      assigneeUserIds?: string[];
       dueDate?: string | null;
       priority?: TaskPriority;
       labelIds?: string[];
@@ -314,7 +320,7 @@ export class TasksService {
       await this.requireValidParent(actor, input.parentTaskId);
     }
     await this.requireLabels(actor, input.labelIds ?? []);
-    const assigneeUserId = await this.requireAssignee(actor, input.assigneeUserId);
+    const assigneeUserIds = await this.requireAssignees(actor, input.assigneeUserIds ?? []);
     const dueDate = input.dueDate ? parseCalendarDate(input.dueDate) : input.dueDate === null ? null : null;
     const now = this.clock.now();
     let created: TaskRecord;
@@ -327,7 +333,8 @@ export class TasksService {
         title: input.title,
         description: sanitizeDescriptionHtml(input.description ?? ""),
         priority: input.priority ?? "none",
-        assigneeUserId,
+        assigneeUserIds,
+        assignedByUserId: actor.userId,
         createdByUserId: actor.userId,
         dueDate,
         labelIds: input.labelIds ?? [],
@@ -360,7 +367,7 @@ export class TasksService {
     input: {
       title?: string;
       description?: string;
-      assigneeUserId?: string | null;
+      assigneeUserIds?: string[];
       dueDate?: string | null;
       startDate?: string | null;
       priority?: TaskPriority;
@@ -378,8 +385,10 @@ export class TasksService {
     if (input.labelIds) {
       await this.requireLabels(actor, input.labelIds);
     }
-    const assigneeUserId =
-      input.assigneeUserId === undefined ? undefined : await this.requireAssignee(actor, input.assigneeUserId);
+    const assigneeUserIds =
+      input.assigneeUserIds === undefined
+        ? undefined
+        : await this.requireAssignees(actor, input.assigneeUserIds);
     const dueDate =
       input.dueDate === undefined
         ? undefined
@@ -404,7 +413,7 @@ export class TasksService {
       {
         title: input.title,
         description,
-        assigneeUserId,
+        assigneeUserIds,
         dueDate,
         startDate,
         priority: input.priority,
@@ -418,7 +427,8 @@ export class TasksService {
       taskId,
       title: input.title,
       description,
-      assigneeUserId,
+      assigneeUserIds,
+      assignedByUserId: actor.userId,
       dueDate,
       startDate,
       priority: input.priority,
@@ -628,22 +638,22 @@ export class TasksService {
     }
   }
 
-  private async requireAssignee(
-    actor: Actor,
-    assigneeUserId: string | null | undefined,
-  ): Promise<string | null> {
-    if (!assigneeUserId) {
-      return null;
+  private async requireAssignees(actor: Actor, assigneeUserIds: string[]): Promise<string[]> {
+    const unique = [...new Set(assigneeUserIds)];
+    if (unique.length > MAX_ASSIGNEES) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, `At most ${MAX_ASSIGNEES} assignees allowed`, 400);
     }
-    const orgMember = await this.repo.findOrgMember(actor.orgId, assigneeUserId);
-    if (!orgMember) {
-      throw new AppError(ErrorCode.USER_NOT_ORG_MEMBER, "User is not a member of this organization", 403);
+    for (const userId of unique) {
+      const orgMember = await this.repo.findOrgMember(actor.orgId, userId);
+      if (!orgMember) {
+        throw new AppError(ErrorCode.USER_NOT_ORG_MEMBER, "User is not a member of this organization", 403);
+      }
+      const projectMember = await this.repo.findProjectMember(actor.orgId, actor.projectId, userId);
+      if (!canBeAssignee(orgMember.role, Boolean(projectMember))) {
+        throw new AppError(ErrorCode.TASK_ASSIGNEE_NOT_ALLOWED, "Assignee must belong to this project", 403);
+      }
     }
-    const projectMember = await this.repo.findProjectMember(actor.orgId, actor.projectId, assigneeUserId);
-    if (!canBeAssignee(orgMember.role, Boolean(projectMember))) {
-      throw new AppError(ErrorCode.TASK_ASSIGNEE_NOT_ALLOWED, "Assignee must belong to this project", 403);
-    }
-    return assigneeUserId;
+    return unique;
   }
 
   private async publishCreated(actor: Actor, created: TaskRecord) {
@@ -658,14 +668,14 @@ export class TasksService {
       change: "created",
       occurredAt,
     });
-    if (created.assigneeUserId) {
-      const email = (await this.repo.findUserEmail(created.assigneeUserId)) ?? "";
+    for (const assigneeUserId of created.assigneeUserIds) {
+      const email = (await this.repo.findUserEmail(assigneeUserId)) ?? "";
       await this.events.taskAssigned({
         orgId: created.orgId,
         projectId: created.projectId,
         taskId: created.id,
         title: created.title,
-        assigneeUserId: created.assigneeUserId,
+        assigneeUserId,
         email,
         assignedByUserId: actor.userId,
         dueDate: formatCalendarDate(created.dueDate),
@@ -686,14 +696,18 @@ export class TasksService {
       change,
       occurredAt,
     });
-    if (after.assigneeUserId && after.assigneeUserId !== before.assigneeUserId) {
-      const email = (await this.repo.findUserEmail(after.assigneeUserId)) ?? "";
+    const beforeSet = new Set(before.assigneeUserIds);
+    for (const assigneeUserId of after.assigneeUserIds) {
+      if (beforeSet.has(assigneeUserId)) {
+        continue;
+      }
+      const email = (await this.repo.findUserEmail(assigneeUserId)) ?? "";
       await this.events.taskAssigned({
         orgId: after.orgId,
         projectId: after.projectId,
         taskId: after.id,
         title: after.title,
-        assigneeUserId: after.assigneeUserId,
+        assigneeUserId,
         email,
         assignedByUserId: actor.userId,
         dueDate: formatCalendarDate(after.dueDate),

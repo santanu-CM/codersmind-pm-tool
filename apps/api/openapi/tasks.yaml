@@ -181,7 +181,10 @@ paths:
                 taskListId: { type: string, format: uuid }
                 description: { type: string }
                 parentTaskId: { type: string, format: uuid }
-                assigneeUserId: { type: string, format: uuid, nullable: true }
+                assigneeUserIds:
+                  type: array
+                  maxItems: 25
+                  items: { type: string, format: uuid }
                 dueDate: { type: string, description: YYYY-MM-DD calendar date }
                 priority: { type: string, enum: [none, low, medium, high, urgent] }
                 labelIds:
@@ -189,7 +192,7 @@ paths:
                   items: { type: string, format: uuid }
       responses:
         "201":
-          description: Created; publishes task_updated and task_assigned when assignee is set
+          description: Created; publishes task_updated and task_assigned once per assignee
         "400":
           description: TASK_NESTING_NOT_ALLOWED
         "403":
@@ -263,7 +266,10 @@ paths:
               properties:
                 title: { type: string }
                 description: { type: string }
-                assigneeUserId: { type: string, format: uuid, nullable: true }
+                assigneeUserIds:
+                  type: array
+                  maxItems: 25
+                  items: { type: string, format: uuid }
                 dueDate: { type: string, description: YYYY-MM-DD calendar date }
                 startDate: { type: string, description: YYYY-MM-DD calendar date }
                 priority: { type: string, enum: [none, low, medium, high, urgent] }

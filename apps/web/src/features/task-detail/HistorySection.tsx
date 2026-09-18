@@ -60,12 +60,28 @@ export function HistorySection({
     if (change.field === "title") {
       return t("history.changedTitle", { from: asText(change.from), to: asText(change.to) });
     }
-    if (change.field === "assigneeUserId") {
+    if (change.field === "assigneeUserIds" || change.field === "assigneeUserId") {
+      const nameList = (value: unknown) => {
+        if (Array.isArray(value)) {
+          if (value.length === 0) {
+            return t("unassigned");
+          }
+          return value
+            .map((id) =>
+              typeof id === "string"
+                ? memberName(members, id, (fallback) => t("byUser", { name: fallback }))
+                : t("unassigned"),
+            )
+            .join(", ");
+        }
+        if (typeof value === "string") {
+          return memberName(members, value, (id) => t("byUser", { name: id }));
+        }
+        return t("unassigned");
+      };
       return t("history.changedAssignee", {
-        from: memberName(members, typeof change.from === "string" ? change.from : null, (id) =>
-          t("byUser", { name: id }),
-        ),
-        to: memberName(members, typeof change.to === "string" ? change.to : null, (id) => t("byUser", { name: id })),
+        from: nameList(change.from),
+        to: nameList(change.to),
       });
     }
     if (change.field === "priority") {

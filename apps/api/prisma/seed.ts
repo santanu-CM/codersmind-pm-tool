@@ -128,10 +128,12 @@ async function seedOrg(params: {
       title: "Plan website redesign",
       description: "Parent task with a single subtask",
       position: 0,
-      assigneeUserId: params.admin.id,
       startDate: new Date("2026-09-01T00:00:00.000Z"),
       endDate: new Date("2026-09-30T00:00:00.000Z"),
       priority: TaskPriority.high,
+      assignees: {
+        create: [{ userId: params.admin.id, assignedByUserId: params.admin.id }],
+      },
     },
   });
 
@@ -145,8 +147,10 @@ async function seedOrg(params: {
       title: "Draft homepage wireframes",
       description: "Subtask of the redesign",
       position: 1,
-      assigneeUserId: params.member.id,
       priority: TaskPriority.medium,
+      assignees: {
+        create: [{ userId: params.member.id, assignedByUserId: params.admin.id }],
+      },
     },
   });
 
@@ -159,10 +163,12 @@ async function seedOrg(params: {
       title: "Fix overdue billing copy",
       description: "Due date is a calendar DATE in the past",
       position: 0,
-      assigneeUserId: params.member.id,
       dueDate: new Date("2026-09-01T00:00:00.000Z"),
       startDate: new Date("2026-08-20T00:00:00.000Z"),
       priority: TaskPriority.urgent,
+      assignees: {
+        create: [{ userId: params.member.id, assignedByUserId: params.admin.id }],
+      },
     },
   });
 
@@ -175,9 +181,11 @@ async function seedOrg(params: {
       title: "Kickoff notes",
       description: "Completed seed task",
       position: 0,
-      assigneeUserId: params.admin.id,
       completedAt: new Date("2026-09-05T12:00:00.000Z"),
       priority: TaskPriority.low,
+      assignees: {
+        create: [{ userId: params.admin.id, assignedByUserId: params.admin.id }],
+      },
     },
   });
 
@@ -190,8 +198,13 @@ async function seedOrg(params: {
       title: "Collect brand assets",
       description: "Has a comment, label, attachment, and time log",
       position: 2,
-      assigneeUserId: params.member.id,
       dueDate: new Date("2026-09-20T00:00:00.000Z"),
+      assignees: {
+        create: [
+          { userId: params.member.id, assignedByUserId: params.admin.id },
+          { userId: params.admin.id, assignedByUserId: params.admin.id },
+        ],
+      },
     },
   });
 

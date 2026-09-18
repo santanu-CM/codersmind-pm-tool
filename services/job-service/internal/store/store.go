@@ -63,10 +63,10 @@ func (s Store) FinishRun(ctx context.Context, id, status, errMsg string) error {
 
 func (s Store) TryRecord(ctx context.Context, key duedate.SendKey) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `
-		INSERT INTO due_date_reminder_sends (org_id, task_id, due_date, kind)
-		VALUES ($1::uuid, $2::uuid, $3::date, $4)
-		ON CONFLICT (task_id, due_date, kind) DO NOTHING
-	`, key.OrgID, key.TaskID, key.DueDate.Format("2006-01-02"), string(key.Kind))
+		INSERT INTO due_date_reminder_sends (org_id, task_id, due_date, kind, assignee_user_id)
+		VALUES ($1::uuid, $2::uuid, $3::date, $4, $5::uuid)
+		ON CONFLICT (task_id, due_date, kind, assignee_user_id) DO NOTHING
+	`, key.OrgID, key.TaskID, key.DueDate.Format("2006-01-02"), string(key.Kind), key.AssigneeUserID)
 	if err != nil {
 		return false, err
 	}
@@ -77,15 +77,15 @@ func (s Store) ListDueCandidates(ctx context.Context, nowUTC time.Time) ([]dueda
 	rows, err := s.Pool.Query(ctx, `
 		SELECT t.id::text,
 		       t.org_id::text,
-		       t.assignee_user_id::text,
+		       ta.user_id::text,
 		       u.email,
 		       u.timezone,
 		       t.due_date
 		FROM tasks t
-		JOIN users u ON u.id = t.assignee_user_id
+		JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id
+		JOIN users u ON u.id = ta.user_id
 		WHERE t.deleted_at IS NULL
 		  AND t.completed_at IS NULL
-		  AND t.assignee_user_id IS NOT NULL
 		  AND t.due_date IS NOT NULL
 		  AND t.due_date <= (($1 AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'UTC'))::date + INTERVAL '1 day')
 	`, nowUTC.UTC())

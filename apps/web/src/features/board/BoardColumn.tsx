@@ -59,7 +59,9 @@ export function BoardColumn({
               <TaskCard
                 key={task.id}
                 task={task}
-                assignee={task.assigneeUserId ? membersById.get(task.assigneeUserId) : undefined}
+                assignees={task.assigneeUserIds
+                  .map((id) => membersById.get(id))
+                  .filter((m): m is OrgMember => Boolean(m))}
                 timeZone={timeZone}
                 parentTitle={task.parentTaskId ? titlesById.get(task.parentTaskId) : undefined}
                 role={role}

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AddTaskForm } from "../board/AddTaskForm";
 import type { BoardData, BoardTask, OrgMember, TaskPriority } from "../board/api";
+import { AssigneeAvatars } from "../board/AssigneeAvatars";
 import { formatDueDate } from "../board/dates";
 import { TaskActionsMenu } from "../board/TaskActionsMenu";
 import {
@@ -216,7 +217,9 @@ export function TableView({
             </thead>
             <tbody>
               {visible.map((row) => {
-                const assigneeMember = row.assigneeUserId ? memberById.get(row.assigneeUserId) : undefined;
+                const assignees = row.assigneeUserIds
+                  .map((id) => memberById.get(id))
+                  .filter((m): m is NonNullable<typeof m> => Boolean(m));
                 const dueLabel = formatDueDate(row.dueDate, timeZone);
                 const isCollapsed = collapsed.has(row.id);
                 return (
@@ -254,7 +257,10 @@ export function TableView({
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">
-                      {assigneeMember?.name ?? t("unassigned")}
+                      <AssigneeAvatars
+                        people={assignees.map((a) => ({ userId: a.userId, name: a.name }))}
+                        unassignedLabel={t("unassigned")}
+                      />
                     </td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">{dueLabel ?? "—"}</td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">{t(`priority.${row.priority}`)}</td>

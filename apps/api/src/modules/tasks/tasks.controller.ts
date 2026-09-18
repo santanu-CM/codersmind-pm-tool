@@ -120,7 +120,7 @@ export function createTasksController(service: TasksService) {
         taskListId: body.taskListId,
         description: body.description,
         parentTaskId: body.parentTaskId,
-        assigneeUserId: body.assigneeUserId,
+        assigneeUserIds: body.assigneeUserIds,
         dueDate: body.dueDate,
         priority: body.priority,
         labelIds: body.labelIds,
@@ -135,7 +135,7 @@ export function createTasksController(service: TasksService) {
       const data = await service.patchTask(actor(request), params.taskId, {
         title: body.title,
         description: body.description,
-        assigneeUserId: body.assigneeUserId,
+        assigneeUserIds: body.assigneeUserIds,
         dueDate: body.dueDate,
         startDate: body.startDate,
         priority: body.priority,

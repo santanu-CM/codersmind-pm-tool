@@ -40,7 +40,7 @@ export function TaskFields({
   onPatch: (body: {
     title?: string;
     description?: string;
-    assigneeUserId?: string | null;
+    assigneeUserIds?: string[];
     dueDate?: string | null;
     startDate?: string | null;
     priority?: TaskPriority;
@@ -209,25 +209,40 @@ export function TaskFields({
 
         <FieldRow label={t("assigneeLabel")}>
           {canWrite ? (
-            <select
-              value={task.assigneeUserId ?? ""}
-              disabled={pending}
-              onChange={(event) => {
-                const value = event.target.value;
-                void onPatch({ assigneeUserId: value === "" ? null : value });
-              }}
-              className="field w-full"
-            >
-              <option value="">{t("unassigned")}</option>
-              {members.map((member) => (
-                <option key={member.userId} value={member.userId}>
-                  {member.name}
-                </option>
-              ))}
-            </select>
+            <ul className="max-h-40 space-y-1 overflow-y-auto border border-neutral-200 bg-white px-2 py-1.5">
+              {members.map((member) => {
+                const checked = task.assigneeUserIds.includes(member.userId);
+                return (
+                  <li key={member.userId}>
+                    <label className="flex cursor-pointer items-center gap-2 text-body text-neutral-800">
+                      <input
+                        type="checkbox"
+                        className="accent-brand-600"
+                        checked={checked}
+                        disabled={pending}
+                        onChange={() => {
+                          const next = checked
+                            ? task.assigneeUserIds.filter((id) => id !== member.userId)
+                            : [...task.assigneeUserIds, member.userId];
+                          void onPatch({ assigneeUserIds: next });
+                        }}
+                      />
+                      <span>{member.name}</span>
+                    </label>
+                  </li>
+                );
+              })}
+              {members.length === 0 ? (
+                <li className="text-caption text-neutral-500">{t("unassigned")}</li>
+              ) : null}
+            </ul>
           ) : (
             <p className="text-body text-neutral-700">
-              {members.find((member) => member.userId === task.assigneeUserId)?.name ?? t("unassigned")}
+              {task.assigneeUserIds.length === 0
+                ? t("unassigned")
+                : task.assigneeUserIds
+                    .map((id) => members.find((m) => m.userId === id)?.name ?? id)
+                    .join(", ")}
             </p>
           )}
         </FieldRow>

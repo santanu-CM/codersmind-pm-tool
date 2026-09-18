@@ -52,7 +52,7 @@ export const createTaskBodySchema = z
     taskListId: z.string().uuid(),
     description: descriptionSchema.optional(),
     parentTaskId: z.string().uuid().optional(),
-    assigneeUserId: z.string().uuid().nullable().optional(),
+    assigneeUserIds: z.array(z.string().uuid()).max(25).optional(),
     dueDate: calendarDateSchema.nullable().optional(),
     priority: prioritySchema.optional(),
     labelIds: z.array(z.string().uuid()).optional(),
@@ -64,7 +64,7 @@ export const patchTaskBodySchema = z
   .object({
     title: titleSchema.optional(),
     description: descriptionSchema.optional(),
-    assigneeUserId: z.string().uuid().nullable().optional(),
+    assigneeUserIds: z.array(z.string().uuid()).max(25).optional(),
     dueDate: calendarDateSchema.nullable().optional(),
     startDate: calendarDateSchema.nullable().optional(),
     priority: prioritySchema.optional(),
@@ -76,7 +76,7 @@ export const patchTaskBodySchema = z
     (body) =>
       body.title !== undefined ||
       body.description !== undefined ||
-      body.assigneeUserId !== undefined ||
+      body.assigneeUserIds !== undefined ||
       body.dueDate !== undefined ||
       body.startDate !== undefined ||
       body.priority !== undefined ||

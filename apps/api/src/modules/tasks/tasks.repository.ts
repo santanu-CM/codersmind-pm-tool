@@ -43,7 +43,7 @@ export type TaskRecord = {
   description: string;
   priority: TaskPriority;
   position: number;
-  assigneeUserId: string | null;
+  assigneeUserIds: string[];
   createdByUserId: string | null;
   dueDate: Date | null;
   startDate: Date | null;
@@ -63,7 +63,8 @@ export type CreateTaskInput = {
   title: string;
   description: string;
   priority: TaskPriority;
-  assigneeUserId: string | null;
+  assigneeUserIds: string[];
+  assignedByUserId: string;
   createdByUserId: string;
   dueDate: Date | null;
   labelIds: string[];
@@ -77,7 +78,8 @@ export type UpdateTaskInput = {
   taskId: string;
   title?: string;
   description?: string;
-  assigneeUserId?: string | null;
+  assigneeUserIds?: string[];
+  assignedByUserId?: string;
   dueDate?: Date | null;
   startDate?: Date | null;
   priority?: TaskPriority;
@@ -140,6 +142,8 @@ export type TasksRepository = {
   countCommentsByTask: (orgId: string, projectId: string) => Promise<Map<string, number>>;
   /** Sum of completed time_entries.durationSeconds per task (running timers excluded). */
   sumLoggedSecondsByTask: (orgId: string, projectId: string) => Promise<Map<string, number>>;
+  /** Assignee user IDs per live task in the project (org+project scoped), ordered by assignedAt. */
+  listAssigneesByTask: (orgId: string, projectId: string) => Promise<Map<string, string[]>>;
   countCommentsForTask: (orgId: string, projectId: string, taskId: string) => Promise<number>;
   sumLoggedSecondsForTask: (orgId: string, projectId: string, taskId: string) => Promise<number>;
 
@@ -174,6 +178,10 @@ const labelSelect = {
 
 const taskInclude = {
   labels: { include: { label: { select: labelSelect } } },
+  assignees: {
+    orderBy: [{ assignedAt: "asc" as const }, { userId: "asc" as const }],
+    select: { userId: true },
+  },
 } as const;
 
 type TaskRow = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
@@ -190,7 +198,7 @@ function toTaskRecord(row: TaskRow): TaskRecord {
     description: row.description,
     priority: row.priority,
     position: row.position,
-    assigneeUserId: row.assigneeUserId,
+    assigneeUserIds: row.assignees.map((a) => a.userId),
     createdByUserId: row.createdByUserId,
     dueDate: row.dueDate,
     startDate: row.startDate,
@@ -378,7 +386,6 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
             description: input.description,
             priority: input.priority,
             position: (maxPosition._max.position ?? -1) + 1,
-            assigneeUserId: input.assigneeUserId,
             createdByUserId: input.createdByUserId,
             dueDate: input.dueDate,
             completedAt: input.completedAt,
@@ -386,6 +393,12 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
               create: input.labelIds.map((labelId) => ({
                 orgId: input.orgId,
                 labelId,
+              })),
+            },
+            assignees: {
+              create: input.assigneeUserIds.map((userId) => ({
+                userId,
+                assignedByUserId: input.assignedByUserId,
               })),
             },
           },
@@ -424,12 +437,24 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
             });
           }
         }
+        if (input.assigneeUserIds) {
+          await tx.taskAssignee.deleteMany({ where: { orgId: input.orgId, taskId: existing.id } });
+          if (input.assigneeUserIds.length > 0) {
+            await tx.taskAssignee.createMany({
+              data: input.assigneeUserIds.map((userId) => ({
+                orgId: input.orgId,
+                taskId: existing.id,
+                userId,
+                assignedByUserId: input.assignedByUserId ?? null,
+              })),
+            });
+          }
+        }
         const row = await tx.task.update({
           where: { id: existing.id },
           data: {
             ...(input.title !== undefined ? { title: input.title } : {}),
             ...(input.description !== undefined ? { description: input.description } : {}),
-            ...(input.assigneeUserId !== undefined ? { assigneeUserId: input.assigneeUserId } : {}),
             ...(input.dueDate !== undefined ? { dueDate: input.dueDate } : {}),
             ...(input.startDate !== undefined ? { startDate: input.startDate } : {}),
             ...(input.priority !== undefined ? { priority: input.priority } : {}),
@@ -594,6 +619,27 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
         _sum: { durationSeconds: true },
       });
       return new Map(rows.map((row) => [row.taskId, row._sum.durationSeconds ?? 0]));
+    },
+
+    async listAssigneesByTask(orgId, projectId) {
+      const rows = await prisma.taskAssignee.findMany({
+        where: {
+          orgId,
+          task: { orgId, projectId, deletedAt: null },
+        },
+        orderBy: [{ assignedAt: "asc" }, { userId: "asc" }],
+        select: { taskId: true, userId: true },
+      });
+      const map = new Map<string, string[]>();
+      for (const row of rows) {
+        const list = map.get(row.taskId);
+        if (list) {
+          list.push(row.userId);
+        } else {
+          map.set(row.taskId, [row.userId]);
+        }
+      }
+      return map;
     },
 
     async countCommentsForTask(orgId, projectId, taskId) {

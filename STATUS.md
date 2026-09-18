@@ -33,6 +33,9 @@
   via `?task=` + `?subtask=` stack; breadcrumb back to parent; Close always
   returns to board; time log in dialog; comment kebab + sticky composer;
   client comment-write / attachment+time read-only; live PNG upload+download e2e)
+- [x] Multiple assignees per task (`task_assignees` join table; API
+  `assigneeUserIds[]`; modal multi-select; board/table stacked avatars;
+  due-date reminders per assignee — [DECISIONS.md](DECISIONS.md))
 - [x] Task history (reuses `audit_logs`; hybrid old→new metadata; Comments |
   Task history tabs; GET `.../tasks/:taskId/history`; no description/comment
   bodies; no support-access rows; no backfill; `task_id` nullable FK

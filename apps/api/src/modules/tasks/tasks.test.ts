@@ -179,7 +179,7 @@ class FakeRepo implements TasksRepository {
       description: input.description,
       priority: input.priority,
       position: siblings.length,
-      assigneeUserId: input.assigneeUserId,
+      assigneeUserIds: input.assigneeUserIds,
       createdByUserId: input.createdByUserId,
       dueDate: input.dueDate,
       startDate: null,
@@ -207,8 +207,8 @@ class FakeRepo implements TasksRepository {
     if (input.description !== undefined) {
       row.description = input.description;
     }
-    if (input.assigneeUserId !== undefined) {
-      row.assigneeUserId = input.assigneeUserId;
+    if (input.assigneeUserIds !== undefined) {
+      row.assigneeUserIds = input.assigneeUserIds;
     }
     if (input.dueDate !== undefined) {
       row.dueDate = input.dueDate;
@@ -317,6 +317,16 @@ class FakeRepo implements TasksRepository {
         continue;
       }
       out.set(task.id, this.loggedSeconds.get(task.id) ?? 0);
+    }
+    return out;
+  }
+  async listAssigneesByTask(orgId: string, projectId: string) {
+    const out = new Map<string, string[]>();
+    for (const task of this.tasks) {
+      if (task.orgId !== orgId || task.projectId !== projectId || task.deletedAt) {
+        continue;
+      }
+      out.set(task.id, [...task.assigneeUserIds]);
     }
     return out;
   }
@@ -433,12 +443,12 @@ describe("TasksService tasks", () => {
     const created = await svc.createTask(admin, {
       title: "Ship",
       taskListId: LIST_TODO,
-      assigneeUserId: MEMBER,
+      assigneeUserIds: [MEMBER],
       dueDate: "2026-09-20",
       priority: "high" as TaskPriority,
     });
     expect(created.dueDate).toBe("2026-09-20");
-    expect(created.assigneeUserId).toBe(MEMBER);
+    expect(created.assigneeUserIds).toEqual([MEMBER]);
     expect(events.updated[0].change).toBe("created");
     expect(events.updated[0].orgId).toBe(ORG);
     expect(events.assigned).toHaveLength(1);
@@ -471,10 +481,10 @@ describe("TasksService tasks", () => {
     const created = await svc.createTask(client, {
       title: "Client request",
       taskListId: LIST_TODO,
-      assigneeUserId: MEMBER,
+      assigneeUserIds: [MEMBER],
     });
     expect(created.title).toBe("Client request");
-    expect(created.assigneeUserId).toBe(MEMBER);
+    expect(created.assigneeUserIds).toEqual([MEMBER]);
     expect(created.createdByUserId).toBe(CLIENT);
 
     const patched = await svc.patchTask(client, created.id, { title: "Client edited", priority: "high" });
@@ -691,7 +701,7 @@ describe("TasksService tasks", () => {
     repo.orgMembers.push({ userId: OUTSIDER, role: "member" });
     const svc = service(repo);
     await expect(
-      svc.createTask(admin, { title: "x", taskListId: LIST_TODO, assigneeUserId: OUTSIDER }),
+      svc.createTask(admin, { title: "x", taskListId: LIST_TODO, assigneeUserIds: [OUTSIDER] }),
     ).rejects.toMatchObject({ code: ErrorCode.TASK_ASSIGNEE_NOT_ALLOWED });
   });
 });

@@ -216,9 +216,9 @@ export function BoardView({
         {activeTask ? (
           <TaskCardFace
             task={activeTask}
-            assignee={
-              activeTask.assigneeUserId ? membersById.get(activeTask.assigneeUserId) : undefined
-            }
+            assignees={activeTask.assigneeUserIds
+              .map((id) => membersById.get(id))
+              .filter((m): m is NonNullable<typeof m> => Boolean(m))}
             timeZone={timeZone}
             parentTitle={
               activeTask.parentTaskId ? titlesById.get(activeTask.parentTaskId) : undefined

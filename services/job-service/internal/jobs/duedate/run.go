@@ -16,10 +16,11 @@ type Candidate struct {
 }
 
 type SendKey struct {
-	TaskID  string
-	OrgID   string
-	DueDate time.Time
-	Kind    Kind
+	TaskID         string
+	OrgID          string
+	DueDate        time.Time
+	Kind           Kind
+	AssigneeUserID string
 }
 
 type Ledger interface {
@@ -58,10 +59,11 @@ func Process(ctx context.Context, nowUTC time.Time, candidates []Candidate, ledg
 			continue
 		}
 		inserted, err := ledger.TryRecord(ctx, SendKey{
-			TaskID:  c.TaskID,
-			OrgID:   c.OrgID,
-			DueDate: CivilDate(c.DueDate),
-			Kind:    kind,
+			TaskID:         c.TaskID,
+			OrgID:          c.OrgID,
+			DueDate:        CivilDate(c.DueDate),
+			Kind:           kind,
+			AssigneeUserID: c.AssigneeUserID,
 		})
 		if err != nil {
 			return out, fmt.Errorf("ledger: %w", err)

@@ -220,7 +220,7 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
       description: input.description,
       priority: input.priority,
       position: this.tasks.filter((task) => task.taskListId === input.taskListId && !task.deletedAt).length,
-      assigneeUserId: input.assigneeUserId,
+      assigneeUserIds: input.assigneeUserIds,
       createdByUserId: input.createdByUserId,
       dueDate: input.dueDate,
       startDate: null,
@@ -247,6 +247,9 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     }
     if (input.startDate !== undefined) {
       row.startDate = input.startDate;
+    }
+    if (input.assigneeUserIds !== undefined) {
+      row.assigneeUserIds = input.assigneeUserIds;
     }
     if (input.audit) {
       await this.audits.write(input.audit);
@@ -320,6 +323,16 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
         continue;
       }
       out.set(task.id, this.loggedSeconds.get(task.id) ?? 0);
+    }
+    return out;
+  }
+  async listAssigneesByTask(orgId: string, projectId: string) {
+    const out = new Map<string, string[]>();
+    for (const task of this.tasks) {
+      if (task.orgId !== orgId || task.projectId !== projectId || task.deletedAt) {
+        continue;
+      }
+      out.set(task.id, [...task.assigneeUserIds]);
     }
     return out;
   }
@@ -416,7 +429,7 @@ async function createHarness() {
     description: "",
     priority: "none",
     position: 0,
-    assigneeUserId: null,
+    assigneeUserIds: [],
     createdByUserId: null,
     dueDate: null,
     startDate: null,
@@ -609,13 +622,13 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { title: "Client request", taskListId: LIST_A, assigneeUserId: MEMBER_A },
+      payload: { title: "Client request", taskListId: LIST_A, assigneeUserIds: [MEMBER_A] },
     });
     expect(created.statusCode).toBe(201);
     const task = (
-      created.json() as { data: { id: string; assigneeUserId: string | null; createdByUserId: string | null } }
+      created.json() as { data: { id: string; assigneeUserIds: string[]; createdByUserId: string | null } }
     ).data;
-    expect(task.assigneeUserId).toBe(MEMBER_A);
+    expect(task.assigneeUserIds).toEqual([MEMBER_A]);
     expect(task.createdByUserId).toBe(CLIENT_A);
 
     const patched = await harness.app.inject({
@@ -702,11 +715,54 @@ describe("task tenant isolation", () => {
         "x-org-id": ORG_A,
         "content-type": "application/json",
       },
-      payload: { title: "Assigned out", taskListId: LIST_A, assigneeUserId: ADMIN_B },
+      payload: { title: "Assigned out", taskListId: LIST_A, assigneeUserIds: [ADMIN_B] },
     });
     expect(res.statusCode).toBe(403);
     expect(errorCode(res.json())).toBe(ErrorCode.USER_NOT_ORG_MEMBER);
     expect(JSON.stringify(res.json())).not.toContain("Globex");
+  });
+
+  it("accepts multiple Acme assignees and rejects Globex on PATCH", async () => {
+    harness = await createHarness();
+    const created = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "x-org-id": ORG_A,
+        "content-type": "application/json",
+      },
+      payload: {
+        title: "Pair work",
+        taskListId: LIST_A,
+        assigneeUserIds: [MEMBER_A, ADMIN_A],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const data = created.json() as { data: { id: string; assigneeUserIds: string[] } };
+    expect(data.data.assigneeUserIds).toEqual(expect.arrayContaining([MEMBER_A, ADMIN_A]));
+    expect(data.data.assigneeUserIds).toHaveLength(2);
+
+    const board = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/board`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(board.statusCode).toBe(200);
+    expect(JSON.stringify(board.json())).not.toContain(ADMIN_B);
+
+    const patched = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${data.data.id}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "x-org-id": ORG_A,
+        "content-type": "application/json",
+      },
+      payload: { assigneeUserIds: [MEMBER_A, ADMIN_B] },
+    });
+    expect(patched.statusCode).toBe(403);
+    expect(errorCode(patched.json())).toBe(ErrorCode.USER_NOT_ORG_MEMBER);
   });
 
   it("lets a member create a task and an admin move it to done", async () => {
@@ -803,7 +859,7 @@ describe("task tenant isolation", () => {
       description: "",
       priority: "none",
       position: 0,
-      assigneeUserId: null,
+      assigneeUserIds: [],
       createdByUserId: null,
       dueDate: null,
       startDate: null,
