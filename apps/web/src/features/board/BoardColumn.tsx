@@ -6,6 +6,7 @@ import type { BoardList, BoardTask, OrgMember } from "./api";
 import { listDropId } from "./order";
 import { canMutateTask } from "./permissions";
 import { TaskCard } from "./TaskCard";
+import { resolveAvatarPeople } from "./UserAvatar";
 
 export function BoardColumn({
   list,
@@ -59,9 +60,7 @@ export function BoardColumn({
               <TaskCard
                 key={task.id}
                 task={task}
-                assignees={task.assigneeUserIds
-                  .map((id) => membersById.get(id))
-                  .filter((m): m is OrgMember => Boolean(m))}
+                assignees={resolveAvatarPeople(task.assigneeUserIds, membersById)}
                 timeZone={timeZone}
                 parentTitle={task.parentTaskId ? titlesById.get(task.parentTaskId) : undefined}
                 role={role}

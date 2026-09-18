@@ -6,6 +6,7 @@ import type { BoardData, BoardTask, OrgMember, TaskPriority } from "../board/api
 import { AssigneeAvatars } from "../board/AssigneeAvatars";
 import { formatDueDate } from "../board/dates";
 import { TaskActionsMenu } from "../board/TaskActionsMenu";
+import { resolveAvatarPeople } from "../board/UserAvatar";
 import {
   visibleRows,
   type AssigneeFilter,
@@ -217,9 +218,7 @@ export function TableView({
             </thead>
             <tbody>
               {visible.map((row) => {
-                const assignees = row.assigneeUserIds
-                  .map((id) => memberById.get(id))
-                  .filter((m): m is NonNullable<typeof m> => Boolean(m));
+                const assignees = resolveAvatarPeople(row.assigneeUserIds, memberById);
                 const dueLabel = formatDueDate(row.dueDate, timeZone);
                 const isCollapsed = collapsed.has(row.id);
                 return (
@@ -258,7 +257,7 @@ export function TableView({
                     </td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">
                       <AssigneeAvatars
-                        people={assignees.map((a) => ({ userId: a.userId, name: a.name }))}
+                        people={assignees}
                         unassignedLabel={t("unassigned")}
                       />
                     </td>

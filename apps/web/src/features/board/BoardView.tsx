@@ -16,6 +16,8 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { BoardData, BoardTask, OrgMember } from "./api";
 import { BoardColumn } from "./BoardColumn";
+import { TaskCardFace } from "./TaskCard";
+import { resolveAvatarPeople } from "./UserAvatar";
 import {
   columnsFromBoard,
   computedMoveFromColumns,
@@ -24,7 +26,6 @@ import {
   type ColumnOrder,
   type ComputedMove,
 } from "./order";
-import { TaskCardFace } from "./TaskCard";
 
 const collisionDetection: CollisionDetection = (args) => {
   const pointerHits = pointerWithin(args);
@@ -216,9 +217,7 @@ export function BoardView({
         {activeTask ? (
           <TaskCardFace
             task={activeTask}
-            assignees={activeTask.assigneeUserIds
-              .map((id) => membersById.get(id))
-              .filter((m): m is NonNullable<typeof m> => Boolean(m))}
+            assignees={resolveAvatarPeople(activeTask.assigneeUserIds, membersById)}
             timeZone={timeZone}
             parentTitle={
               activeTask.parentTaskId ? titlesById.get(activeTask.parentTaskId) : undefined

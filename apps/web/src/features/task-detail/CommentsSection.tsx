@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Paperclip, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { OrgMember } from "../board/api";
+import { UserAvatar } from "../board/UserAvatar";
 import type { TaskAttachment, TaskComment } from "./api";
 import { CommentActionsMenu } from "./CommentActionsMenu";
 import {
@@ -280,6 +281,12 @@ export function CommentsSection({
             return (
               <li key={comment.id} className="border border-neutral-200 bg-white px-2 py-2">
                 <div className="flex items-start gap-2">
+                  <UserAvatar
+                    person={{
+                      userId: comment.authorId,
+                      name: nameById.get(comment.authorId) ?? "",
+                    }}
+                  />
                   <p className="min-w-0 flex-1 text-caption text-neutral-500">
                     {nameById.get(comment.authorId) ?? t("byUser", { name: comment.authorId.slice(0, 8) })}
                     {" · "}

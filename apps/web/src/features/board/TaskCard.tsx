@@ -3,10 +3,11 @@ import { CSS } from "@dnd-kit/utilities";
 import { Calendar, Clock, MessageCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatDuration } from "../task-detail/files";
-import type { BoardTask, OrgMember } from "./api";
+import type { BoardTask } from "./api";
 import { AssigneeAvatars } from "./AssigneeAvatars";
 import { formatDueDate } from "./dates";
 import { TaskActionsMenu } from "./TaskActionsMenu";
+import type { AvatarPerson } from "./UserAvatar";
 
 const priorityClass: Record<BoardTask["priority"], string> = {
   none: "bg-neutral-200",
@@ -47,7 +48,7 @@ export function TaskCardFace({
   onDelete,
 }: {
   task: BoardTask;
-  assignees: OrgMember[];
+  assignees: AvatarPerson[];
   timeZone: string;
   parentTitle?: string;
   role?: string;
@@ -113,7 +114,7 @@ export function TaskCardFace({
       ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <AssigneeAvatars
-          people={assignees.map((a) => ({ userId: a.userId, name: a.name }))}
+          people={assignees}
           unassignedLabel={t("unassigned")}
         />
         {dates ? (
@@ -151,7 +152,7 @@ export function TaskCard({
   onDelete,
 }: {
   task: BoardTask;
-  assignees: OrgMember[];
+  assignees: AvatarPerson[];
   timeZone: string;
   parentTitle?: string;
   role: string | undefined;

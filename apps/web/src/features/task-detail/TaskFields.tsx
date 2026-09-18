@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { BoardLabel, BoardTask, OrgMember, TaskPriority } from "../board/api";
 import { formatDueDate } from "../board/dates";
 import { sanitizeDescriptionHtml } from "../../lib/html";
+import { AssigneeField } from "./AssigneeField";
 import { DescriptionEditor } from "./DescriptionEditor";
 
 const PRIORITIES: TaskPriority[] = ["none", "low", "medium", "high", "urgent"];
@@ -208,43 +209,13 @@ export function TaskFields({
         </FieldRow>
 
         <FieldRow label={t("assigneeLabel")}>
-          {canWrite ? (
-            <ul className="max-h-40 space-y-1 overflow-y-auto border border-neutral-200 bg-white px-2 py-1.5">
-              {members.map((member) => {
-                const checked = task.assigneeUserIds.includes(member.userId);
-                return (
-                  <li key={member.userId}>
-                    <label className="flex cursor-pointer items-center gap-2 text-body text-neutral-800">
-                      <input
-                        type="checkbox"
-                        className="accent-brand-600"
-                        checked={checked}
-                        disabled={pending}
-                        onChange={() => {
-                          const next = checked
-                            ? task.assigneeUserIds.filter((id) => id !== member.userId)
-                            : [...task.assigneeUserIds, member.userId];
-                          void onPatch({ assigneeUserIds: next });
-                        }}
-                      />
-                      <span>{member.name}</span>
-                    </label>
-                  </li>
-                );
-              })}
-              {members.length === 0 ? (
-                <li className="text-caption text-neutral-500">{t("unassigned")}</li>
-              ) : null}
-            </ul>
-          ) : (
-            <p className="text-body text-neutral-700">
-              {task.assigneeUserIds.length === 0
-                ? t("unassigned")
-                : task.assigneeUserIds
-                    .map((id) => members.find((m) => m.userId === id)?.name ?? id)
-                    .join(", ")}
-            </p>
-          )}
+          <AssigneeField
+            assigneeUserIds={task.assigneeUserIds}
+            members={members}
+            canWrite={canWrite}
+            pending={pending}
+            onApply={(assigneeUserIds) => onPatch({ assigneeUserIds })}
+          />
         </FieldRow>
 
         <FieldRow label={t("timeTitle")}>
