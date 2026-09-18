@@ -1,8 +1,102 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { OrgMember } from "../board/api";
 import type { TimeEntry } from "./api";
 import { formatDuration, formatInstant } from "./files";
+
+function TimeLogDialog({
+  open,
+  entries,
+  members,
+  timeZone,
+  onClose,
+}: {
+  open: boolean;
+  entries: TimeEntry[];
+  members: OrgMember[];
+  timeZone: string;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation("task");
+  const nameById = new Map(members.map((member) => [member.userId, member.name]));
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [open, onClose]);
+
+  if (!open) {
+    return null;
+  }
+
+  // Portal + no useDismiss: this dialog opens via click, and useDismiss was switched to
+  // document `click` (ghost-open fix). Listening for outside-click on a panel that excludes
+  // the trigger races with open and can close immediately. Backdrop already handles dismiss.
+  // Portal escapes the task panel's overflow-y-auto so the overlay is not clipped/hit-test odd.
+  return createPortal(
+    <div
+      data-overlay-root
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <button type="button" className="absolute inset-0 bg-neutral-900/20" aria-label={t("close")} onClick={onClose} />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="time-log-title"
+        className="relative z-10 flex max-h-[min(80vh,32rem)] w-full max-w-lg flex-col border border-neutral-200 bg-white"
+      >
+        <header className="flex shrink-0 items-center justify-between border-b border-neutral-200 px-3 py-2">
+          <h3 id="time-log-title" className="text-label font-medium text-neutral-900">
+            {t("viewTimeLog")}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-caption font-medium text-neutral-700 hover:text-neutral-900"
+          >
+            {t("close")}
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          {entries.length === 0 ? (
+            <p className="text-caption text-neutral-500">{t("timeEmpty")}</p>
+          ) : (
+            <ul className="space-y-1">
+              {entries.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="border border-neutral-200 bg-white px-2 py-1.5 text-caption text-neutral-700"
+                >
+                  <span className="font-medium text-neutral-900">
+                    {nameById.get(entry.userId) ?? t("byUser", { name: entry.userId.slice(0, 8) })}
+                  </span>
+                  {" · "}
+                  {formatInstant(entry.startedAt, timeZone)}
+                  {entry.durationSeconds != null ? ` · ${formatDuration(entry.durationSeconds)}` : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 export function TimeSection({
   entries,
@@ -14,6 +108,7 @@ export function TimeSection({
   elapsedSeconds,
   pending,
   error,
+  hideTitle = false,
   onStart,
   onStop,
   onStopOther,
@@ -28,22 +123,23 @@ export function TimeSection({
   elapsedSeconds: number;
   pending: boolean;
   error?: string;
+  hideTitle?: boolean;
   onStart: () => Promise<void>;
   onStop: () => Promise<void>;
   onStopOther: () => Promise<void>;
   onManual: (startedAt: string, endedAt: string, billable: boolean) => Promise<void>;
 }) {
   const { t } = useTranslation("task");
-  const nameById = new Map(members.map((member) => [member.userId, member.name]));
   const [startedAt, setStartedAt] = useState("");
   const [endedAt, setEndedAt] = useState("");
   const [billable, setBillable] = useState(true);
+  const [logOpen, setLogOpen] = useState(false);
 
   return (
-    <section className="section-well">
-      <h3 className="text-label font-medium text-neutral-900">{t("timeTitle")}</h3>
+    <section className={hideTitle ? "space-y-2" : "section-well"}>
+      {hideTitle ? null : <h3 className="text-label font-medium text-neutral-900">{t("timeTitle")}</h3>}
       {canWrite ? (
-        <div className="mt-2 space-y-2">
+        <div className={hideTitle ? "space-y-2" : "mt-2 space-y-2"}>
           {runningOnThis ? (
             <div className="flex items-center justify-between gap-2 border border-neutral-200 bg-white px-2 py-2">
               <p className="text-body text-neutral-900">
@@ -144,24 +240,34 @@ export function TimeSection({
           {error}
         </p>
       ) : null}
-      {entries.length === 0 ? (
-        <p className="mt-2 text-caption text-neutral-500">{t("timeEmpty")}</p>
-      ) : (
-        <ul className="mt-2 space-y-1">
-          {entries.map((entry) => (
-            <li key={entry.id} className="border border-neutral-200 bg-white px-2 py-1.5 text-caption text-neutral-700">
-              <span className="font-medium text-neutral-900">
-                {nameById.get(entry.userId) ?? t("byUser", { name: entry.userId.slice(0, 8) })}
-              </span>
-              {" · "}
-              {formatInstant(entry.startedAt, timeZone)}
-              {entry.durationSeconds != null ? ` · ${formatDuration(entry.durationSeconds)}` : null}
-            </li>
-          ))}
-        </ul>
-      )}
+      <button
+        type="button"
+        className="mt-2 text-caption font-medium text-brand-500 hover:text-brand-600"
+        onClick={(event) => {
+          event.stopPropagation();
+          setLogOpen(true);
+        }}
+      >
+        {t("viewTimeLog")}
+        {entries.length > 0 ? ` (${entries.length})` : ""}
+      </button>
+      <TimeLogDialog
+        open={logOpen}
+        entries={entries}
+        members={members}
+        timeZone={timeZone}
+        onClose={() => setLogOpen(false)}
+      />
     </section>
   );
+}
+
+export function totalLoggedSeconds(
+  entries: { durationSeconds: number | null }[],
+  runningElapsed = 0,
+): number {
+  const stored = entries.reduce((sum, entry) => sum + (entry.durationSeconds ?? 0), 0);
+  return stored + runningElapsed;
 }
 
 export function useElapsedSeconds(startedAt: string | null, active: boolean): number {

@@ -3,12 +3,23 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiErrorMessage } from "../auth/formErrors";
 import { useAuth } from "../auth/AuthContext";
-import { useBoard, createErrorMessage } from "../board/useBoard";
+import { useBoard, createErrorMessage, deleteErrorMessage } from "../board/useBoard";
+import type { BoardData, BoardTask } from "../board/api";
 import { canCreateTasks } from "../board/permissions";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
 import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
 import { TableView } from "./TableView";
+
+function findTaskTitle(board: BoardData, taskId: string): string | undefined {
+  for (const list of board.lists) {
+    const task = list.tasks.find((row) => row.id === taskId);
+    if (task) {
+      return task.title;
+    }
+  }
+  return undefined;
+}
 
 export function TablePage() {
   const { t } = useTranslation("board");
@@ -20,8 +31,14 @@ export function TablePage() {
   const { orgId, current: org, ready: orgReady } = useOrg();
   const { projectsResolved, projects, projectId, setProjectId } = useProject();
   const canCreate = canCreateTasks(org?.role);
-  const openTaskId = searchParams.get("task");
-  const { boardQuery, membersQuery, createMutation } = useBoard(accessToken, orgId, pathProjectId ?? null);
+  const stackTaskId = searchParams.get("task");
+  const stackSubtaskId = searchParams.get("subtask");
+  const openTaskId = stackSubtaskId ?? stackTaskId;
+  const { boardQuery, membersQuery, createMutation, deleteMutation } = useBoard(
+    accessToken,
+    orgId,
+    pathProjectId ?? null,
+  );
 
   useEffect(() => {
     if (!orgReady || !projectsResolved || !pathProjectId) {
@@ -72,16 +89,26 @@ export function TablePage() {
     );
   }
 
+  const stackParentTitle =
+    stackSubtaskId && stackTaskId ? findTaskTitle(boardQuery.data, stackTaskId) : undefined;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-3">
         <h1 className="text-heading font-semibold text-neutral-900">{t("table.title")}</h1>
       </div>
+      {deleteMutation.isError ? (
+        <p className="px-6 pt-3 text-caption text-danger" role="alert">
+          {deleteErrorMessage(t, tc, deleteMutation.error)}
+        </p>
+      ) : null}
       <div className="min-h-0 flex-1">
         <TableView
           board={boardQuery.data}
           members={membersQuery.data ?? []}
           timeZone={user?.timezone ?? "UTC"}
+          role={org?.role}
+          userId={user?.id}
           canCreate={canCreate}
           createPending={createMutation.isPending}
           createError={
@@ -95,10 +122,29 @@ export function TablePage() {
               (current) => {
                 const next = new URLSearchParams(current);
                 next.set("task", taskId);
+                next.delete("subtask");
                 return next;
               },
               { replace: false },
             );
+          }}
+          onDeleteTask={(task: BoardTask) => {
+            if (!window.confirm(t("taskActions.deleteConfirm", { title: task.title }))) {
+              return;
+            }
+            void deleteMutation.mutateAsync(task.id).then(() => {
+              setSearchParams(
+                (current) => {
+                  const next = new URLSearchParams(current);
+                  if (next.get("task") === task.id || next.get("subtask") === task.id) {
+                    next.delete("task");
+                    next.delete("subtask");
+                  }
+                  return next;
+                },
+                { replace: true },
+              );
+            });
           }}
         />
       </div>
@@ -113,21 +159,33 @@ export function TablePage() {
           timeZone={user.timezone ?? "UTC"}
           members={membersQuery.data ?? []}
           board={boardQuery.data}
+          stackParentTitle={stackSubtaskId ? stackParentTitle : undefined}
           onClose={() => {
             setSearchParams(
               (current) => {
                 const next = new URLSearchParams(current);
                 next.delete("task");
+                next.delete("subtask");
                 return next;
               },
               { replace: true },
             );
           }}
-          onOpenTask={(taskId) => {
+          onOpenSubtask={(subtaskId) => {
             setSearchParams(
               (current) => {
                 const next = new URLSearchParams(current);
-                next.set("task", taskId);
+                next.set("subtask", subtaskId);
+                return next;
+              },
+              { replace: true },
+            );
+          }}
+          onBackToParent={() => {
+            setSearchParams(
+              (current) => {
+                const next = new URLSearchParams(current);
+                next.delete("subtask");
                 return next;
               },
               { replace: true },

@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AddTaskForm } from "../board/AddTaskForm";
-import type { BoardData, OrgMember, TaskPriority } from "../board/api";
+import type { BoardData, BoardTask, OrgMember, TaskPriority } from "../board/api";
 import { formatDueDate } from "../board/dates";
+import { TaskActionsMenu } from "../board/TaskActionsMenu";
 import {
   visibleRows,
   type AssigneeFilter,
@@ -18,20 +20,26 @@ export function TableView({
   board,
   members,
   timeZone,
+  role,
+  userId,
   canCreate,
   createPending,
   createError,
   onCreate,
   onOpenTask,
+  onDeleteTask,
 }: {
   board: BoardData;
   members: OrgMember[];
   timeZone: string;
+  role: string | undefined;
+  userId: string | undefined;
   canCreate: boolean;
   createPending: boolean;
   createError?: string;
   onCreate: (taskListId: string, title: string) => Promise<void> | void;
   onOpenTask: (taskId: string) => void;
+  onDeleteTask: (task: BoardTask) => void;
 }) {
   const { t } = useTranslation("board");
   const [listId, setListId] = useState("all");
@@ -40,10 +48,11 @@ export function TableView({
   const [due, setDue] = useState<DueFilter>("all");
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
   const { all, visible } = useMemo(
-    () => visibleRows(board, { listId, assignee, priority, due }, sortKey, sortDir, timeZone),
-    [board, listId, assignee, priority, due, sortKey, sortDir, timeZone],
+    () => visibleRows(board, { listId, assignee, priority, due }, sortKey, sortDir, timeZone, collapsed),
+    [board, listId, assignee, priority, due, sortKey, sortDir, timeZone, collapsed],
   );
 
   const memberById = useMemo(() => new Map(members.map((member) => [member.userId, member])), [members]);
@@ -75,6 +84,18 @@ export function TableView({
       return t("table.sort.none");
     }
     return sortDir === "asc" ? t("table.sort.asc") : t("table.sort.desc");
+  }
+
+  function toggleCollapsed(taskId: string) {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(taskId)) {
+        next.delete(taskId);
+      } else {
+        next.add(taskId);
+      }
+      return next;
+    });
   }
 
   return (
@@ -128,11 +149,7 @@ export function TableView({
         </label>
         <label className="flex items-center gap-2 text-caption text-neutral-700">
           {t("table.filters.due")}
-          <select
-            className="field"
-            value={due}
-            onChange={(event) => setDue(event.target.value as DueFilter)}
-          >
+          <select className="field" value={due} onChange={(event) => setDue(event.target.value as DueFilter)}>
             <option value="all">{t("table.filters.all")}</option>
             <option value="overdue">{t("table.due.overdue")}</option>
             <option value="hasDate">{t("table.due.hasDate")}</option>
@@ -141,7 +158,7 @@ export function TableView({
         </label>
       </div>
       {canCreate && createListId ? (
-        <div className="border-b border-neutral-200 px-6 py-2">
+        <div className="border-b border-neutral-200 px-6 py-3">
           <AddTaskForm
             listId={createListId}
             onSubmit={(title) => onCreate(createListId, title)}
@@ -151,13 +168,13 @@ export function TableView({
         </div>
       ) : null}
       {all.length === 0 ? (
-        <p className="px-6 py-8 text-body text-neutral-700">{t("table.empty")}</p>
+        <p className="px-6 py-10 text-body text-neutral-700">{t("table.empty")}</p>
       ) : visible.length === 0 ? (
-        <p className="px-6 py-8 text-body text-neutral-700">{t("table.noMatches")}</p>
+        <p className="px-6 py-10 text-body text-neutral-700">{t("table.noMatches")}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full min-w-[56rem] border-collapse text-left">
-            <thead className="sticky top-0 bg-neutral-50">
+            <thead className="sticky top-0 bg-white">
               <tr className="border-b border-neutral-200">
                 <th aria-sort={ariaSort("title")} className="px-6 py-2 text-caption font-medium text-neutral-500">
                   <button
@@ -191,27 +208,50 @@ export function TableView({
                   </button>
                 </th>
                 <th className="px-3 py-2 text-caption font-medium text-neutral-500">{t("table.columns.status")}</th>
-                <th className="px-3 py-2 pr-6 text-caption font-medium text-neutral-500">{t("table.columns.labels")}</th>
+                <th className="px-3 py-2 text-caption font-medium text-neutral-500">{t("table.columns.labels")}</th>
+                <th className="px-3 py-2 pr-6 text-caption font-medium text-neutral-500">
+                  <span className="sr-only">{t("table.columns.actions")}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
-              {visible.map((row, index) => {
+              {visible.map((row) => {
                 const assigneeMember = row.assigneeUserId ? memberById.get(row.assigneeUserId) : undefined;
                 const dueLabel = formatDueDate(row.dueDate, timeZone);
-                const nested = Boolean(row.parentTaskId && visible[index - 1]?.id === row.parentTaskId);
+                const isCollapsed = collapsed.has(row.id);
                 return (
                   <tr key={row.id} className="border-b border-neutral-200 even:bg-neutral-50 hover:bg-brand-50">
                     <td className="px-6 py-2.5">
-                      <button
-                        type="button"
-                        className={`block w-full p-0 text-left text-body font-medium text-brand-500 hover:text-brand-600 ${
-                          nested ? "pl-4" : ""
-                        }`}
-                        onClick={() => onOpenTask(row.id)}
-                        aria-label={t("table.openTask", { title: row.title })}
-                      >
-                        {row.title}
-                      </button>
+                      <div className="flex items-center gap-1" style={{ paddingLeft: row.depth * 16 }}>
+                        {row.hasChildren ? (
+                          <button
+                            type="button"
+                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center text-neutral-500 hover:text-neutral-900"
+                            aria-expanded={!isCollapsed}
+                            aria-label={isCollapsed ? t("table.expand") : t("table.collapse")}
+                            onClick={() => toggleCollapsed(row.id)}
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight size={14} strokeWidth={2} aria-hidden />
+                            ) : (
+                              <ChevronDown size={14} strokeWidth={2} aria-hidden />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="inline-block h-6 w-6 shrink-0" aria-hidden />
+                        )}
+                        <button
+                          type="button"
+                          className="min-w-0 flex-1 p-0 text-left text-body font-medium text-brand-500 hover:text-brand-600"
+                          onClick={() => onOpenTask(row.id)}
+                          aria-label={t("table.openTask", { title: row.title })}
+                        >
+                          <span className="mr-2 text-caption font-normal text-neutral-500">
+                            #{row.number}
+                          </span>
+                          {row.title}
+                        </button>
+                      </div>
                     </td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">
                       {assigneeMember?.name ?? t("unassigned")}
@@ -219,7 +259,7 @@ export function TableView({
                     <td className="px-3 py-2.5 text-body text-neutral-700">{dueLabel ?? "—"}</td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">{t(`priority.${row.priority}`)}</td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">{row.listName}</td>
-                    <td className="px-3 py-2.5 pr-6">
+                    <td className="px-3 py-2.5">
                       {row.labels.length === 0 ? (
                         <span className="text-body text-neutral-500">—</span>
                       ) : (
@@ -238,6 +278,16 @@ export function TableView({
                           ))}
                         </ul>
                       )}
+                    </td>
+                    <td className="px-3 py-2.5 pr-6">
+                      <TaskActionsMenu
+                        role={role}
+                        userId={userId}
+                        createdByUserId={row.createdByUserId}
+                        onView={() => onOpenTask(row.id)}
+                        onEdit={() => onOpenTask(row.id)}
+                        onDelete={() => onDeleteTask(row)}
+                      />
                     </td>
                   </tr>
                 );

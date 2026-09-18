@@ -18,8 +18,10 @@ const base = "/api/v1/orgs/:orgId/projects/:projectId/tasks/:taskId/attachments"
 
 /**
  * Visibility: same as tasks. Initiate/complete: admin|manager|member|client
- * (comment attach/paste). Delete: admin|manager|member. List metadata never
- * includes r2Key or a download URL.
+ * (comment attach/paste). Delete route allows client too; service enforces
+ * Files-section delete = member+ only, comment-attachment delete = comment
+ * mutate (author or admin/manager). List metadata never includes r2Key or a
+ * download URL.
  */
 export async function registerAttachmentRoutes(
   app: FastifyInstance,
@@ -30,7 +32,7 @@ export async function registerAttachmentRoutes(
   const { authenticate, requireOrgContext, requireOrgRoles } = guards;
   const reader = [authenticate, requireOrgContext];
   const uploader = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
-  const deleter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member")];
+  const deleter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
 
   app.get(base, { preHandler: reader }, (request, reply) => controller.listAttachments(request, reply));
   app.post(`${base}/uploads`, { preHandler: uploader, ...writeRateLimit }, (request, reply) =>

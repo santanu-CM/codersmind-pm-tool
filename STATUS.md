@@ -19,7 +19,7 @@
 - [x] Kanban board (frontend, dnd-kit drag-and-drop, manually verified by
   real pointer drag — POST /move confirmed firing correctly)
 - [x] Table view (frontend, Section 4 step 4 — sortable/filterable list
-  reusing GET /board; click title opens existing task detail slide-over)
+  reusing GET /board; click title opens the task detail modal)
 - [ ] Gantt chart view
 - [ ] Proofing/annotation tool
 - [x] Comments (backend CRUD, client create/edit-own, admin/manager moderate; live smoke + Redis `comment_added`; 17 tests / 8 isolation)
@@ -27,9 +27,16 @@
   to real R2 when deploying]
 - [x] Time tracking (start/stop + manual; org+user unique running timer with
   live Postgres concurrent-start / P2002 test; client GET-only; no org-wide list)
-- [x] Task detail panel/modal (frontend, Section 4 step 8 — right-hand
-  slide-over from Kanban card; fields/subtasks/comments/attachments/time;
+- [x] Task detail panel/modal (frontend, Section 4 step 8 — centered
+  two-pane modal matching ProofHub: field table left, Comments | Task
+  history right; Files under Description as thumbnail grid; subtask drill-in
+  via `?task=` + `?subtask=` stack; breadcrumb back to parent; Close always
+  returns to board; time log in dialog; comment kebab + sticky composer;
   client comment-write / attachment+time read-only; live PNG upload+download e2e)
+- [x] Task history (reuses `audit_logs`; hybrid old→new metadata; Comments |
+  Task history tabs; GET `.../tasks/:taskId/history`; no description/comment
+  bodies; no support-access rows; no backfill; `task_id` nullable FK
+  ON DELETE SET NULL — [DECISIONS.md](DECISIONS.md))
 - [ ] Reporting (5 fixed reports)
 - [x] Go: notification-service
 - [x] Go: job-service

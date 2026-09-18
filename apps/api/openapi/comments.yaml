@@ -87,6 +87,11 @@ paths:
               required: [body]
               properties:
                 body: { type: string, maxLength: 10000 }
+                attachmentIds:
+                  type: array
+                  maxItems: 20
+                  items: { type: string, format: uuid }
+                  description: Optional additional uploads to link (uploader-owned, comment_id null)
       responses:
         "200":
           description: Updated

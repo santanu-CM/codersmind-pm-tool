@@ -66,6 +66,7 @@ export const patchTaskBodySchema = z
     description: descriptionSchema.optional(),
     assigneeUserId: z.string().uuid().nullable().optional(),
     dueDate: calendarDateSchema.nullable().optional(),
+    startDate: calendarDateSchema.nullable().optional(),
     priority: prioritySchema.optional(),
     labelIds: z.array(z.string().uuid()).optional(),
     orgId: z.string().uuid().optional(),
@@ -77,6 +78,7 @@ export const patchTaskBodySchema = z
       body.description !== undefined ||
       body.assigneeUserId !== undefined ||
       body.dueDate !== undefined ||
+      body.startDate !== undefined ||
       body.priority !== undefined ||
       body.labelIds !== undefined,
     { message: "At least one field is required" },

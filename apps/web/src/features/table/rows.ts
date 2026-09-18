@@ -7,6 +7,11 @@ export type TableRow = BoardTask & {
   listPosition: number;
 };
 
+export type TableTreeRow = TableRow & {
+  depth: number;
+  hasChildren: boolean;
+};
+
 export type DueFilter = "all" | "overdue" | "hasDate" | "none";
 export type AssigneeFilter = "all" | "unassigned" | string;
 export type PriorityFilter = "all" | TaskPriority;
@@ -69,36 +74,78 @@ export function filterRows(
   });
 }
 
-export function sortRows(rows: TableRow[], key: SortKey | null, dir: SortDir): TableRow[] {
-  const copy = [...rows];
+function compareRows(a: TableRow, b: TableRow, key: SortKey | null, dir: SortDir): number {
   if (!key) {
-    copy.sort((a, b) => a.listPosition - b.listPosition || a.position - b.position || a.number - b.number);
-    return copy;
+    return a.listPosition - b.listPosition || a.position - b.position || a.number - b.number;
   }
   const mul = dir === "asc" ? 1 : -1;
-  copy.sort((a, b) => {
-    let cmp = 0;
-    if (key === "title") {
-      cmp = a.title.localeCompare(b.title);
-    } else if (key === "dueDate") {
-      if (!a.dueDate && !b.dueDate) {
-        cmp = 0;
-      } else if (!a.dueDate) {
-        return 1;
-      } else if (!b.dueDate) {
-        return -1;
-      } else {
-        cmp = a.dueDate.localeCompare(b.dueDate);
-      }
+  let cmp = 0;
+  if (key === "title") {
+    cmp = a.title.localeCompare(b.title);
+  } else if (key === "dueDate") {
+    if (!a.dueDate && !b.dueDate) {
+      cmp = 0;
+    } else if (!a.dueDate) {
+      return 1;
+    } else if (!b.dueDate) {
+      return -1;
     } else {
-      cmp = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+      cmp = a.dueDate.localeCompare(b.dueDate);
     }
-    if (cmp !== 0) {
-      return cmp * mul;
+  } else {
+    cmp = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+  }
+  if (cmp !== 0) {
+    return cmp * mul;
+  }
+  return a.listPosition - b.listPosition || a.position - b.position;
+}
+
+export function sortRows(rows: TableRow[], key: SortKey | null, dir: SortDir): TableRow[] {
+  return [...rows].sort((a, b) => compareRows(a, b, key, dir));
+}
+
+/**
+ * Tree takes precedence over flat sort: sort roots, then siblings under each parent.
+ * Orphaned subtasks (parent not in the filtered set) render as roots.
+ */
+export function buildTreeRows(
+  filtered: TableRow[],
+  sortKey: SortKey | null,
+  sortDir: SortDir,
+  collapsed: Set<string>,
+): TableTreeRow[] {
+  const byId = new Map(filtered.map((row) => [row.id, row]));
+  const children = new Map<string, TableRow[]>();
+  const roots: TableRow[] = [];
+
+  for (const row of filtered) {
+    if (row.parentTaskId && byId.has(row.parentTaskId)) {
+      const bucket = children.get(row.parentTaskId) ?? [];
+      bucket.push(row);
+      children.set(row.parentTaskId, bucket);
+    } else {
+      roots.push(row);
     }
-    return a.listPosition - b.listPosition || a.position - b.position;
-  });
-  return copy;
+  }
+
+  for (const [, kids] of children) {
+    kids.sort((a, b) => compareRows(a, b, sortKey, sortDir));
+  }
+  roots.sort((a, b) => compareRows(a, b, sortKey, sortDir));
+
+  const out: TableTreeRow[] = [];
+  for (const root of roots) {
+    const kids = children.get(root.id) ?? [];
+    out.push({ ...root, depth: 0, hasChildren: kids.length > 0 });
+    if (kids.length === 0 || collapsed.has(root.id)) {
+      continue;
+    }
+    for (const child of kids) {
+      out.push({ ...child, depth: 1, hasChildren: false });
+    }
+  }
+  return out;
 }
 
 export function visibleRows(
@@ -112,9 +159,11 @@ export function visibleRows(
   sortKey: SortKey | null,
   sortDir: SortDir,
   timeZone: string,
-): { all: TableRow[]; visible: TableRow[] } {
+  collapsed: Set<string> = new Set(),
+): { all: TableRow[]; visible: TableTreeRow[] } {
   const all = flattenBoard(board);
   const today = todayCalendarDate(timeZone);
-  const visible = sortRows(filterRows(all, filters, today), sortKey, sortDir);
+  const filtered = filterRows(all, filters, today);
+  const visible = buildTreeRows(filtered, sortKey, sortDir, collapsed);
   return { all, visible };
 }

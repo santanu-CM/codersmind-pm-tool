@@ -18,6 +18,7 @@ export function patchTask(
     description?: string;
     assigneeUserId?: string | null;
     dueDate?: string | null;
+    startDate?: string | null;
     priority?: TaskPriority;
     labelIds?: string[];
   },
@@ -69,11 +70,11 @@ export function patchComment(
   projectId: string,
   taskId: string,
   commentId: string,
-  body: string,
+  body: { body: string; attachmentIds?: string[] },
 ) {
   return apiRequest<TaskComment>(
     `/api/v1/orgs/${orgId}/projects/${projectId}/tasks/${taskId}/comments/${commentId}`,
-    { method: "PATCH", accessToken, orgId, body: { body } },
+    { method: "PATCH", accessToken, orgId, body },
   );
 }
 
@@ -161,6 +162,19 @@ export function downloadAttachment(
   );
 }
 
+export function deleteAttachment(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  taskId: string,
+  attachmentId: string,
+) {
+  return apiRequest<{ id: string }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/tasks/${taskId}/attachments/${attachmentId}`,
+    { method: "DELETE", accessToken, orgId },
+  );
+}
+
 export async function putPresignedFile(uploadUrl: string, file: File, headers: Record<string, string>) {
   const response = await fetch(uploadUrl, {
     method: "PUT",
@@ -232,4 +246,21 @@ export function createManualEntry(
     orgId,
     body,
   });
+}
+
+export type TaskHistoryEntry = {
+  id: string;
+  orgId: string | null;
+  taskId: string | null;
+  actorUserId: string | null;
+  action: string;
+  createdAt: string;
+  metadata: Record<string, unknown>;
+};
+
+export function listTaskHistory(accessToken: string, orgId: string, projectId: string, taskId: string) {
+  return apiRequest<{ history: TaskHistoryEntry[] }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/tasks/${taskId}/history`,
+    { accessToken, orgId },
+  ).then((data) => data.history);
 }

@@ -12,6 +12,7 @@ import {
   type TaskRef,
 } from "./comments.repository.js";
 import { CommentsService } from "./comments.service.js";
+import { AuditAction, createMemoryAudits, type AuditWriteInput } from "../../lib/audit.js";
 
 const ORG = "00000000-0000-4000-8000-000000000011";
 const PROJECT = "00000000-0000-4000-8000-000000000021";
@@ -40,6 +41,7 @@ class FakeRepo implements CommentsRepository {
   comments: CommentRecord[] = [];
   attachments: CommentAttachmentRecord[] = [];
   seq = 0;
+  audits = createMemoryAudits();
 
   async findProject(orgId: string, projectId: string) {
     return this.projects.find((row) => row.id === projectId && row.orgId === orgId) ?? null;
@@ -73,6 +75,7 @@ class FakeRepo implements CommentsRepository {
     authorId: string;
     body: string;
     attachmentIds?: string[];
+    audit?: AuditWriteInput;
   }) {
     const attachmentIds = [...new Set(input.attachmentIds ?? [])];
     const linked: CommentAttachmentRecord[] = [];
@@ -104,18 +107,58 @@ class FakeRepo implements CommentsRepository {
       attachment.commentId = row.id;
     }
     this.comments.push(row);
+    if (input.audit) {
+      await this.audits.write({
+        ...input.audit,
+        orgId: input.orgId,
+        resourceId: row.id,
+        taskId: input.taskId,
+        metadata: { ...(input.audit.metadata ?? {}), commentId: row.id },
+      });
+    }
     return row;
   }
-  async updateComment(input: { orgId: string; taskId: string; commentId: string; body: string }) {
+  async updateComment(input: {
+    orgId: string;
+    taskId: string;
+    commentId: string;
+    body: string;
+    attachmentIds?: string[];
+    authorId: string;
+    audit?: AuditWriteInput;
+  }) {
     const row = await this.findComment(input.orgId, input.taskId, input.commentId);
     if (!row) {
       return null;
     }
     row.body = input.body;
     row.updatedAt = NOW;
+    const attachmentIds = [...new Set(input.attachmentIds ?? [])];
+    if (attachmentIds.length > 0) {
+      const linked: CommentAttachmentRecord[] = [];
+      for (const id of attachmentIds) {
+        const attachment = this.attachments.find(
+          (item) =>
+            item.id === id &&
+            item.orgId === input.orgId &&
+            item.taskId === input.taskId &&
+            item.uploadedByUserId === input.authorId &&
+            item.commentId === null,
+        );
+        if (!attachment) {
+          throw new CommentAttachmentLinkError();
+        }
+        attachment.commentId = input.commentId;
+        linked.push(attachment);
+      }
+      row.attachments = [...row.attachments, ...linked];
+    }
+    if (input.audit) {
+      await this.audits.write(input.audit);
+    }
     return row;
   }
-  async deleteComment(orgId: string, taskId: string, commentId: string) {
+  async deleteComment(orgId: string, taskId: string, commentId: string, audit?: AuditWriteInput) {
     const index = this.comments.findIndex(
       (row) => row.id === commentId && row.orgId === orgId && row.taskId === taskId,
     );
@@ -128,7 +171,13 @@ class FakeRepo implements CommentsRepository {
         attachment.commentId = null;
       }
     }
+    if (audit) {
+      await this.audits.write(audit);
+    }
     return true;
+  }
+  async writeAuditLog(input: AuditWriteInput) {
+    await this.audits.write(input);
   }
 }
 
@@ -167,6 +216,22 @@ describe("CommentsService", () => {
         occurredAt: NOW,
       },
     ]);
+  });
+
+  it("audits comment create/edit/delete without storing the body", async () => {
+    const { repo, service } = svc();
+    const created = await service.createComment(member, TASK, { body: "Sensitive note" });
+    expect(repo.audits.rows[0]?.action).toBe(AuditAction.COMMENT_CREATED);
+    expect(repo.audits.rows[0]?.metadata).toEqual({ commentId: created.id });
+    expect(JSON.stringify(repo.audits.rows[0]?.metadata)).not.toContain("Sensitive");
+
+    await service.patchComment(member, TASK, created.id, { body: "Edited secret" });
+    expect(repo.audits.rows[1]?.action).toBe(AuditAction.COMMENT_UPDATED);
+    expect(JSON.stringify(repo.audits.rows[1]?.metadata)).not.toContain("Edited");
+
+    await service.deleteComment(member, TASK, created.id);
+    expect(repo.audits.rows[2]?.action).toBe(AuditAction.COMMENT_DELETED);
+    expect(repo.audits.rows[2]?.metadata).toEqual({ commentId: created.id });
   });
 
   it("forbids a member from editing another author's comment", async () => {
@@ -274,5 +339,45 @@ describe("CommentsService", () => {
       service.createComment(client, TASK, { body: "Nope", attachmentIds: [otherTask.id] }),
     ).rejects.toMatchObject({ code: ErrorCode.COMMENT_ATTACHMENT_INVALID, statusCode: 400 });
     expect(otherTask.commentId).toBeNull();
+  });
+
+  it("links additional attachments on patch and keeps them on subsequent list", async () => {
+    const { repo, service } = svc();
+    const created = await service.createComment(member, TASK, { body: "Has text" });
+    const png: CommentAttachmentRecord = {
+      id: "00000000-0000-4000-8000-000000000094",
+      orgId: ORG,
+      projectId: PROJECT,
+      taskId: TASK,
+      commentId: null,
+      uploadedByUserId: MEMBER,
+      originalFilename: "extra.png",
+      contentType: "image/png",
+      byteSize: 12,
+      version: 1,
+      approvalStatus: "pending",
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const pdf: CommentAttachmentRecord = {
+      ...png,
+      id: "00000000-0000-4000-8000-000000000095",
+      originalFilename: "notes.pdf",
+      contentType: "application/pdf",
+    };
+    repo.attachments.push(png, pdf);
+    const updated = await service.patchComment(member, TASK, created.id, {
+      body: "Has text and files",
+      attachmentIds: [png.id, pdf.id],
+    });
+    expect(updated.attachments.map((row) => row.id).sort()).toEqual([png.id, pdf.id].sort());
+    expect(png.commentId).toBe(created.id);
+    expect(pdf.commentId).toBe(created.id);
+
+    const listed = await service.listComments(member, TASK);
+    const row = listed.find((item) => item.id === created.id);
+    expect(row?.attachments.map((item) => item.id).sort()).toEqual([png.id, pdf.id].sort());
+    // Simulate post-save: linked rows must not be treated as deletable Files orphans.
+    expect(repo.attachments.filter((item) => item.commentId === created.id)).toHaveLength(2);
   });
 });

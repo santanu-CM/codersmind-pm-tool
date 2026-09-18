@@ -1,5 +1,6 @@
 import type { OrgRole, PrismaClient, TimeEntrySource } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
+import { writeAuditLog, type AuditWriteInput } from "../../lib/audit.js";
 
 export const RUNNING_TIMER_INDEX = "time_entries_one_running_timer";
 
@@ -55,6 +56,7 @@ export type TimeRepository = {
     userId: string;
     endedAt: Date;
     durationSeconds: number;
+    audit?: AuditWriteInput;
   }): Promise<TimeEntryRecord | null>;
   createManualEntry(input: {
     orgId: string;
@@ -65,8 +67,10 @@ export type TimeRepository = {
     endedAt: Date;
     durationSeconds: number;
     billable: boolean;
+    audit?: AuditWriteInput;
   }): Promise<TimeEntryRecord>;
-  deleteTimeEntry(orgId: string, taskId: string, entryId: string): Promise<boolean>;
+  deleteTimeEntry(orgId: string, taskId: string, entryId: string, audit?: AuditWriteInput): Promise<boolean>;
+  writeAuditLog(input: AuditWriteInput): Promise<void>;
 };
 
 const timeSelect = {
@@ -171,38 +175,68 @@ export function createPrismaTimeRepository(prisma: PrismaClient): TimeRepository
     },
 
     async stopRunningTimer(input) {
-      const running = await prisma.timeEntry.findFirst({
-        where: { orgId: input.orgId, userId: input.userId, endedAt: null },
-        select: { id: true },
-      });
-      if (!running) {
-        return null;
-      }
-      return prisma.timeEntry.update({
-        where: { id: running.id },
-        data: { endedAt: input.endedAt, durationSeconds: input.durationSeconds },
-        select: timeSelect,
+      return prisma.$transaction(async (tx) => {
+        const running = await tx.timeEntry.findFirst({
+          where: { orgId: input.orgId, userId: input.userId, endedAt: null },
+          select: { id: true },
+        });
+        if (!running) {
+          return null;
+        }
+        const row = await tx.timeEntry.update({
+          where: { id: running.id },
+          data: { endedAt: input.endedAt, durationSeconds: input.durationSeconds },
+          select: timeSelect,
+        });
+        if (input.audit) {
+          await writeAuditLog(tx, {
+            ...input.audit,
+            resourceId: row.id,
+            taskId: row.taskId,
+            metadata: {
+              ...(input.audit.metadata ?? {}),
+              timeEntryId: row.id,
+              durationSeconds: row.durationSeconds,
+            },
+          });
+        }
+        return row;
       });
     },
 
     async createManualEntry(input) {
-      return prisma.timeEntry.create({
-        data: {
-          orgId: input.orgId,
-          projectId: input.projectId,
-          taskId: input.taskId,
-          userId: input.userId,
-          startedAt: input.startedAt,
-          endedAt: input.endedAt,
-          durationSeconds: input.durationSeconds,
-          billable: input.billable,
-          source: "manual",
-        },
-        select: timeSelect,
+      return prisma.$transaction(async (tx) => {
+        const row = await tx.timeEntry.create({
+          data: {
+            orgId: input.orgId,
+            projectId: input.projectId,
+            taskId: input.taskId,
+            userId: input.userId,
+            startedAt: input.startedAt,
+            endedAt: input.endedAt,
+            durationSeconds: input.durationSeconds,
+            billable: input.billable,
+            source: "manual",
+          },
+          select: timeSelect,
+        });
+        if (input.audit) {
+          await writeAuditLog(tx, {
+            ...input.audit,
+            resourceId: row.id,
+            taskId: row.taskId,
+            metadata: {
+              ...(input.audit.metadata ?? {}),
+              timeEntryId: row.id,
+              durationSeconds: row.durationSeconds,
+            },
+          });
+        }
+        return row;
       });
     },
 
-    async deleteTimeEntry(orgId, taskId, entryId) {
+    async deleteTimeEntry(orgId, taskId, entryId, audit) {
       const existing = await prisma.timeEntry.findFirst({
         where: { id: entryId, orgId, taskId },
         select: { id: true },
@@ -210,8 +244,17 @@ export function createPrismaTimeRepository(prisma: PrismaClient): TimeRepository
       if (!existing) {
         return false;
       }
-      await prisma.timeEntry.delete({ where: { id: entryId } });
+      await prisma.$transaction(async (tx) => {
+        await tx.timeEntry.delete({ where: { id: entryId } });
+        if (audit) {
+          await writeAuditLog(tx, audit);
+        }
+      });
       return true;
+    },
+
+    async writeAuditLog(input) {
+      await writeAuditLog(prisma, input);
     },
   };
 }

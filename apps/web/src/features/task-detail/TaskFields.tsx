@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { BoardLabel, BoardTask, OrgMember, TaskPriority } from "../board/api";
 import { formatDueDate } from "../board/dates";
@@ -6,6 +6,15 @@ import { sanitizeDescriptionHtml } from "../../lib/html";
 import { DescriptionEditor } from "./DescriptionEditor";
 
 const PRIORITIES: TaskPriority[] = ["none", "low", "medium", "high", "urgent"];
+
+function FieldRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] border-b border-neutral-200 last:border-b-0">
+      <div className="bg-neutral-50 px-2 py-2 text-caption font-medium text-neutral-500">{label}</div>
+      <div className="px-2 py-1.5">{children}</div>
+    </div>
+  );
+}
 
 export function TaskFields({
   task,
@@ -15,6 +24,8 @@ export function TaskFields({
   canWrite,
   pending,
   error,
+  loggedTime,
+  afterDescription,
   onPatch,
 }: {
   task: BoardTask;
@@ -24,11 +35,14 @@ export function TaskFields({
   canWrite: boolean;
   pending: boolean;
   error?: string;
+  loggedTime: string;
+  afterDescription?: ReactNode;
   onPatch: (body: {
     title?: string;
     description?: string;
     assigneeUserId?: string | null;
     dueDate?: string | null;
+    startDate?: string | null;
     priority?: TaskPriority;
     labelIds?: string[];
   }) => Promise<void>;
@@ -98,9 +112,102 @@ export function TaskFields({
         )}
       </div>
 
-      <div className="section-well space-y-3">
-        <label className="block">
-          <span className="text-caption font-medium text-neutral-500">{t("assigneeLabel")}</span>
+      {afterDescription}
+
+      <div className="border border-neutral-200">
+        <FieldRow label={t("datesLabel")}>
+          <div className="flex flex-wrap gap-2">
+            {canWrite ? (
+              <>
+                <label className="min-w-0 flex-1">
+                  <span className="mb-1 block text-caption text-neutral-500">{t("startDateLabel")}</span>
+                  <input
+                    type="date"
+                    value={task.startDate ?? ""}
+                    disabled={pending}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      void onPatch({ startDate: value === "" ? null : value });
+                    }}
+                    className="field w-full"
+                  />
+                </label>
+                <label className="min-w-0 flex-1">
+                  <span className="mb-1 block text-caption text-neutral-500">{t("dueDateLabel")}</span>
+                  <input
+                    type="date"
+                    value={task.dueDate ?? ""}
+                    disabled={pending}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      void onPatch({ dueDate: value === "" ? null : value });
+                    }}
+                    className="field w-full"
+                  />
+                </label>
+              </>
+            ) : (
+              <p className="text-body text-neutral-700">
+                {t("datesValue", {
+                  start: formatDueDate(task.startDate, timeZone) ?? t("noStartDate"),
+                  due: formatDueDate(task.dueDate, timeZone) ?? t("noDueDate"),
+                })}
+              </p>
+            )}
+          </div>
+        </FieldRow>
+
+        <FieldRow label={t("labelsLabel")}>
+          {labels.length === 0 ? (
+            <p className="text-body text-neutral-500">{t("noLabels")}</p>
+          ) : (
+            <ul className="flex flex-wrap gap-1.5">
+              {labels.map((label) => {
+                const on = selected.has(label.id);
+                if (!canWrite && !on) {
+                  return null;
+                }
+                return (
+                  <li key={label.id}>
+                    {canWrite ? (
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => {
+                          const next = on
+                            ? task.labels.filter((row) => row.id !== label.id).map((row) => row.id)
+                            : [...task.labels.map((row) => row.id), label.id];
+                          void onPatch({ labelIds: next });
+                        }}
+                        className={`rounded-sm px-1.5 py-0.5 text-caption ${
+                          on ? "text-neutral-900" : "text-neutral-500"
+                        }`}
+                        style={{
+                          backgroundColor: on ? `${label.color}22` : "transparent",
+                          borderLeft: `3px solid ${label.color}`,
+                        }}
+                      >
+                        {label.name}
+                      </button>
+                    ) : (
+                      <span
+                        className="rounded-sm px-1.5 py-0.5 text-caption text-neutral-700"
+                        style={{ backgroundColor: `${label.color}22`, borderLeft: `3px solid ${label.color}` }}
+                      >
+                        {label.name}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {!canWrite && task.labels.length === 0 ? (
+            <p className="text-body text-neutral-500">{t("noLabels")}</p>
+          ) : null}
+        </FieldRow>
+
+        <FieldRow label={t("assigneeLabel")}>
           {canWrite ? (
             <select
               value={task.assigneeUserId ?? ""}
@@ -109,7 +216,7 @@ export function TaskFields({
                 const value = event.target.value;
                 void onPatch({ assigneeUserId: value === "" ? null : value });
               }}
-              className="field mt-1 w-full"
+              className="field w-full"
             >
               <option value="">{t("unassigned")}</option>
               {members.map((member) => (
@@ -119,34 +226,17 @@ export function TaskFields({
               ))}
             </select>
           ) : (
-            <p className="mt-1 text-body text-neutral-700">
+            <p className="text-body text-neutral-700">
               {members.find((member) => member.userId === task.assigneeUserId)?.name ?? t("unassigned")}
             </p>
           )}
-        </label>
+        </FieldRow>
 
-        <label className="block">
-          <span className="text-caption font-medium text-neutral-500">{t("dueDateLabel")}</span>
-          {canWrite ? (
-            <input
-              type="date"
-              value={task.dueDate ?? ""}
-              disabled={pending}
-              onChange={(event) => {
-                const value = event.target.value;
-                void onPatch({ dueDate: value === "" ? null : value });
-              }}
-              className="field mt-1 w-full"
-            />
-          ) : (
-            <p className="mt-1 text-body text-neutral-700">
-              {formatDueDate(task.dueDate, timeZone) ?? t("noDueDate")}
-            </p>
-          )}
-        </label>
+        <FieldRow label={t("timeTitle")}>
+          <p className="text-body text-neutral-700">{loggedTime}</p>
+        </FieldRow>
 
-        <label className="block">
-          <span className="text-caption font-medium text-neutral-500">{t("priorityLabel")}</span>
+        <FieldRow label={t("priorityLabel")}>
           {canWrite ? (
             <select
               value={task.priority}
@@ -154,7 +244,7 @@ export function TaskFields({
               onChange={(event) => {
                 void onPatch({ priority: event.target.value as TaskPriority });
               }}
-              className="field mt-1 w-full"
+              className="field w-full"
             >
               {PRIORITIES.map((priority) => (
                 <option key={priority} value={priority}>
@@ -163,60 +253,9 @@ export function TaskFields({
               ))}
             </select>
           ) : (
-            <p className="mt-1 text-body text-neutral-700">{tb(`priority.${task.priority}`)}</p>
+            <p className="text-body text-neutral-700">{tb(`priority.${task.priority}`)}</p>
           )}
-        </label>
-      </div>
-
-      <div className="section-well">
-        <p className="text-caption font-medium text-neutral-500">{t("labelsLabel")}</p>
-        {labels.length === 0 ? (
-          <p className="mt-1 text-body text-neutral-500">{t("noLabels")}</p>
-        ) : (
-          <ul className="mt-2 flex flex-wrap gap-1.5">
-            {labels.map((label) => {
-              const on = selected.has(label.id);
-              if (!canWrite && !on) {
-                return null;
-              }
-              return (
-                <li key={label.id}>
-                  {canWrite ? (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => {
-                        const next = on
-                          ? task.labels.filter((row) => row.id !== label.id).map((row) => row.id)
-                          : [...task.labels.map((row) => row.id), label.id];
-                        void onPatch({ labelIds: next });
-                      }}
-                      className={`rounded-sm px-1.5 py-0.5 text-caption ${
-                        on ? "text-neutral-900" : "text-neutral-500"
-                      }`}
-                      style={{
-                        backgroundColor: on ? `${label.color}22` : "transparent",
-                        borderLeft: `3px solid ${label.color}`,
-                      }}
-                    >
-                      {label.name}
-                    </button>
-                  ) : (
-                    <span
-                      className="rounded-sm px-1.5 py-0.5 text-caption text-neutral-700"
-                      style={{ backgroundColor: `${label.color}22`, borderLeft: `3px solid ${label.color}` }}
-                    >
-                      {label.name}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {!canWrite && task.labels.length === 0 ? (
-          <p className="mt-1 text-body text-neutral-500">{t("noLabels")}</p>
-        ) : null}
+        </FieldRow>
       </div>
 
       {error ? (

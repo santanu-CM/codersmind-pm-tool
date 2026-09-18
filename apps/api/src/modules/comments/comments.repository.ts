@@ -1,4 +1,5 @@
 import type { OrgRole, PrismaClient, ProofApprovalStatus } from "@prisma/client";
+import { writeAuditLog, type AuditWriteInput } from "../../lib/audit.js";
 
 export class CommentAttachmentLinkError extends Error {
   constructor() {
@@ -62,14 +63,19 @@ export type CommentsRepository = {
     authorId: string;
     body: string;
     attachmentIds?: string[];
+    audit?: AuditWriteInput;
   }): Promise<CommentRecord>;
   updateComment(input: {
     orgId: string;
     taskId: string;
     commentId: string;
     body: string;
+    attachmentIds?: string[];
+    authorId: string;
+    audit?: AuditWriteInput;
   }): Promise<CommentRecord | null>;
-  deleteComment(orgId: string, taskId: string, commentId: string): Promise<boolean>;
+  deleteComment(orgId: string, taskId: string, commentId: string, audit?: AuditWriteInput): Promise<boolean>;
+  writeAuditLog(input: AuditWriteInput): Promise<void>;
 };
 
 const commentAttachmentSelect = {
@@ -167,6 +173,15 @@ export function createPrismaCommentsRepository(prisma: PrismaClient): CommentsRe
             throw new CommentAttachmentLinkError();
           }
         }
+        if (input.audit) {
+          await writeAuditLog(tx, {
+            ...input.audit,
+            resourceId: comment.id,
+            taskId: input.taskId,
+            orgId: input.orgId,
+            metadata: { ...(input.audit.metadata ?? {}), commentId: comment.id },
+          });
+        }
         return tx.taskComment.findUniqueOrThrow({
           where: { id: comment.id },
           select: commentSelect,
@@ -182,14 +197,38 @@ export function createPrismaCommentsRepository(prisma: PrismaClient): CommentsRe
       if (!existing) {
         return null;
       }
-      return prisma.taskComment.update({
-        where: { id: input.commentId },
-        data: { body: input.body },
-        select: commentSelect,
+      const attachmentIds = [...new Set(input.attachmentIds ?? [])];
+      return prisma.$transaction(async (tx) => {
+        await tx.taskComment.update({
+          where: { id: input.commentId },
+          data: { body: input.body },
+        });
+        if (attachmentIds.length > 0) {
+          const result = await tx.taskAttachment.updateMany({
+            where: {
+              id: { in: attachmentIds },
+              orgId: input.orgId,
+              taskId: input.taskId,
+              uploadedByUserId: input.authorId,
+              commentId: null,
+            },
+            data: { commentId: input.commentId },
+          });
+          if (result.count !== attachmentIds.length) {
+            throw new CommentAttachmentLinkError();
+          }
+        }
+        if (input.audit) {
+          await writeAuditLog(tx, input.audit);
+        }
+        return tx.taskComment.findUniqueOrThrow({
+          where: { id: input.commentId },
+          select: commentSelect,
+        });
       });
     },
 
-    async deleteComment(orgId, taskId, commentId) {
+    async deleteComment(orgId, taskId, commentId, audit) {
       const existing = await prisma.taskComment.findFirst({
         where: { id: commentId, orgId, taskId },
         select: { id: true },
@@ -197,8 +236,17 @@ export function createPrismaCommentsRepository(prisma: PrismaClient): CommentsRe
       if (!existing) {
         return false;
       }
-      await prisma.taskComment.delete({ where: { id: commentId } });
+      await prisma.$transaction(async (tx) => {
+        await tx.taskComment.delete({ where: { id: commentId } });
+        if (audit) {
+          await writeAuditLog(tx, audit);
+        }
+      });
       return true;
+    },
+
+    async writeAuditLog(input) {
+      await writeAuditLog(prisma, input);
     },
   };
 }

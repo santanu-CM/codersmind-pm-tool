@@ -305,6 +305,7 @@ model Task {
   attachments  TaskAttachment[]
   timeEntries  TimeEntry[]
   labels       TaskLabel[]
+  auditLogs    AuditLog[]
   predecessors TaskDependency[] @relation("DepSuccessor")
   successors   TaskDependency[] @relation("DepPredecessor")
 
@@ -569,13 +570,17 @@ model AuditLog {
   action       String
   resourceType String   @map("resource_type")
   resourceId   String?  @map("resource_id") @db.Uuid
+  taskId       String?  @map("task_id") @db.Uuid
+  metadata     Json     @default("{}")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   org   Organization? @relation(fields: [orgId], references: [id])
   actor User?         @relation(fields: [actorUserId], references: [id])
+  task  Task?         @relation(fields: [taskId], references: [id], onDelete: SetNull)
 
   @@index([orgId, createdAt])
+  @@index([orgId, taskId, createdAt])
   @@index([resourceType, resourceId])
   @@map("audit_logs")
 }

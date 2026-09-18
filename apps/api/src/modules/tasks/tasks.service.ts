@@ -1,6 +1,7 @@
 import type { OrgRole, TaskPriority } from "@prisma/client";
 import type { Clock } from "../../lib/crypto.js";
 import { AppError, ErrorCode } from "../../errors.js";
+import { AuditAction, toPublicHistoryEntry } from "../../lib/audit.js";
 import { sanitizeDescriptionHtml } from "../../lib/html.js";
 import { formatCalendarDate, parseCalendarDate } from "./tasks.dates.js";
 import type { TaskEventPublisher } from "./tasks.events.js";
@@ -50,7 +51,10 @@ function toPublicLabel(label: LabelRecord) {
   };
 }
 
-function toPublicTask(task: TaskRecord) {
+function toPublicTask(
+  task: TaskRecord,
+  aggregates?: { commentCount?: number; loggedSeconds?: number },
+) {
   return {
     id: task.id,
     orgId: task.orgId,
@@ -71,10 +75,74 @@ function toPublicTask(task: TaskRecord) {
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),
     labels: task.labels.map(toPublicLabel),
+    commentCount: aggregates?.commentCount ?? 0,
+    loggedSeconds: aggregates?.loggedSeconds ?? 0,
   };
 }
 
 type Actor = { orgId: string; projectId: string; userId: string; role: OrgRole };
+
+type FieldChange = { field: string; from?: unknown; to?: unknown };
+
+function labelNames(task: TaskRecord): string[] {
+  return [...task.labels.map((label) => label.name)].sort();
+}
+
+function sameStringList(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  return left.every((value, index) => value === right[index]);
+}
+
+function taskFieldChanges(
+  before: TaskRecord,
+  input: {
+    title?: string;
+    description?: string;
+    assigneeUserId?: string | null;
+    dueDate?: Date | null;
+    startDate?: Date | null;
+    priority?: TaskPriority;
+    labelIds?: string[];
+  },
+  afterLabels: string[],
+): FieldChange[] {
+  const changes: FieldChange[] = [];
+  if (input.title !== undefined && input.title !== before.title) {
+    changes.push({ field: "title", from: before.title, to: input.title });
+  }
+  if (input.description !== undefined && input.description !== before.description) {
+    changes.push({ field: "description" });
+  }
+  if (input.assigneeUserId !== undefined && input.assigneeUserId !== before.assigneeUserId) {
+    changes.push({ field: "assigneeUserId", from: before.assigneeUserId, to: input.assigneeUserId });
+  }
+  if (input.dueDate !== undefined) {
+    const from = formatCalendarDate(before.dueDate);
+    const to = formatCalendarDate(input.dueDate);
+    if (from !== to) {
+      changes.push({ field: "dueDate", from, to });
+    }
+  }
+  if (input.startDate !== undefined) {
+    const from = formatCalendarDate(before.startDate);
+    const to = formatCalendarDate(input.startDate);
+    if (from !== to) {
+      changes.push({ field: "startDate", from, to });
+    }
+  }
+  if (input.priority !== undefined && input.priority !== before.priority) {
+    changes.push({ field: "priority", from: before.priority, to: input.priority });
+  }
+  if (input.labelIds) {
+    const from = labelNames(before);
+    if (!sameStringList(from, afterLabels)) {
+      changes.push({ field: "labels", from, to: afterLabels });
+    }
+  }
+  return changes;
+}
 
 export class TasksService {
   constructor(
@@ -156,10 +224,12 @@ export class TasksService {
 
   async getBoard(actor: Actor) {
     await this.requireVisibleProject(actor);
-    const [lists, tasks, labels] = await Promise.all([
+    const [lists, tasks, labels, commentCounts, loggedSeconds] = await Promise.all([
       this.repo.listTaskLists(actor.orgId, actor.projectId),
       this.repo.listTasks(actor.orgId, actor.projectId),
       this.repo.listLabels(actor.orgId, actor.projectId),
+      this.repo.countCommentsByTask(actor.orgId, actor.projectId),
+      this.repo.sumLoggedSecondsByTask(actor.orgId, actor.projectId),
     ]);
     const byList = new Map<string, ReturnType<typeof toPublicTask>[]>();
     for (const list of lists) {
@@ -168,7 +238,12 @@ export class TasksService {
     for (const task of tasks) {
       const bucket = byList.get(task.taskListId);
       if (bucket) {
-        bucket.push(toPublicTask(task));
+        bucket.push(
+          toPublicTask(task, {
+            commentCount: commentCounts.get(task.id) ?? 0,
+            loggedSeconds: loggedSeconds.get(task.id) ?? 0,
+          }),
+        );
       }
     }
     return {
@@ -182,8 +257,17 @@ export class TasksService {
 
   async listTasks(actor: Actor) {
     await this.requireVisibleProject(actor);
-    const rows = await this.repo.listTasks(actor.orgId, actor.projectId);
-    return rows.map(toPublicTask);
+    const [rows, commentCounts, loggedSeconds] = await Promise.all([
+      this.repo.listTasks(actor.orgId, actor.projectId),
+      this.repo.countCommentsByTask(actor.orgId, actor.projectId),
+      this.repo.sumLoggedSecondsByTask(actor.orgId, actor.projectId),
+    ]);
+    return rows.map((task) =>
+      toPublicTask(task, {
+        commentCount: commentCounts.get(task.id) ?? 0,
+        loggedSeconds: loggedSeconds.get(task.id) ?? 0,
+      }),
+    );
   }
 
   async getTask(actor: Actor, taskId: string) {
@@ -192,7 +276,17 @@ export class TasksService {
     if (!task) {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
     }
-    return toPublicTask(task);
+    return this.toPublicTaskWithAggregates(actor, task);
+  }
+
+  async listTaskHistory(actor: Actor, taskId: string) {
+    await this.requireVisibleProject(actor);
+    const task = await this.repo.findTask(actor.orgId, actor.projectId, taskId);
+    if (!task) {
+      throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+    }
+    const rows = await this.repo.listTaskHistory(actor.orgId, taskId);
+    return rows.map(toPublicHistoryEntry);
   }
 
   async createTask(
@@ -238,6 +332,17 @@ export class TasksService {
         dueDate,
         labelIds: input.labelIds ?? [],
         completedAt: list.isDoneColumn ? now : null,
+        audit: {
+          orgId: actor.orgId,
+          actorUserId: actor.userId,
+          action: AuditAction.TASK_CREATED,
+          resourceType: "task",
+          resourceId: null,
+          metadata: {
+            title: input.title,
+            ...(input.parentTaskId ? { parentTaskId: input.parentTaskId } : {}),
+          },
+        },
       });
     } catch (error) {
       if (isTaskNestingDbError(error)) {
@@ -246,7 +351,7 @@ export class TasksService {
       throw error;
     }
     await this.publishCreated(actor, created);
-    return toPublicTask(created);
+    return this.toPublicTaskWithAggregates(actor, created);
   }
 
   async patchTask(
@@ -257,6 +362,7 @@ export class TasksService {
       description?: string;
       assigneeUserId?: string | null;
       dueDate?: string | null;
+      startDate?: string | null;
       priority?: TaskPriority;
       labelIds?: string[];
       bodyOrgId?: string;
@@ -280,22 +386,62 @@ export class TasksService {
         : input.dueDate === null
           ? null
           : parseCalendarDate(input.dueDate);
+    const startDate =
+      input.startDate === undefined
+        ? undefined
+        : input.startDate === null
+          ? null
+          : parseCalendarDate(input.startDate);
+    const description =
+      input.description === undefined ? undefined : sanitizeDescriptionHtml(input.description);
+    const afterLabels = input.labelIds
+      ? (await this.repo.findLabelsByIds(actor.orgId, actor.projectId, [...new Set(input.labelIds)]))
+          .map((label) => label.name)
+          .sort()
+      : labelNames(existing);
+    const changes = taskFieldChanges(
+      existing,
+      {
+        title: input.title,
+        description,
+        assigneeUserId,
+        dueDate,
+        startDate,
+        priority: input.priority,
+        labelIds: input.labelIds,
+      },
+      afterLabels,
+    );
     const updated = await this.repo.updateTask({
       orgId: actor.orgId,
       projectId: actor.projectId,
       taskId,
       title: input.title,
-      description: input.description === undefined ? undefined : sanitizeDescriptionHtml(input.description),
+      description,
       assigneeUserId,
       dueDate,
+      startDate,
       priority: input.priority,
       labelIds: input.labelIds,
+      ...(changes.length > 0
+        ? {
+            audit: {
+              orgId: actor.orgId,
+              actorUserId: actor.userId,
+              action: AuditAction.TASK_UPDATED,
+              resourceType: "task",
+              resourceId: taskId,
+              taskId,
+              metadata: { changes },
+            },
+          }
+        : {}),
     });
     if (!updated) {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
     }
     await this.publishUpdated(actor, existing, updated, "updated");
-    return toPublicTask(updated);
+    return this.toPublicTaskWithAggregates(actor, updated);
   }
 
   async deleteTask(actor: Actor, taskId: string) {
@@ -305,7 +451,15 @@ export class TasksService {
     if (!existing) {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
     }
-    const deleted = await this.repo.softDeleteTask(actor.orgId, actor.projectId, taskId, this.clock.now());
+    const deleted = await this.repo.softDeleteTask(actor.orgId, actor.projectId, taskId, this.clock.now(), {
+      orgId: actor.orgId,
+      actorUserId: actor.userId,
+      action: AuditAction.TASK_DELETED,
+      resourceType: "task",
+      resourceId: taskId,
+      taskId,
+      metadata: { title: existing.title },
+    });
     if (!deleted) {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
     }
@@ -334,6 +488,10 @@ export class TasksService {
     if (!dest) {
       throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
     }
+    const listChanged = existing.taskListId !== dest.id;
+    const source = listChanged
+      ? await this.repo.findTaskList(actor.orgId, actor.projectId, existing.taskListId)
+      : null;
     const moved = await this.repo.moveTask({
       orgId: actor.orgId,
       projectId: actor.projectId,
@@ -341,6 +499,24 @@ export class TasksService {
       destListId: input.taskListId,
       index: input.index,
       now: this.clock.now(),
+      ...(listChanged
+        ? {
+            audit: {
+              orgId: actor.orgId,
+              actorUserId: actor.userId,
+              action: AuditAction.TASK_MOVED,
+              resourceType: "task",
+              resourceId: taskId,
+              taskId,
+              metadata: {
+                fromTaskListId: existing.taskListId,
+                fromName: source?.name ?? existing.taskListId,
+                toTaskListId: dest.id,
+                toName: dest.name,
+              },
+            },
+          }
+        : {}),
     });
     if (!moved) {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
@@ -355,7 +531,7 @@ export class TasksService {
       change: "moved",
       occurredAt: this.clock.now(),
     });
-    return toPublicTask(moved);
+    return this.toPublicTaskWithAggregates(actor, moved);
   }
 
   async listLabels(actor: Actor) {
@@ -375,6 +551,14 @@ export class TasksService {
       color: input.color ?? "#185ae8",
     });
     return toPublicLabel(row);
+  }
+
+  private async toPublicTaskWithAggregates(actor: Actor, task: TaskRecord) {
+    const [commentCount, loggedSeconds] = await Promise.all([
+      this.repo.countCommentsForTask(actor.orgId, actor.projectId, task.id),
+      this.repo.sumLoggedSecondsForTask(actor.orgId, actor.projectId, task.id),
+    ]);
+    return toPublicTask(task, { commentCount, loggedSeconds });
   }
 
   private async requireVisibleProject(actor: Actor) {

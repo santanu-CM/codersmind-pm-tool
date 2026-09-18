@@ -1,4 +1,5 @@
 import type { OrgRole, PrismaClient, ProofApprovalStatus } from "@prisma/client";
+import { writeAuditLog, type AuditWriteInput } from "../../lib/audit.js";
 
 export type ProjectRef = {
   id: string;
@@ -39,6 +40,7 @@ export type AttachmentsRepository = {
   findTask(orgId: string, projectId: string, taskId: string): Promise<TaskRef | null>;
   listAttachments(orgId: string, taskId: string): Promise<AttachmentRecord[]>;
   findAttachment(orgId: string, taskId: string, attachmentId: string): Promise<AttachmentRecord | null>;
+  findCommentAuthor(orgId: string, taskId: string, commentId: string): Promise<string | null>;
   createAttachment(input: {
     id: string;
     orgId: string;
@@ -49,8 +51,15 @@ export type AttachmentsRepository = {
     originalFilename: string;
     contentType: string;
     byteSize: number;
+    audit?: AuditWriteInput;
   }): Promise<AttachmentRecord>;
-  deleteAttachment(orgId: string, taskId: string, attachmentId: string): Promise<boolean>;
+  deleteAttachment(
+    orgId: string,
+    taskId: string,
+    attachmentId: string,
+    audit?: AuditWriteInput,
+  ): Promise<boolean>;
+  writeAuditLog(input: AuditWriteInput): Promise<void>;
 };
 
 const attachmentSelect = {
@@ -94,8 +103,9 @@ export function createPrismaAttachmentsRepository(prisma: PrismaClient): Attachm
     },
 
     async listAttachments(orgId, taskId) {
+      // Files section: direct uploads only — comment-linked rows stay on the comment.
       return prisma.taskAttachment.findMany({
-        where: { orgId, taskId },
+        where: { orgId, taskId, commentId: null },
         orderBy: { createdAt: "asc" },
         select: attachmentSelect,
       });
@@ -108,26 +118,40 @@ export function createPrismaAttachmentsRepository(prisma: PrismaClient): Attachm
       });
     },
 
+    async findCommentAuthor(orgId, taskId, commentId) {
+      const row = await prisma.taskComment.findFirst({
+        where: { id: commentId, orgId, taskId },
+        select: { authorId: true },
+      });
+      return row?.authorId ?? null;
+    },
+
     async createAttachment(input) {
-      return prisma.taskAttachment.create({
-        data: {
-          id: input.id,
-          orgId: input.orgId,
-          projectId: input.projectId,
-          taskId: input.taskId,
-          uploadedByUserId: input.uploadedByUserId,
-          r2Key: input.r2Key,
-          originalFilename: input.originalFilename,
-          contentType: input.contentType,
-          byteSize: input.byteSize,
-          version: 1,
-          approvalStatus: "pending",
-        },
-        select: attachmentSelect,
+      return prisma.$transaction(async (tx) => {
+        const row = await tx.taskAttachment.create({
+          data: {
+            id: input.id,
+            orgId: input.orgId,
+            projectId: input.projectId,
+            taskId: input.taskId,
+            uploadedByUserId: input.uploadedByUserId,
+            r2Key: input.r2Key,
+            originalFilename: input.originalFilename,
+            contentType: input.contentType,
+            byteSize: input.byteSize,
+            version: 1,
+            approvalStatus: "pending",
+          },
+          select: attachmentSelect,
+        });
+        if (input.audit) {
+          await writeAuditLog(tx, input.audit);
+        }
+        return row;
       });
     },
 
-    async deleteAttachment(orgId, taskId, attachmentId) {
+    async deleteAttachment(orgId, taskId, attachmentId, audit) {
       const existing = await prisma.taskAttachment.findFirst({
         where: { id: attachmentId, orgId, taskId },
         select: { id: true },
@@ -135,8 +159,17 @@ export function createPrismaAttachmentsRepository(prisma: PrismaClient): Attachm
       if (!existing) {
         return false;
       }
-      await prisma.taskAttachment.delete({ where: { id: attachmentId } });
+      await prisma.$transaction(async (tx) => {
+        await tx.taskAttachment.delete({ where: { id: attachmentId } });
+        if (audit) {
+          await writeAuditLog(tx, audit);
+        }
+      });
       return true;
+    },
+
+    async writeAuditLog(input) {
+      await writeAuditLog(prisma, input);
     },
   };
 }

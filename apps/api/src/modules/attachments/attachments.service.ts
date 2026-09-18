@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { OrgRole } from "@prisma/client";
 import { parseDurationToMs, type AppConfig } from "../../config.js";
 import { AppError, ErrorCode } from "../../errors.js";
+import { AuditAction } from "../../lib/audit.js";
 import type { Clock } from "../../lib/crypto.js";
 import type { ObjectStore } from "../../lib/object-store.js";
 import {
@@ -38,6 +39,10 @@ function canUploadAttachments(role: OrgRole): boolean {
 
 function canDeleteAttachments(role: OrgRole): boolean {
   return role === "admin" || role === "manager" || role === "member";
+}
+
+function canModerateComments(role: OrgRole): boolean {
+  return role === "admin" || role === "manager";
 }
 
 function toPublicAttachment(row: AttachmentRecord) {
@@ -163,6 +168,15 @@ export class AttachmentsService {
       originalFilename,
       contentType: input.contentType,
       byteSize: input.byteSize,
+      audit: {
+        orgId: actor.orgId,
+        actorUserId: actor.userId,
+        action: AuditAction.ATTACHMENT_CREATED,
+        resourceType: "attachment",
+        resourceId: input.attachmentId,
+        taskId,
+        metadata: { attachmentId: input.attachmentId, filename: originalFilename },
+      },
     });
     return toPublicAttachment(row);
   }
@@ -184,13 +198,21 @@ export class AttachmentsService {
 
   async deleteAttachment(actor: Actor, taskId: string, attachmentId: string) {
     await this.requireVisibleTask(actor, taskId);
-    this.requireAttachmentDelete(actor.role);
     const row = await this.repo.findAttachment(actor.orgId, taskId, attachmentId);
     if (!row) {
       throw new AppError(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found", 404);
     }
+    await this.requireAttachmentDelete(actor, row);
     await this.store.delete(row.r2Key);
-    const deleted = await this.repo.deleteAttachment(actor.orgId, taskId, attachmentId);
+    const deleted = await this.repo.deleteAttachment(actor.orgId, taskId, attachmentId, {
+      orgId: actor.orgId,
+      actorUserId: actor.userId,
+      action: AuditAction.ATTACHMENT_DELETED,
+      resourceType: "attachment",
+      resourceId: attachmentId,
+      taskId,
+      metadata: { attachmentId, filename: row.originalFilename },
+    });
     if (!deleted) {
       throw new AppError(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found", 404);
     }
@@ -230,8 +252,21 @@ export class AttachmentsService {
     }
   }
 
-  private requireAttachmentDelete(role: OrgRole) {
-    if (!canDeleteAttachments(role)) {
+  private async requireAttachmentDelete(actor: Actor, row: AttachmentRecord) {
+    // Files-section management: admin|manager|member may delete any attachment.
+    if (canDeleteAttachments(actor.role)) {
+      return;
+    }
+    // Clients may only remove attachments on comments they can mutate (author),
+    // matching comment edit/delete — never Files-section (commentId-null) rows.
+    if (!row.commentId) {
+      throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
+    }
+    const authorId = await this.repo.findCommentAuthor(actor.orgId, row.taskId, row.commentId);
+    if (!authorId) {
+      throw new AppError(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found", 404);
+    }
+    if (actor.userId !== authorId && !canModerateComments(actor.role)) {
       throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
     }
   }

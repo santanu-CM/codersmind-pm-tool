@@ -1,5 +1,6 @@
 import type { OrgRole, Prisma, PrismaClient, TaskPriority } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
+import { listTaskHistory, writeAuditLog, type AuditLogRecord, type AuditWriteInput } from "../../lib/audit.js";
 import { compactMove } from "./tasks.order.js";
 
 export type ProjectRef = {
@@ -67,6 +68,7 @@ export type CreateTaskInput = {
   dueDate: Date | null;
   labelIds: string[];
   completedAt: Date | null;
+  audit?: AuditWriteInput;
 };
 
 export type UpdateTaskInput = {
@@ -77,8 +79,10 @@ export type UpdateTaskInput = {
   description?: string;
   assigneeUserId?: string | null;
   dueDate?: Date | null;
+  startDate?: Date | null;
   priority?: TaskPriority;
   labelIds?: string[];
+  audit?: AuditWriteInput;
 };
 
 export type MoveTaskInput = {
@@ -88,6 +92,7 @@ export type MoveTaskInput = {
   destListId: string;
   index: number;
   now: Date;
+  audit?: AuditWriteInput;
 };
 
 export type TasksRepository = {
@@ -120,8 +125,23 @@ export type TasksRepository = {
   findTask: (orgId: string, projectId: string, taskId: string) => Promise<TaskRecord | null>;
   createTask: (input: CreateTaskInput) => Promise<TaskRecord>;
   updateTask: (input: UpdateTaskInput) => Promise<TaskRecord | null>;
-  softDeleteTask: (orgId: string, projectId: string, taskId: string, deletedAt: Date) => Promise<TaskRecord | null>;
+  softDeleteTask: (
+    orgId: string,
+    projectId: string,
+    taskId: string,
+    deletedAt: Date,
+    audit?: AuditWriteInput,
+  ) => Promise<TaskRecord | null>;
   moveTask: (input: MoveTaskInput) => Promise<TaskRecord | null>;
+  listTaskHistory: (orgId: string, taskId: string) => Promise<AuditLogRecord[]>;
+  writeAuditLog: (input: AuditWriteInput) => Promise<void>;
+
+  /** Per-task comment counts for live tasks in the project (org+project scoped). */
+  countCommentsByTask: (orgId: string, projectId: string) => Promise<Map<string, number>>;
+  /** Sum of completed time_entries.durationSeconds per task (running timers excluded). */
+  sumLoggedSecondsByTask: (orgId: string, projectId: string) => Promise<Map<string, number>>;
+  countCommentsForTask: (orgId: string, projectId: string, taskId: string) => Promise<number>;
+  sumLoggedSecondsForTask: (orgId: string, projectId: string, taskId: string) => Promise<number>;
 
   listLabels: (orgId: string, projectId: string) => Promise<LabelRecord[]>;
   createLabel: (input: {
@@ -371,6 +391,14 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
           },
           include: taskInclude,
         });
+        if (input.audit) {
+          await writeAuditLog(tx, {
+            ...input.audit,
+            orgId: input.orgId,
+            resourceId: row.id,
+            taskId: row.id,
+          });
+        }
         return toTaskRecord(row);
       });
     },
@@ -403,15 +431,19 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
             ...(input.description !== undefined ? { description: input.description } : {}),
             ...(input.assigneeUserId !== undefined ? { assigneeUserId: input.assigneeUserId } : {}),
             ...(input.dueDate !== undefined ? { dueDate: input.dueDate } : {}),
+            ...(input.startDate !== undefined ? { startDate: input.startDate } : {}),
             ...(input.priority !== undefined ? { priority: input.priority } : {}),
           },
           include: taskInclude,
         });
+        if (input.audit) {
+          await writeAuditLog(tx, input.audit);
+        }
         return toTaskRecord(row);
       });
     },
 
-    async softDeleteTask(orgId, projectId, taskId, deletedAt) {
+    async softDeleteTask(orgId, projectId, taskId, deletedAt, audit) {
       const existing = await prisma.task.findFirst({
         where: { id: taskId, orgId, projectId, deletedAt: null },
         select: { id: true },
@@ -419,12 +451,17 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
       if (!existing) {
         return null;
       }
-      const row = await prisma.task.update({
-        where: { id: existing.id },
-        data: { deletedAt },
-        include: taskInclude,
+      return prisma.$transaction(async (tx) => {
+        const row = await tx.task.update({
+          where: { id: existing.id },
+          data: { deletedAt },
+          include: taskInclude,
+        });
+        if (audit) {
+          await writeAuditLog(tx, audit);
+        }
+        return toTaskRecord(row);
       });
-      return toTaskRecord(row);
     },
 
     async moveTask(input) {
@@ -519,8 +556,67 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
           where: { id: task.id },
           include: taskInclude,
         });
+        if (input.audit) {
+          await writeAuditLog(tx, input.audit);
+        }
         return row ? toTaskRecord(row) : null;
       });
+    },
+
+    async listTaskHistory(orgId, taskId) {
+      return listTaskHistory(prisma, orgId, taskId);
+    },
+
+    async writeAuditLog(input) {
+      await writeAuditLog(prisma, input);
+    },
+
+    async countCommentsByTask(orgId, projectId) {
+      const rows = await prisma.taskComment.groupBy({
+        by: ["taskId"],
+        where: {
+          orgId,
+          task: { orgId, projectId, deletedAt: null },
+        },
+        _count: { _all: true },
+      });
+      return new Map(rows.map((row) => [row.taskId, row._count._all]));
+    },
+
+    async sumLoggedSecondsByTask(orgId, projectId) {
+      const rows = await prisma.timeEntry.groupBy({
+        by: ["taskId"],
+        where: {
+          orgId,
+          projectId,
+          durationSeconds: { not: null },
+        },
+        _sum: { durationSeconds: true },
+      });
+      return new Map(rows.map((row) => [row.taskId, row._sum.durationSeconds ?? 0]));
+    },
+
+    async countCommentsForTask(orgId, projectId, taskId) {
+      return prisma.taskComment.count({
+        where: {
+          orgId,
+          taskId,
+          task: { orgId, projectId, deletedAt: null },
+        },
+      });
+    },
+
+    async sumLoggedSecondsForTask(orgId, projectId, taskId) {
+      const row = await prisma.timeEntry.aggregate({
+        where: {
+          orgId,
+          projectId,
+          taskId,
+          durationSeconds: { not: null },
+        },
+        _sum: { durationSeconds: true },
+      });
+      return row._sum.durationSeconds ?? 0;
     },
 
     async listLabels(orgId, projectId) {

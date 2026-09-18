@@ -60,6 +60,9 @@ export async function registerTaskRoutes(
     controller.createTask(request, reply),
   );
   app.get(`${base}/tasks/:taskId`, { preHandler: reader }, (request, reply) => controller.getTask(request, reply));
+  app.get(`${base}/tasks/:taskId/history`, { preHandler: reader }, (request, reply) =>
+    controller.listTaskHistory(request, reply),
+  );
   app.patch(`${base}/tasks/:taskId`, { preHandler: taskMutator, ...writeRateLimit }, (request, reply) =>
     controller.patchTask(request, reply),
   );

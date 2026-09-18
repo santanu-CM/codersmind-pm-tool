@@ -20,10 +20,25 @@
   },
   "unassigned": "Unassigned",
   "dueDate": "Due {{date}}",
+  "startDate": "Start {{date}}",
+  "dateRange": "{{start}} – {{due}}",
+  "taskNumber": "#{{number}}",
+  "subtaskOf": "Subtask of: {{title}}",
+  "loggedTime": "{{duration}}",
+  "commentCount": "{{count}}",
+  "taskActions": {
+    "menu": "Task actions",
+    "view": "View",
+    "edit": "Edit",
+    "delete": "Delete",
+    "deleteConfirm": "Delete “{{title}}”? This cannot be undone."
+  },
   "errors": {
     "moveFailed": "Couldn't move that task. Try again.",
     "moveForbidden": "You can view this board, but you cannot move tasks.",
-    "createFailed": "Couldn't add that task. Try again."
+    "createFailed": "Couldn't add that task. Try again.",
+    "deleteFailed": "Couldn't delete that task. Try again.",
+    "deleteForbidden": "You do not have permission to delete tasks."
   },
   "table": {
     "title": "Table",
@@ -31,13 +46,16 @@
     "loadError": "The table could not be loaded.",
     "empty": "No tasks in this project yet.",
     "noMatches": "No tasks match these filters.",
+    "expand": "Expand subtasks",
+    "collapse": "Collapse subtasks",
     "columns": {
       "title": "Title",
       "assignee": "Assignee",
       "dueDate": "Due date",
       "priority": "Priority",
       "status": "Status",
-      "labels": "Labels"
+      "labels": "Labels",
+      "actions": "Actions"
     },
     "filters": {
       "list": "Status",

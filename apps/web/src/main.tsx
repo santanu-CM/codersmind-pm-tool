@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import { AuthProvider } from "./features/auth/AuthContext";
+import { MutationProgressBar } from "./features/shell/MutationProgressBar";
 import "./i18n";
 import "./index.css";
 
@@ -23,6 +24,7 @@ createRoot(root).render(
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AuthProvider>
+          <MutationProgressBar />
           <App />
         </AuthProvider>
       </BrowserRouter>

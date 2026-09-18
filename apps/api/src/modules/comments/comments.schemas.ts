@@ -38,6 +38,12 @@ export const createCommentBodySchema = z
 export const patchCommentBodySchema = z
   .object({
     body: commentBodySchema,
+    attachmentIds: z.array(z.string().uuid()).max(20).optional(),
     orgId: z.string().uuid().optional(),
   })
-  .strict();
+  .strict()
+  .transform((value) => ({
+    body: value.body,
+    attachmentIds: [...new Set(value.attachmentIds ?? [])],
+    orgId: value.orgId,
+  }));

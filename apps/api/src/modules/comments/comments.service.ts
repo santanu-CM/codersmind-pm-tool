@@ -1,6 +1,7 @@
 import type { OrgRole } from "@prisma/client";
 import type { Clock } from "../../lib/crypto.js";
 import { AppError, ErrorCode } from "../../errors.js";
+import { AuditAction } from "../../lib/audit.js";
 import type { CommentEventPublisher } from "./comments.events.js";
 import {
   CommentAttachmentLinkError,
@@ -88,6 +89,19 @@ export class CommentsService {
         authorId: actor.userId,
         body: input.body,
         attachmentIds: input.attachmentIds,
+        audit: {
+          orgId: actor.orgId,
+          actorUserId: actor.userId,
+          action: AuditAction.COMMENT_CREATED,
+          resourceType: "comment",
+          resourceId: null,
+          taskId,
+          metadata: {
+            ...(input.attachmentIds && input.attachmentIds.length > 0
+              ? { attachmentCount: new Set(input.attachmentIds).size }
+              : {}),
+          },
+        },
       });
     } catch (error) {
       if (error instanceof CommentAttachmentLinkError) {
@@ -110,7 +124,7 @@ export class CommentsService {
     actor: Actor,
     taskId: string,
     commentId: string,
-    input: { body: string; bodyOrgId?: string },
+    input: { body: string; attachmentIds?: string[]; bodyOrgId?: string },
   ) {
     void input.bodyOrgId;
     await this.requireVisibleTask(actor, taskId);
@@ -119,12 +133,37 @@ export class CommentsService {
       throw new AppError(ErrorCode.COMMENT_NOT_FOUND, "Comment not found", 404);
     }
     this.requireCommentMutate(actor, existing.authorId);
-    const updated = await this.repo.updateComment({
-      orgId: actor.orgId,
-      taskId,
-      commentId,
-      body: input.body,
-    });
+    let updated: CommentRecord | null;
+    try {
+      updated = await this.repo.updateComment({
+        orgId: actor.orgId,
+        taskId,
+        commentId,
+        body: input.body,
+        attachmentIds: input.attachmentIds,
+        // Link check is uploader ownership (actor), same as createComment.
+        authorId: actor.userId,
+        audit: {
+          orgId: actor.orgId,
+          actorUserId: actor.userId,
+          action: AuditAction.COMMENT_UPDATED,
+          resourceType: "comment",
+          resourceId: commentId,
+          taskId,
+          metadata: {
+            commentId,
+            ...(input.attachmentIds && input.attachmentIds.length > 0
+              ? { attachmentCount: new Set(input.attachmentIds).size }
+              : {}),
+          },
+        },
+      });
+    } catch (error) {
+      if (error instanceof CommentAttachmentLinkError) {
+        throw new AppError(ErrorCode.COMMENT_ATTACHMENT_INVALID, "Comment attachments are invalid", 400);
+      }
+      throw error;
+    }
     if (!updated) {
       throw new AppError(ErrorCode.COMMENT_NOT_FOUND, "Comment not found", 404);
     }
@@ -138,7 +177,15 @@ export class CommentsService {
       throw new AppError(ErrorCode.COMMENT_NOT_FOUND, "Comment not found", 404);
     }
     this.requireCommentMutate(actor, existing.authorId);
-    const deleted = await this.repo.deleteComment(actor.orgId, taskId, commentId);
+    const deleted = await this.repo.deleteComment(actor.orgId, taskId, commentId, {
+      orgId: actor.orgId,
+      actorUserId: actor.userId,
+      action: AuditAction.COMMENT_DELETED,
+      resourceType: "comment",
+      resourceId: commentId,
+      taskId,
+      metadata: { commentId },
+    });
     if (!deleted) {
       throw new AppError(ErrorCode.COMMENT_NOT_FOUND, "Comment not found", 404);
     }

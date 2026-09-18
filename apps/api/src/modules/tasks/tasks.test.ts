@@ -16,6 +16,7 @@ import type {
   UpdateTaskInput,
 } from "./tasks.repository.js";
 import { TasksService } from "./tasks.service.js";
+import { AuditAction, createMemoryAudits, type AuditWriteInput } from "../../lib/audit.js";
 
 const ORG = "00000000-0000-4000-8000-000000000011";
 const OTHER_ORG = "00000000-0000-4000-8000-000000000012";
@@ -60,6 +61,7 @@ class FakeRepo implements TasksRepository {
   tasks: TaskRecord[] = [];
   labels: LabelRecord[] = [];
   seq = 0;
+  audits = createMemoryAudits();
 
   async findProject(orgId: string, projectId: string) {
     return this.projects.find((row) => row.id === projectId && row.orgId === orgId) ?? null;
@@ -189,6 +191,9 @@ class FakeRepo implements TasksRepository {
       labels: this.labels.filter((label) => input.labelIds.includes(label.id)),
     };
     this.tasks.push(row);
+    if (input.audit) {
+      await this.audits.write({ ...input.audit, orgId: input.orgId, resourceId: row.id, taskId: row.id });
+    }
     return row;
   }
   async updateTask(input: UpdateTaskInput) {
@@ -208,20 +213,35 @@ class FakeRepo implements TasksRepository {
     if (input.dueDate !== undefined) {
       row.dueDate = input.dueDate;
     }
+    if (input.startDate !== undefined) {
+      row.startDate = input.startDate;
+    }
     if (input.priority !== undefined) {
       row.priority = input.priority;
     }
     if (input.labelIds) {
       row.labels = this.labels.filter((label) => input.labelIds!.includes(label.id));
     }
+    if (input.audit) {
+      await this.audits.write(input.audit);
+    }
     return row;
   }
-  async softDeleteTask(orgId: string, projectId: string, taskId: string, deletedAt: Date) {
+  async softDeleteTask(
+    orgId: string,
+    projectId: string,
+    taskId: string,
+    deletedAt: Date,
+    audit?: AuditWriteInput,
+  ) {
     const row = await this.findTask(orgId, projectId, taskId);
     if (!row) {
       return null;
     }
     row.deletedAt = deletedAt;
+    if (audit) {
+      await this.audits.write(audit);
+    }
     return row;
   }
   async moveTask(input: MoveTaskInput) {
@@ -267,7 +287,52 @@ class FakeRepo implements TasksRepository {
           : null;
       }
     });
+    if (input.audit) {
+      await this.audits.write(input.audit);
+    }
     return task;
+  }
+  async listTaskHistory(orgId: string, taskId: string) {
+    return this.audits.listTask(orgId, taskId);
+  }
+  async writeAuditLog(input: AuditWriteInput) {
+    await this.audits.write(input);
+  }
+  commentCounts = new Map<string, number>();
+  loggedSeconds = new Map<string, number>();
+  async countCommentsByTask(orgId: string, projectId: string) {
+    const out = new Map<string, number>();
+    for (const task of this.tasks) {
+      if (task.orgId !== orgId || task.projectId !== projectId || task.deletedAt) {
+        continue;
+      }
+      out.set(task.id, this.commentCounts.get(task.id) ?? 0);
+    }
+    return out;
+  }
+  async sumLoggedSecondsByTask(orgId: string, projectId: string) {
+    const out = new Map<string, number>();
+    for (const task of this.tasks) {
+      if (task.orgId !== orgId || task.projectId !== projectId || task.deletedAt) {
+        continue;
+      }
+      out.set(task.id, this.loggedSeconds.get(task.id) ?? 0);
+    }
+    return out;
+  }
+  async countCommentsForTask(orgId: string, projectId: string, taskId: string) {
+    const task = await this.findTask(orgId, projectId, taskId);
+    if (!task) {
+      return 0;
+    }
+    return this.commentCounts.get(taskId) ?? 0;
+  }
+  async sumLoggedSecondsForTask(orgId: string, projectId: string, taskId: string) {
+    const task = await this.findTask(orgId, projectId, taskId);
+    if (!task) {
+      return 0;
+    }
+    return this.loggedSeconds.get(taskId) ?? 0;
   }
   async listLabels(orgId: string, projectId: string) {
     return this.labels.filter((row) => row.orgId === orgId && row.projectId === projectId);
@@ -454,6 +519,81 @@ describe("TasksService tasks", () => {
     expect((await svc.getTask(client, others.id)).title).toBe("Admin task");
   });
 
+  it("writes hybrid task history and omits description bodies and no-op same-list moves", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const created = await svc.createTask(admin, {
+      title: "Alpha",
+      taskListId: LIST_TODO,
+      description: "<p>Secret</p>",
+    });
+    expect(repo.audits.rows[0]?.action).toBe(AuditAction.TASK_CREATED);
+    expect(repo.audits.rows[0]?.metadata).toEqual({ title: "Alpha" });
+
+    await svc.patchTask(admin, created.id, { title: "Beta", description: "<p>Changed</p>", priority: "high" });
+    const updated = repo.audits.rows.find((row) => row.action === AuditAction.TASK_UPDATED);
+    expect(updated?.metadata).toEqual({
+      changes: [{ field: "title", from: "Alpha", to: "Beta" }, { field: "description" }, { field: "priority", from: "none", to: "high" }],
+    });
+    expect(JSON.stringify(updated?.metadata)).not.toContain("Changed");
+    expect(JSON.stringify(updated?.metadata)).not.toContain("<p>");
+
+    await svc.patchTask(admin, created.id, { startDate: "2026-09-01", dueDate: "2026-09-20" });
+    const dates = repo.audits.rows.filter((row) => row.action === AuditAction.TASK_UPDATED)[1];
+    expect(dates?.metadata).toEqual({
+      changes: [
+        { field: "dueDate", from: null, to: "2026-09-20" },
+        { field: "startDate", from: null, to: "2026-09-01" },
+      ],
+    });
+    expect((await svc.getTask(admin, created.id)).startDate).toBe("2026-09-01");
+
+    await svc.patchTask(admin, created.id, { title: "Beta" });
+    expect(repo.audits.rows.filter((row) => row.action === AuditAction.TASK_UPDATED)).toHaveLength(2);
+
+    await svc.moveTask(admin, created.id, { taskListId: LIST_TODO, index: 0 });
+    expect(repo.audits.rows.some((row) => row.action === AuditAction.TASK_MOVED)).toBe(false);
+
+    await svc.moveTask(admin, created.id, { taskListId: LIST_DONE, index: 0 });
+    const moved = repo.audits.rows.find((row) => row.action === AuditAction.TASK_MOVED);
+    expect(moved?.metadata).toMatchObject({
+      fromTaskListId: LIST_TODO,
+      toTaskListId: LIST_DONE,
+      toName: "Done",
+    });
+
+    const history = await svc.listTaskHistory(admin, created.id);
+    expect(history[0]?.action).toBe(AuditAction.TASK_MOVED);
+    expect(history.map((row) => row.action)).toEqual([
+      AuditAction.TASK_MOVED,
+      AuditAction.TASK_UPDATED,
+      AuditAction.TASK_UPDATED,
+      AuditAction.TASK_CREATED,
+    ]);
+
+    await svc.deleteTask(admin, created.id);
+    expect(repo.audits.rows.at(-1)?.action).toBe(AuditAction.TASK_DELETED);
+  });
+
+  it("omits support-access rows from task history", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const created = await svc.createTask(admin, { title: "Keep", taskListId: LIST_TODO });
+    await repo.writeAuditLog({
+      orgId: ORG,
+      actorUserId: ADMIN,
+      action: "support_access.org_viewed",
+      resourceType: "organization",
+      resourceId: ORG,
+      taskId: null,
+    });
+    const history = await svc.listTaskHistory(admin, created.id);
+    expect(history).toHaveLength(1);
+    expect(history[0].action).toBe(AuditAction.TASK_CREATED);
+  });
+
   it("rejects a Globex-scoped list id", async () => {
     const repo = new FakeRepo();
     seedLists(repo);
@@ -487,6 +627,29 @@ describe("TasksService tasks", () => {
     await expect(
       svc.createTask(admin, { title: "Grandchild", taskListId: LIST_TODO, parentTaskId: child.id }),
     ).rejects.toMatchObject({ code: ErrorCode.TASK_NESTING_NOT_ALLOWED, statusCode: 400 });
+  });
+
+  it("returns commentCount and loggedSeconds on board and getTask without leaking other-org maps", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const task = await svc.createTask(admin, { title: "Counted", taskListId: LIST_TODO });
+    repo.commentCounts.set(task.id, 3);
+    repo.loggedSeconds.set(task.id, 5400);
+    // Same task id key in maps would be wrong if queried without org/project filter —
+    // seed a foreign map entry that must never appear on this board.
+    repo.commentCounts.set("foreign-task", 99);
+    repo.loggedSeconds.set("foreign-task", 9999);
+
+    const board = await svc.getBoard(admin);
+    const card = board.lists.flatMap((list) => list.tasks).find((row) => row.id === task.id);
+    expect(card?.commentCount).toBe(3);
+    expect(card?.loggedSeconds).toBe(5400);
+    expect(board.lists.flatMap((list) => list.tasks).every((row) => row.commentCount !== 99)).toBe(true);
+
+    const one = await svc.getTask(admin, task.id);
+    expect(one.commentCount).toBe(3);
+    expect(one.loggedSeconds).toBe(5400);
   });
 
   it("sets labels on a task and rejects foreign label ids", async () => {

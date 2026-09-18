@@ -2,7 +2,7 @@ import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { useTranslation } from "react-i18next";
 import { AddTaskForm } from "./AddTaskForm";
-import type { BoardList, OrgMember } from "./api";
+import type { BoardList, BoardTask, OrgMember } from "./api";
 import { listDropId } from "./order";
 import { canMutateTask } from "./permissions";
 import { TaskCard } from "./TaskCard";
@@ -10,6 +10,7 @@ import { TaskCard } from "./TaskCard";
 export function BoardColumn({
   list,
   membersById,
+  titlesById,
   timeZone,
   canCreate,
   canDrag,
@@ -19,9 +20,11 @@ export function BoardColumn({
   createError,
   onCreate,
   onOpenTask,
+  onDeleteTask,
 }: {
   list: BoardList;
   membersById: Map<string, OrgMember>;
+  titlesById: Map<string, string>;
   timeZone: string;
   canCreate: boolean;
   canDrag: boolean;
@@ -31,6 +34,7 @@ export function BoardColumn({
   createError?: string;
   onCreate: (title: string) => Promise<void> | void;
   onOpenTask: (taskId: string) => void;
+  onDeleteTask: (task: BoardTask) => void;
 }) {
   const { t } = useTranslation("board");
   const { setNodeRef, isOver } = useDroppable({ id: listDropId(list.id), disabled: !canDrag });
@@ -57,8 +61,12 @@ export function BoardColumn({
                 task={task}
                 assignee={task.assigneeUserId ? membersById.get(task.assigneeUserId) : undefined}
                 timeZone={timeZone}
+                parentTitle={task.parentTaskId ? titlesById.get(task.parentTaskId) : undefined}
+                role={role}
+                userId={userId}
                 sortable={canMutateTask(role, userId, task.createdByUserId)}
                 onOpen={onOpenTask}
+                onDelete={onDeleteTask}
               />
             ))
           )}

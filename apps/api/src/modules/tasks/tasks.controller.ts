@@ -107,6 +107,12 @@ export function createTasksController(service: TasksService) {
       return ok(reply, data);
     },
 
+    async listTaskHistory(request: FastifyRequest, reply: FastifyReply) {
+      const params = taskParamsSchema.parse(request.params);
+      const history = await service.listTaskHistory(actor(request), params.taskId);
+      return ok(reply, { history });
+    },
+
     async createTask(request: FastifyRequest, reply: FastifyReply) {
       const body = createTaskBodySchema.parse(request.body);
       const data = await service.createTask(actor(request), {
@@ -131,6 +137,7 @@ export function createTasksController(service: TasksService) {
         description: body.description,
         assigneeUserId: body.assigneeUserId,
         dueDate: body.dueDate,
+        startDate: body.startDate,
         priority: body.priority,
         labelIds: body.labelIds,
         bodyOrgId: body.orgId,

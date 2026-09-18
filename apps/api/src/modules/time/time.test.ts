@@ -4,6 +4,7 @@ import { Prisma as PrismaNS } from "@prisma/client";
 import { ErrorCode } from "../../errors.js";
 import { isRunningTimerConflict, RUNNING_TIMER_INDEX, type MemberRef, type ProjectRef, type TaskRef, type TimeEntryRecord, type TimeRepository } from "./time.repository.js";
 import { durationSecondsBetween, TimeService } from "./time.service.js";
+import { AuditAction, createMemoryAudits, type AuditWriteInput } from "../../lib/audit.js";
 
 const ORG = "00000000-0000-4000-8000-000000000011";
 const PROJECT = "00000000-0000-4000-8000-000000000021";
@@ -30,6 +31,7 @@ class FakeRepo implements TimeRepository {
   seq = 0;
   createRunningCalls = 0;
   throwOnCreate: unknown = null;
+  audits = createMemoryAudits();
 
   async findProject(orgId: string, projectId: string) {
     return this.projects.find((row) => row.id === projectId && row.orgId === orgId) ?? null;
@@ -78,7 +80,13 @@ class FakeRepo implements TimeRepository {
       source: "timer",
     });
   }
-  async stopRunningTimer(input: { orgId: string; userId: string; endedAt: Date; durationSeconds: number }) {
+  async stopRunningTimer(input: {
+    orgId: string;
+    userId: string;
+    endedAt: Date;
+    durationSeconds: number;
+    audit?: AuditWriteInput;
+  }) {
     const row = await this.findRunningTimer(input.orgId, input.userId);
     if (!row) {
       return null;
@@ -86,6 +94,18 @@ class FakeRepo implements TimeRepository {
     row.endedAt = input.endedAt;
     row.durationSeconds = input.durationSeconds;
     row.updatedAt = input.endedAt;
+    if (input.audit) {
+      await this.audits.write({
+        ...input.audit,
+        resourceId: row.id,
+        taskId: row.taskId,
+        metadata: {
+          ...(input.audit.metadata ?? {}),
+          timeEntryId: row.id,
+          durationSeconds: row.durationSeconds,
+        },
+      });
+    }
     return row;
   }
   async createManualEntry(input: {
@@ -97,13 +117,28 @@ class FakeRepo implements TimeRepository {
     endedAt: Date;
     durationSeconds: number;
     billable: boolean;
+    audit?: AuditWriteInput;
   }) {
-    return this.push({
-      ...input,
+    const { audit, ...data } = input;
+    const row = this.push({
+      ...data,
       source: "manual",
     });
+    if (audit) {
+      await this.audits.write({
+        ...audit,
+        resourceId: row.id,
+        taskId: row.taskId,
+        metadata: {
+          ...(audit.metadata ?? {}),
+          timeEntryId: row.id,
+          durationSeconds: row.durationSeconds,
+        },
+      });
+    }
+    return row;
   }
-  async deleteTimeEntry(orgId: string, taskId: string, entryId: string) {
+  async deleteTimeEntry(orgId: string, taskId: string, entryId: string, audit?: AuditWriteInput) {
     const index = this.entries.findIndex(
       (row) => row.id === entryId && row.orgId === orgId && row.taskId === taskId,
     );
@@ -111,7 +146,13 @@ class FakeRepo implements TimeRepository {
       return false;
     }
     this.entries.splice(index, 1);
+    if (audit) {
+      await this.audits.write(audit);
+    }
     return true;
+  }
+  async writeAuditLog(input: AuditWriteInput) {
+    await this.audits.write(input);
   }
 
   push(input: {
@@ -194,12 +235,15 @@ describe("TimeService", () => {
   });
 
   it("stops a timer and derives durationSeconds including zero", async () => {
-    const { service } = svc();
+    const { repo, service } = svc();
     await service.startTimer(member, TASK, {});
+    expect(repo.audits.rows).toHaveLength(0);
     const stopped = await service.stopRunningTimer(member);
     expect(stopped.endedAt).toBe("2026-09-16T12:00:00.000Z");
     expect(stopped.durationSeconds).toBe(0);
     expect(stopped.source).toBe("timer");
+    expect(repo.audits.rows).toHaveLength(1);
+    expect(repo.audits.rows[0]?.action).toBe(AuditAction.TIME_ENTRY_CREATED);
   });
 
   it("returns TIME_TIMER_NOT_RUNNING when nothing is running", async () => {
@@ -211,7 +255,7 @@ describe("TimeService", () => {
   });
 
   it("creates a manual entry with derived duration and default billable", async () => {
-    const { service } = svc();
+    const { repo, service } = svc();
     const row = await service.createManualEntry(member, TASK, {
       startedAt: new Date("2026-09-16T09:00:00.000Z"),
       endedAt: new Date("2026-09-16T10:30:00.000Z"),
@@ -219,6 +263,8 @@ describe("TimeService", () => {
     expect(row.source).toBe("manual");
     expect(row.durationSeconds).toBe(5400);
     expect(row.billable).toBe(true);
+    expect(repo.audits.rows[0]?.action).toBe(AuditAction.TIME_ENTRY_CREATED);
+    expect(repo.audits.rows[0]?.metadata).toMatchObject({ durationSeconds: 5400 });
   });
 
   it("rejects a manual range where end is not after start", async () => {

@@ -1,6 +1,7 @@
 import type { OrgRole } from "@prisma/client";
 import type { Clock } from "../../lib/crypto.js";
 import { AppError, ErrorCode } from "../../errors.js";
+import { AuditAction } from "../../lib/audit.js";
 import { isRunningTimerConflict, type TimeEntryRecord, type TimeRepository } from "./time.repository.js";
 
 export type OrgActor = {
@@ -77,6 +78,15 @@ export class TimeService {
       userId: actor.userId,
       endedAt,
       durationSeconds,
+      audit: {
+        orgId: actor.orgId,
+        actorUserId: actor.userId,
+        action: AuditAction.TIME_ENTRY_CREATED,
+        resourceType: "time_entry",
+        resourceId: running.id,
+        taskId: running.taskId,
+        metadata: { timeEntryId: running.id, durationSeconds },
+      },
     });
     if (!stopped) {
       throw new AppError(ErrorCode.TIME_TIMER_NOT_RUNNING, "No timer is running", 409);
@@ -133,6 +143,7 @@ export class TimeService {
     if (input.endedAt.getTime() <= input.startedAt.getTime()) {
       throw new AppError(ErrorCode.TIME_ENTRY_INVALID_RANGE, "End must be after start", 400);
     }
+    const durationSeconds = durationSecondsBetween(input.startedAt, input.endedAt);
     const row = await this.repo.createManualEntry({
       orgId: actor.orgId,
       projectId: actor.projectId,
@@ -140,8 +151,17 @@ export class TimeService {
       userId: actor.userId,
       startedAt: input.startedAt,
       endedAt: input.endedAt,
-      durationSeconds: durationSecondsBetween(input.startedAt, input.endedAt),
+      durationSeconds,
       billable: input.billable ?? true,
+      audit: {
+        orgId: actor.orgId,
+        actorUserId: actor.userId,
+        action: AuditAction.TIME_ENTRY_CREATED,
+        resourceType: "time_entry",
+        resourceId: null,
+        taskId,
+        metadata: { durationSeconds },
+      },
     });
     return toPublicEntry(row);
   }
@@ -156,7 +176,15 @@ export class TimeService {
     if (existing.userId !== actor.userId && !canModerateTime(actor.role)) {
       throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
     }
-    const deleted = await this.repo.deleteTimeEntry(actor.orgId, taskId, entryId);
+    const deleted = await this.repo.deleteTimeEntry(actor.orgId, taskId, entryId, {
+      orgId: actor.orgId,
+      actorUserId: actor.userId,
+      action: AuditAction.TIME_ENTRY_DELETED,
+      resourceType: "time_entry",
+      resourceId: entryId,
+      taskId,
+      metadata: { timeEntryId: entryId, durationSeconds: existing.durationSeconds },
+    });
     if (!deleted) {
       throw new AppError(ErrorCode.TIME_ENTRY_NOT_FOUND, "Time entry not found", 404);
     }

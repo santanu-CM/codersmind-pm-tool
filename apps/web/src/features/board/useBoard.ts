@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { ApiError } from "../../lib/api";
 import {
   createTask,
+  deleteTask,
   getBoard,
   listOrgMembers,
   moveTask,
@@ -41,6 +42,20 @@ export function createErrorMessage(
     return tc(`errors.${error.code}`, { defaultValue: t("errors.createFailed") });
   }
   return t("errors.createFailed");
+}
+
+export function deleteErrorMessage(
+  t: TFunction<"board">,
+  tc: TFunction<"common">,
+  error: unknown,
+): string {
+  if (error instanceof ApiError) {
+    if (error.code === "AUTH_FORBIDDEN") {
+      return t("errors.deleteForbidden");
+    }
+    return tc(`errors.${error.code}`, { defaultValue: t("errors.deleteFailed") });
+  }
+  return t("errors.deleteFailed");
 }
 
 export function useBoard(accessToken: string | null, orgId: string | null, projectId: string | null) {
@@ -97,5 +112,14 @@ export function useBoard(accessToken: string | null, orgId: string | null, proje
     },
   });
 
-  return { boardQuery, membersQuery, moveMutation, createMutation };
+  const deleteMutation = useMutation({
+    mutationFn: (taskId: string) => deleteTask(accessToken!, orgId!, projectId!, taskId),
+    onSuccess: () => {
+      if (orgId && projectId) {
+        void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
+      }
+    },
+  });
+
+  return { boardQuery, membersQuery, moveMutation, createMutation, deleteMutation };
 }

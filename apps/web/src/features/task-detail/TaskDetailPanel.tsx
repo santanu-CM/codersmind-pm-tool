@@ -1,5 +1,5 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../lib/api";
 import { createTask, type BoardData, type BoardTask, type OrgMember, type TaskPriority } from "../board/api";
@@ -10,6 +10,7 @@ import {
   completeUpload,
   createComment,
   createManualEntry,
+  deleteAttachment,
   deleteComment,
   downloadAttachment,
   getOrgTimer,
@@ -17,6 +18,7 @@ import {
   initiateUpload,
   listAttachments,
   listComments,
+  listTaskHistory,
   listTimeEntries,
   patchComment,
   patchTask,
@@ -27,7 +29,8 @@ import {
 } from "./api";
 import { AttachmentsSection } from "./AttachmentsSection";
 import { CommentsSection } from "./CommentsSection";
-import { MAX_ATTACHMENT_BYTES, declaredContentType } from "./files";
+import { HistorySection } from "./HistorySection";
+import { MAX_ATTACHMENT_BYTES, declaredContentType, formatDuration } from "./files";
 import {
   canMutateTask,
   canWriteAttachments,
@@ -36,10 +39,13 @@ import {
 } from "./permissions";
 import { SubtaskList } from "./SubtaskList";
 import { TaskFields } from "./TaskFields";
-import { TimeSection, useElapsedSeconds } from "./TimeSection";
+import { TimeSection, totalLoggedSeconds, useElapsedSeconds } from "./TimeSection";
 
 function commentsKey(orgId: string, projectId: string, taskId: string) {
   return ["comments", orgId, projectId, taskId] as const;
+}
+function historyKey(orgId: string, projectId: string, taskId: string) {
+  return ["task-history", orgId, projectId, taskId] as const;
 }
 function attachmentsKey(orgId: string, projectId: string, taskId: string) {
   return ["attachments", orgId, projectId, taskId] as const;
@@ -74,8 +80,10 @@ export function TaskDetailPanel({
   timeZone,
   members,
   board,
+  stackParentTitle,
   onClose,
-  onOpenTask,
+  onOpenSubtask,
+  onBackToParent,
 }: {
   accessToken: string;
   orgId: string;
@@ -86,14 +94,16 @@ export function TaskDetailPanel({
   timeZone: string;
   members: OrgMember[];
   board: BoardData | undefined;
+  stackParentTitle?: string;
   onClose: () => void;
-  onOpenTask: (taskId: string) => void;
+  onOpenSubtask: (taskId: string) => void;
+  onBackToParent: () => void;
 }) {
   const { t } = useTranslation("task");
   const { t: tc } = useTranslation("common");
-  const panelRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [activityTab, setActivityTab] = useState<"comments" | "history">("comments");
   const queryClient = useQueryClient();
-  useDismiss(true, onClose, panelRef);
 
   const cached = findTaskOnBoard(board, taskId);
   const taskQuery = useQuery({
@@ -103,10 +113,21 @@ export function TaskDetailPanel({
   });
   const task = taskQuery.data ?? cached;
 
+  useDismiss(true, onClose, panelRef);
+
+  useEffect(() => {
+    setActivityTab("comments");
+  }, [taskId]);
+
   const commentsQuery = useQuery({
     queryKey: commentsKey(orgId, projectId, taskId),
     queryFn: () => listComments(accessToken, orgId, projectId, taskId),
     enabled: Boolean(task),
+  });
+  const historyQuery = useQuery({
+    queryKey: historyKey(orgId, projectId, taskId),
+    queryFn: () => listTaskHistory(accessToken, orgId, projectId, taskId),
+    enabled: Boolean(task && activityTab === "history"),
   });
   const attachmentsQuery = useQuery({
     queryKey: attachmentsKey(orgId, projectId, taskId),
@@ -147,6 +168,7 @@ export function TaskDetailPanel({
       current ? mergeMovedTask(current, updated) : current,
     );
     queryClient.setQueryData(["task", orgId, projectId, updated.id], updated);
+    void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
   };
 
   const patchMutation = useMutation({
@@ -155,6 +177,7 @@ export function TaskDetailPanel({
       description?: string;
       assigneeUserId?: string | null;
       dueDate?: string | null;
+      startDate?: string | null;
       priority?: TaskPriority;
       labelIds?: string[];
     }) => patchTask(accessToken, orgId, projectId, taskId, body),
@@ -170,6 +193,7 @@ export function TaskDetailPanel({
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
+      void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
     },
   });
 
@@ -179,19 +203,28 @@ export function TaskDetailPanel({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
     },
   });
   const commentPatch = useMutation({
-    mutationFn: (input: { commentId: string; body: string }) =>
-      patchComment(accessToken, orgId, projectId, taskId, input.commentId, input.body),
+    mutationFn: (input: { commentId: string; body: string; attachmentIds?: string[] }) =>
+      patchComment(accessToken, orgId, projectId, taskId, input.commentId, {
+        body: input.body,
+        attachmentIds: input.attachmentIds,
+      }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
     },
   });
   const commentDelete = useMutation({
     mutationFn: (commentId: string) => deleteComment(accessToken, orgId, projectId, taskId, commentId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
     },
   });
 
@@ -218,9 +251,18 @@ export function TaskDetailPanel({
       });
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
     },
   });
+
+  const uploadForFiles = async (file: File) => {
+    const attachment = await uploadMutation.mutateAsync(file);
+    void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
+    return attachment;
+  };
+
+  /** Comment drafts stay commentId-null until linked — skip Files list refresh. */
+  const uploadForComment = async (file: File) => uploadMutation.mutateAsync(file);
 
   const downloadMutation = useMutation({
     mutationFn: async (attachment: TaskAttachment) => {
@@ -228,6 +270,24 @@ export function TaskDetailPanel({
       window.open(data.downloadUrl, "_blank", "noopener,noreferrer");
     },
   });
+
+  const deleteAttachmentMutation = useMutation({
+    mutationFn: (attachmentId: string) =>
+      deleteAttachment(accessToken, orgId, projectId, taskId, attachmentId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
+    },
+  });
+
+  const previewAttachmentUrl = useCallback(
+    async (attachment: TaskAttachment) => {
+      const data = await downloadAttachment(accessToken, orgId, projectId, taskId, attachment.id);
+      return data.downloadUrl;
+    },
+    [accessToken, orgId, projectId, taskId],
+  );
 
   const startMutation = useMutation({
     mutationFn: () => startTimer(accessToken, orgId, projectId, taskId),
@@ -241,6 +301,8 @@ export function TaskDetailPanel({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: timerKey(orgId) });
       void queryClient.invalidateQueries({ queryKey: timeEntriesKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
     },
   });
   const manualMutation = useMutation({
@@ -248,6 +310,8 @@ export function TaskDetailPanel({
       createManualEntry(accessToken, orgId, projectId, taskId, input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: timeEntriesKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
     },
   });
 
@@ -269,39 +333,88 @@ export function TaskDetailPanel({
   };
 
   const missing = taskQuery.isError && !cached && !task;
+  const loggedSeconds = totalLoggedSeconds(timeQuery.data ?? [], runningOnThis ? elapsed : 0);
+
+  const filesSection =
+    task && !missing ? (
+      <AttachmentsSection
+        attachments={attachmentsQuery.data ?? []}
+        canWrite={writeAttachments}
+        pending={uploadMutation.isPending || deleteAttachmentMutation.isPending}
+        error={
+          uploadMutation.isError
+            ? sectionError(uploadMutation.error, t("errors.uploadFailed"))
+            : downloadMutation.isError
+              ? sectionError(downloadMutation.error, t("errors.downloadFailed"))
+              : deleteAttachmentMutation.isError
+                ? sectionError(deleteAttachmentMutation.error, t("errors.deleteFailed"))
+                : attachmentsQuery.isError
+                  ? sectionError(attachmentsQuery.error, t("errors.downloadFailed"))
+                  : undefined
+        }
+        onUpload={async (file) => {
+          await uploadForFiles(file);
+        }}
+        onDownload={async (attachment) => {
+          await downloadMutation.mutateAsync(attachment);
+        }}
+        onDelete={async (attachment) => {
+          await deleteAttachmentMutation.mutateAsync(attachment.id);
+        }}
+        onPreviewUrl={previewAttachmentUrl}
+      />
+    ) : null;
 
   return (
-    <div className="fixed inset-0 z-40">
-      <button type="button" className="absolute inset-0 bg-neutral-900/20" aria-label={t("close")} onClick={onClose} />
-      <aside
+    <div className="fixed inset-0 z-40 flex items-stretch justify-stretch p-0 sm:items-center sm:justify-center sm:p-4">
+      <button
+        type="button"
+        className="absolute inset-0 bg-neutral-900/20"
+        aria-label={t("close")}
+        onClick={onClose}
+      />
+      <div
         ref={panelRef}
-        className="absolute inset-y-0 right-0 flex w-full max-w-[40rem] flex-col border-l border-neutral-200 bg-white"
+        className="relative z-10 flex h-full w-full flex-col border-0 border-neutral-200 bg-white sm:h-[min(90vh,52rem)] sm:w-[min(96vw,72rem)] sm:border"
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-detail-title"
       >
-        <header className="flex items-center justify-between border-b border-neutral-200 px-4 py-3">
-          <h2 id="task-detail-title" className="text-label font-medium text-neutral-500">
-            {task ? `#${task.number}` : t("loading")}
-          </h2>
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-neutral-200 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            {stackParentTitle ? (
+              <button
+                type="button"
+                onClick={onBackToParent}
+                className="mb-1 block max-w-full truncate text-left text-caption font-medium text-brand-500 hover:text-brand-600"
+              >
+                {t("backToParent", { title: stackParentTitle })}
+              </button>
+            ) : null}
+            <h2 id="task-detail-title" className="pt-0.5 text-label font-medium text-neutral-500">
+              {task ? `#${task.number}` : t("loading")}
+            </h2>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-caption font-medium text-neutral-700 hover:text-neutral-900"
+            className="shrink-0 text-caption font-medium text-neutral-700 hover:text-neutral-900"
           >
             {t("close")}
           </button>
         </header>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
-          {missing ? (
-            <div>
-              <h3 className="text-heading font-semibold text-neutral-900">{t("notFoundTitle")}</h3>
-              <p className="mt-2 text-body text-neutral-700">{t("notFoundBody")}</p>
-            </div>
-          ) : !task ? (
+        {missing ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            <h3 className="text-heading font-semibold text-neutral-900">{t("notFoundTitle")}</h3>
+            <p className="mt-2 text-body text-neutral-700">{t("notFoundBody")}</p>
+          </div>
+        ) : !task ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
             <p className="text-body text-neutral-700">{t("loading")}</p>
-          ) : (
-            <>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 lg:w-[58%] lg:flex-none">
               <TaskFields
                 task={task}
                 members={members}
@@ -310,85 +423,14 @@ export function TaskDetailPanel({
                 canWrite={writeTasks}
                 pending={patchMutation.isPending}
                 error={patchMutation.isError ? sectionError(patchMutation.error, t("errors.saveFailed")) : undefined}
+                loggedTime={t("loggedTime", { duration: formatDuration(loggedSeconds) })}
+                afterDescription={filesSection}
                 onPatch={async (body) => {
                   await patchMutation.mutateAsync(body);
                 }}
               />
-              <SubtaskList
-                subtasks={subtasks}
-                canWrite={writeTasks}
-                nestedBlocked={Boolean(task.parentTaskId)}
-                pending={subtaskMutation.isPending}
-                error={
-                  subtaskMutation.isError ? sectionError(subtaskMutation.error, t("errors.saveFailed")) : undefined
-                }
-                onOpen={onOpenTask}
-                onCreate={async (title) => {
-                  await subtaskMutation.mutateAsync(title);
-                }}
-              />
-              <CommentsSection
-                comments={commentsQuery.data ?? []}
-                members={members}
-                userId={userId}
-                role={role}
-                timeZone={timeZone}
-                canWrite={writeComments}
-                pending={
-                  commentCreate.isPending ||
-                  commentPatch.isPending ||
-                  commentDelete.isPending ||
-                  uploadMutation.isPending
-                }
-                error={
-                  commentCreate.isError || commentPatch.isError || commentDelete.isError
-                    ? sectionError(
-                        commentCreate.error ?? commentPatch.error ?? commentDelete.error,
-                        t("errors.commentFailed"),
-                      )
-                    : commentsQuery.isError
-                      ? sectionError(commentsQuery.error, t("errors.commentFailed"))
-                      : undefined
-                }
-                onCreate={async (body, attachmentIds) => {
-                  await commentCreate.mutateAsync({ body, attachmentIds });
-                }}
-                onPatch={async (commentId, body) => {
-                  await commentPatch.mutateAsync({ commentId, body });
-                }}
-                onDelete={async (commentId) => {
-                  await commentDelete.mutateAsync(commentId);
-                }}
-                onUploadFile={async (file) => uploadMutation.mutateAsync(file)}
-                onPreviewUrl={async (attachment) => {
-                  const data = await downloadAttachment(accessToken, orgId, projectId, taskId, attachment.id);
-                  return data.downloadUrl;
-                }}
-                onOpenAttachment={async (attachment) => {
-                  await downloadMutation.mutateAsync(attachment);
-                }}
-              />
-              <AttachmentsSection
-                attachments={attachmentsQuery.data ?? []}
-                canWrite={writeAttachments}
-                pending={uploadMutation.isPending}
-                error={
-                  uploadMutation.isError
-                    ? sectionError(uploadMutation.error, t("errors.uploadFailed"))
-                    : downloadMutation.isError
-                      ? sectionError(downloadMutation.error, t("errors.downloadFailed"))
-                      : attachmentsQuery.isError
-                        ? sectionError(attachmentsQuery.error, t("errors.downloadFailed"))
-                        : undefined
-                }
-                onUpload={async (file) => {
-                  await uploadMutation.mutateAsync(file);
-                }}
-                onDownload={async (attachment) => {
-                  await downloadMutation.mutateAsync(attachment);
-                }}
-              />
               <TimeSection
+                hideTitle
                 entries={timeQuery.data ?? []}
                 members={members}
                 timeZone={timeZone}
@@ -421,10 +463,110 @@ export function TaskDetailPanel({
                   await manualMutation.mutateAsync({ startedAt, endedAt, billable });
                 }}
               />
-            </>
-          )}
-        </div>
-      </aside>
+              <SubtaskList
+                subtasks={subtasks}
+                canWrite={writeTasks}
+                nestedBlocked={Boolean(task.parentTaskId)}
+                pending={subtaskMutation.isPending}
+                error={
+                  subtaskMutation.isError ? sectionError(subtaskMutation.error, t("errors.saveFailed")) : undefined
+                }
+                onOpen={onOpenSubtask}
+                onCreate={async (title) => {
+                  await subtaskMutation.mutateAsync(title);
+                }}
+              />
+            </div>
+            <section className="flex min-h-64 flex-1 flex-col border-t border-neutral-200 lg:min-h-0 lg:w-[42%] lg:flex-none lg:border-t-0 lg:border-l">
+              <div className="flex shrink-0 gap-1 border-b border-neutral-200 px-4">
+                <button
+                  type="button"
+                  className={`px-3 py-1.5 text-label ${
+                    activityTab === "comments"
+                      ? "border-b-2 border-brand-500 bg-brand-50 font-medium text-brand-500"
+                      : "text-neutral-700 hover:text-neutral-900"
+                  }`}
+                  onClick={() => setActivityTab("comments")}
+                >
+                  {t("commentsTitle")}
+                </button>
+                <button
+                  type="button"
+                  className={`px-3 py-1.5 text-label ${
+                    activityTab === "history"
+                      ? "border-b-2 border-brand-500 bg-brand-50 font-medium text-brand-500"
+                      : "text-neutral-700 hover:text-neutral-900"
+                  }`}
+                  onClick={() => setActivityTab("history")}
+                >
+                  {t("historyTitle")}
+                </button>
+              </div>
+              {activityTab === "comments" ? (
+                <CommentsSection
+                  layout="pane"
+                  comments={commentsQuery.data ?? []}
+                  members={members}
+                  userId={userId}
+                  role={role}
+                  timeZone={timeZone}
+                  canWrite={writeComments}
+                  hideChrome
+                  pending={
+                    commentCreate.isPending ||
+                    commentPatch.isPending ||
+                    commentDelete.isPending ||
+                    uploadMutation.isPending ||
+                    deleteAttachmentMutation.isPending
+                  }
+                  error={
+                    commentCreate.isError || commentPatch.isError || commentDelete.isError || deleteAttachmentMutation.isError
+                      ? sectionError(
+                          commentCreate.error ??
+                            commentPatch.error ??
+                            commentDelete.error ??
+                            deleteAttachmentMutation.error,
+                          t("errors.commentFailed"),
+                        )
+                      : commentsQuery.isError
+                        ? sectionError(commentsQuery.error, t("errors.commentFailed"))
+                        : undefined
+                  }
+                  onCreate={async (body, attachmentIds) => {
+                    await commentCreate.mutateAsync({ body, attachmentIds });
+                  }}
+                  onPatch={async (commentId, body, attachmentIds) => {
+                    await commentPatch.mutateAsync({ commentId, body, attachmentIds });
+                  }}
+                  onDelete={async (commentId) => {
+                    await commentDelete.mutateAsync(commentId);
+                  }}
+                  onRemoveAttachment={async (attachment) => {
+                    await deleteAttachmentMutation.mutateAsync(attachment.id);
+                  }}
+                  onUploadFile={async (file) => uploadForComment(file)}
+                  onPreviewUrl={previewAttachmentUrl}
+                  onOpenAttachment={async (attachment) => {
+                    await downloadMutation.mutateAsync(attachment);
+                  }}
+                />
+              ) : (
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+                  <HistorySection
+                    entries={historyQuery.data ?? []}
+                    members={members}
+                    timeZone={timeZone}
+                    pending={historyQuery.isLoading}
+                    error={
+                      historyQuery.isError ? sectionError(historyQuery.error, t("errors.historyFailed")) : undefined
+                    }
+                  />
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

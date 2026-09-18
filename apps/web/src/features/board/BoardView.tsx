@@ -62,6 +62,7 @@ export function BoardView({
   onCreate,
   onMove,
   onOpenTask,
+  onDeleteTask,
 }: {
   board: BoardData;
   members: OrgMember[];
@@ -75,6 +76,7 @@ export function BoardView({
   onCreate: (taskListId: string, title: string) => Promise<void> | void;
   onMove: (move: ComputedMove) => void;
   onOpenTask: (taskId: string) => void;
+  onDeleteTask: (task: BoardTask) => void;
 }) {
   const { t } = useTranslation("board");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -100,6 +102,13 @@ export function BoardView({
     }
     return map;
   }, [board]);
+  const titlesById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const task of taskById.values()) {
+      map.set(task.id, task.title);
+    }
+    return map;
+  }, [taskById]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const openTask = (id: string) => {
     if (skipClickRef.current) {
@@ -120,6 +129,7 @@ export function BoardView({
       key={list.id}
       list={list}
       membersById={membersById}
+      titlesById={titlesById}
       timeZone={timeZone}
       canCreate={canCreate}
       canDrag={canWrite || canCreate}
@@ -129,6 +139,7 @@ export function BoardView({
       createError={createError}
       onCreate={(title) => onCreate(list.id, title)}
       onOpenTask={openTask}
+      onDeleteTask={onDeleteTask}
     />
   ));
 
@@ -209,6 +220,9 @@ export function BoardView({
               activeTask.assigneeUserId ? membersById.get(activeTask.assigneeUserId) : undefined
             }
             timeZone={timeZone}
+            parentTitle={
+              activeTask.parentTaskId ? titlesById.get(activeTask.parentTaskId) : undefined
+            }
             overlay
           />
         ) : null}

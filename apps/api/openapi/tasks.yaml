@@ -135,7 +135,12 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "200":
-          description: Lists, tasks ordered by position, labels
+          description: >
+            Lists with tasks ordered by position, plus project labels.
+            Each task includes number, startDate, dueDate, commentCount,
+            and loggedSeconds (sum of completed time_entries only; running
+            timers with null duration are excluded). Aggregates are scoped
+            to the request orgId+projectId.
   /api/v1/orgs/{orgId}/projects/{projectId}/tasks:
     get:
       summary: List tasks in the project
@@ -211,8 +216,9 @@ paths:
           description: Task
         "404":
           description: TASK_NOT_FOUND
-    patch:
-      summary: Edit a task (admin, manager, or member)
+  /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/history:
+    get:
+      summary: Task history from audit_logs (hybrid metadata; no description or comment bodies)
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -227,6 +233,43 @@ paths:
           name: taskId
           required: true
           schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Newest-first history; support_access rows are omitted (task_id null)
+        "404":
+          description: TASK_NOT_FOUND or PROJECT_NOT_FOUND
+    patch:
+      summary: Edit a task (admin, manager, member, or owning client)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: projectId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: taskId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string }
+                assigneeUserId: { type: string, format: uuid, nullable: true }
+                dueDate: { type: string, description: YYYY-MM-DD calendar date }
+                startDate: { type: string, description: YYYY-MM-DD calendar date }
+                priority: { type: string, enum: [none, low, medium, high, urgent] }
+                labelIds:
+                  type: array
+                  items: { type: string, format: uuid }
       responses:
         "200":
           description: Updated

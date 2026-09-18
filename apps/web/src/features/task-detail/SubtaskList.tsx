@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { BoardTask } from "../board/api";
 
@@ -20,22 +20,31 @@ export function SubtaskList({
   onCreate: (title: string) => Promise<void>;
 }) {
   const { t } = useTranslation("task");
-  const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const busy = pending || submitting;
+  const showQuickAdd = canWrite && !nestedBlocked;
+
+  if (nestedBlocked) {
+    return null;
+  }
 
   return (
-    <section className="section-well">
-      <h3 className="text-label font-medium text-neutral-900">{t("subtasksTitle")}</h3>
+    <section className="border border-neutral-200">
+      <h3 className="border-b border-neutral-200 bg-neutral-50 px-2 py-2 text-label font-medium text-neutral-900">
+        {t("subtasksTitle")}
+      </h3>
       {subtasks.length === 0 ? (
-        <p className="mt-2 text-caption text-neutral-500">{t("subtasksEmpty")}</p>
+        <p className="px-2 py-2 text-caption text-neutral-500">{t("subtasksEmpty")}</p>
       ) : (
-        <ul className="mt-2 space-y-1">
+        <ul>
           {subtasks.map((task) => (
-            <li key={task.id}>
+            <li key={task.id} className="border-b border-neutral-200 last:border-b-0">
               <button
                 type="button"
                 onClick={() => onOpen(task.id)}
-                className="w-full border border-neutral-200 bg-white px-2 py-1.5 text-left text-body text-neutral-900 hover:border-brand-400"
+                className="w-full px-2 py-1.5 text-left text-body text-neutral-900 hover:bg-neutral-50"
               >
                 {task.title}
               </button>
@@ -43,60 +52,43 @@ export function SubtaskList({
           ))}
         </ul>
       )}
-      {canWrite && !nestedBlocked ? (
-        open ? (
-          <form
-            className="mt-2 space-y-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const next = title.trim();
-              if (!next || pending) {
-                return;
-              }
-              void onCreate(next)
-                .then(() => {
-                  setTitle("");
-                  setOpen(false);
-                })
-                .catch(() => undefined);
-            }}
-          >
-            <input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder={t("addSubtaskPlaceholder")}
-              className="field w-full"
-            />
-            {error ? <p className="text-caption text-danger">{error}</p> : null}
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                disabled={pending || !title.trim()}
-                className="btn-primary px-2.5 py-1 text-caption"
-              >
-                {t("addSubtaskSubmit")}
-              </button>
-              <button
-                type="button"
-                className="btn-quiet px-2.5 py-1 text-caption"
-                onClick={() => {
-                  setOpen(false);
-                  setTitle("");
-                }}
-              >
-                {t("addSubtaskCancel")}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <button
-            type="button"
-            className="mt-2 text-caption font-medium text-brand-500 hover:text-brand-600"
-            onClick={() => setOpen(true)}
-          >
-            {t("addSubtask")}
-          </button>
-        )
+      {showQuickAdd ? (
+        <form
+          className="border-t border-neutral-200"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const next = title.trim();
+            if (!next || busy) {
+              return;
+            }
+            setSubmitting(true);
+            void onCreate(next)
+              .then(() => {
+                setTitle("");
+                requestAnimationFrame(() => {
+                  inputRef.current?.focus();
+                });
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                setSubmitting(false);
+              });
+          }}
+        >
+          <input
+            ref={inputRef}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder={t("addSubtaskPlaceholder")}
+            aria-busy={busy}
+            className="field w-full border-0"
+          />
+          {error ? (
+            <p className="px-2 pb-2 text-caption text-danger" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </form>
       ) : null}
     </section>
   );

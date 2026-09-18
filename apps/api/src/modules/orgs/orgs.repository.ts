@@ -1,4 +1,5 @@
 import type { InviteStatus, OrgRole, PrismaClient } from "@prisma/client";
+import { writeAuditLog, type AuditWriteInput } from "../../lib/audit.js";
 
 export type OrgRecord = {
   id: string;
@@ -61,13 +62,7 @@ export type OrgRepository = {
     expiresAt: Date;
     invitedByUserId: string;
   }) => Promise<InviteRecord>;
-  writeAuditLog: (input: {
-    orgId: string | null;
-    actorUserId: string | null;
-    action: string;
-    resourceType: string;
-    resourceId: string | null;
-  }) => Promise<void>;
+  writeAuditLog: (input: AuditWriteInput) => Promise<void>;
   acceptInvite: (input: {
     inviteId: string;
     orgId: string;
@@ -225,15 +220,7 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
     },
 
     async writeAuditLog(input) {
-      await prisma.auditLog.create({
-        data: {
-          orgId: input.orgId,
-          actorUserId: input.actorUserId,
-          action: input.action,
-          resourceType: input.resourceType,
-          resourceId: input.resourceId,
-        },
-      });
+      await writeAuditLog(prisma, input);
     },
   };
 }

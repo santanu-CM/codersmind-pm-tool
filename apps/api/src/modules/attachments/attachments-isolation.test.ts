@@ -124,13 +124,18 @@ class Store implements AuthRepository, OrgRepository, AttachmentsRepository {
     return this.tasks.find((row) => row.id === taskId && row.orgId === orgId && row.projectId === projectId) ?? null;
   }
   async listAttachments(orgId: string, taskId: string) {
-    return this.attachments.filter((row) => row.orgId === orgId && row.taskId === taskId);
+    return this.attachments.filter(
+      (row) => row.orgId === orgId && row.taskId === taskId && row.commentId === null,
+    );
   }
   async findAttachment(orgId: string, taskId: string, attachmentId: string) {
     return (
       this.attachments.find((row) => row.id === attachmentId && row.orgId === orgId && row.taskId === taskId) ??
       null
     );
+  }
+  async findCommentAuthor() {
+    return null;
   }
   async createAttachment(): Promise<never> {
     throw new Error("unused");

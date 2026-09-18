@@ -5,7 +5,10 @@ info:
 paths:
   /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/attachments:
     get:
-      summary: List attachments on a task (metadata only; no r2Key or download URL)
+      summary: List Files-section attachments (comment_id IS NULL only; no r2Key or download URL)
+      description: >
+        Returns direct task uploads only. Comment-linked attachments are omitted —
+        they appear on GET comments instead.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -121,7 +124,12 @@ paths:
           description: ATTACHMENT_NOT_FOUND
   /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/attachments/{attachmentId}:
     delete:
-      summary: Delete DB row and object (admin, manager, member)
+      summary: Delete attachment (member+ any; client only own comment attachments)
+      description: >
+        admin|manager|member may delete any task attachment (Files section).
+        client may delete only attachments linked to a comment they authored
+        (same rule as comment edit/delete). Files-section rows (commentId null)
+        stay forbidden for clients.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path

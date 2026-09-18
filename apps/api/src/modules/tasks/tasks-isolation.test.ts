@@ -22,6 +22,7 @@ import type {
   UpdateTaskInput,
 } from "./tasks.repository.js";
 import { compactMove } from "./tasks.order.js";
+import { createMemoryAudits, type AuditWriteInput } from "../../lib/audit.js";
 
 const ORG_A = "00000000-0000-4000-8000-000000000011";
 const ORG_B = "00000000-0000-4000-8000-000000000012";
@@ -49,6 +50,7 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
   tasks: TaskRecord[] = [];
   labels: LabelRecord[] = [];
   seq = 80;
+  audits = createMemoryAudits();
 
   async findUserByEmail(email: string) {
     return this.users.find((user) => user.email.toLowerCase() === email.toLowerCase()) ?? null;
@@ -98,7 +100,12 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
   async createInvite(): Promise<never> {
     throw new Error("unused");
   }
-  async writeAuditLog(): Promise<void> {}
+  async writeAuditLog(input: AuditWriteInput) {
+    await this.audits.write(input);
+  }
+  async listTaskHistory(orgId: string, taskId: string) {
+    return this.audits.listTask(orgId, taskId);
+  }
   async acceptInvite(): Promise<never> {
     throw new Error("unused");
   }
@@ -225,6 +232,9 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
       labels: [],
     };
     this.tasks.push(row);
+    if (input.audit) {
+      await this.audits.write({ ...input.audit, orgId: input.orgId, resourceId: row.id, taskId: row.id });
+    }
     return row;
   }
   async updateTask(input: UpdateTaskInput) {
@@ -235,14 +245,29 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     if (input.title !== undefined) {
       row.title = input.title;
     }
+    if (input.startDate !== undefined) {
+      row.startDate = input.startDate;
+    }
+    if (input.audit) {
+      await this.audits.write(input.audit);
+    }
     return row;
   }
-  async softDeleteTask(orgId: string, projectId: string, taskId: string, deletedAt: Date) {
+  async softDeleteTask(
+    orgId: string,
+    projectId: string,
+    taskId: string,
+    deletedAt: Date,
+    audit?: AuditWriteInput,
+  ) {
     const row = await this.findTask(orgId, projectId, taskId);
     if (!row) {
       return null;
     }
     row.deletedAt = deletedAt;
+    if (audit) {
+      await this.audits.write(audit);
+    }
     return row;
   }
   async moveTask(input: MoveTaskInput) {
@@ -268,10 +293,49 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     });
     task.taskListId = dest.id;
     task.completedAt = dest.isDoneColumn ? input.now : null;
+    if (input.audit) {
+      await this.audits.write(input.audit);
+    }
     return task;
   }
   async listLabels() {
     return this.labels;
+  }
+  commentCounts = new Map<string, number>();
+  loggedSeconds = new Map<string, number>();
+  async countCommentsByTask(orgId: string, projectId: string) {
+    const out = new Map<string, number>();
+    for (const task of this.tasks) {
+      if (task.orgId !== orgId || task.projectId !== projectId || task.deletedAt) {
+        continue;
+      }
+      out.set(task.id, this.commentCounts.get(task.id) ?? 0);
+    }
+    return out;
+  }
+  async sumLoggedSecondsByTask(orgId: string, projectId: string) {
+    const out = new Map<string, number>();
+    for (const task of this.tasks) {
+      if (task.orgId !== orgId || task.projectId !== projectId || task.deletedAt) {
+        continue;
+      }
+      out.set(task.id, this.loggedSeconds.get(task.id) ?? 0);
+    }
+    return out;
+  }
+  async countCommentsForTask(orgId: string, projectId: string, taskId: string) {
+    const task = await this.findTask(orgId, projectId, taskId);
+    if (!task) {
+      return 0;
+    }
+    return this.commentCounts.get(taskId) ?? 0;
+  }
+  async sumLoggedSecondsForTask(orgId: string, projectId: string, taskId: string) {
+    const task = await this.findTask(orgId, projectId, taskId);
+    if (!task) {
+      return 0;
+    }
+    return this.loggedSeconds.get(taskId) ?? 0;
   }
   async createLabel(input: { orgId: string; projectId: string; name: string; color: string }) {
     const row: LabelRecord = { id: `00000000-0000-4000-8000-0000000000${this.seq++}`, ...input };
@@ -378,6 +442,7 @@ async function createHarness() {
     });
   return {
     app,
+    store,
     tokenA: await token(adminA),
     tokenMember: await token(memberA),
     tokenClient: await token(clientA),
@@ -475,6 +540,30 @@ describe("task tenant isolation", () => {
     expect(patch.statusCode).toBe(403);
     expect([ErrorCode.ORG_ACCESS_DENIED, ErrorCode.ORG_ID_MISMATCH]).toContain(errorCode(patch.json()));
     expect(JSON.stringify(patch.json())).not.toContain("Globex");
+  });
+
+  it("scopes board commentCount and loggedSeconds to the request org/project", async () => {
+    harness = await createHarness();
+    harness.store.commentCounts.set(TASK_A, 2);
+    harness.store.loggedSeconds.set(TASK_A, 120);
+    harness.store.commentCounts.set(TASK_B, 50);
+    harness.store.loggedSeconds.set(TASK_B, 9999);
+
+    const board = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/board`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(board.statusCode).toBe(200);
+    const body = board.json() as {
+      data: { lists: { tasks: { id: string; commentCount: number; loggedSeconds: number }[] }[] };
+    };
+    const tasks = body.data.lists.flatMap((list) => list.tasks);
+    const acme = tasks.find((row) => row.id === TASK_A);
+    expect(acme?.commentCount).toBe(2);
+    expect(acme?.loggedSeconds).toBe(120);
+    expect(tasks.some((row) => row.id === TASK_B)).toBe(false);
+    expect(JSON.stringify(body)).not.toContain("Globex");
   });
 
   it("returns 404 when Org A patches Org B's task id under Acme context", async () => {
@@ -643,5 +732,94 @@ describe("task tenant isolation", () => {
       LIST_A_DONE,
     );
     expect((moved.json() as { data: { completedAt: string | null } }).data.completedAt).toBe(NOW.toISOString());
+  });
+
+  it("lets a client read task history and hides Globex rows and support-access", async () => {
+    harness = await createHarness();
+    const created = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { title: "Client history", taskListId: LIST_A, description: "<p>Private</p>" },
+    });
+    expect(created.statusCode).toBe(201);
+    const taskId = (created.json() as { data: { id: string } }).data.id;
+
+    await harness.store.writeAuditLog({
+      orgId: ORG_A,
+      actorUserId: ADMIN_A,
+      action: "support_access.org_viewed",
+      resourceType: "organization",
+      resourceId: ORG_A,
+      taskId: null,
+    });
+    await harness.store.writeAuditLog({
+      orgId: ORG_B,
+      actorUserId: ADMIN_B,
+      action: "task.created",
+      resourceType: "task",
+      resourceId: taskId,
+      taskId,
+      metadata: { title: "Globex leak" },
+    });
+
+    const history = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${taskId}/history`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "x-org-id": ORG_A },
+    });
+    expect(history.statusCode).toBe(200);
+    const rows = (history.json() as { data: { history: { action: string; metadata: Record<string, unknown> }[] } })
+      .data.history;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].action).toBe("task.created");
+    expect(JSON.stringify(rows)).not.toContain("Private");
+    expect(JSON.stringify(rows)).not.toContain("Globex");
+    expect(JSON.stringify(rows)).not.toContain("support_access");
+  });
+
+  it("returns 404 when Globex guesses an Acme task history id", async () => {
+    harness = await createHarness();
+    const res = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/tasks/${TASK_A}/history`,
+      headers: { authorization: `Bearer ${harness.tokenB}`, "x-org-id": ORG_B },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(errorCode(res.json())).toBe(ErrorCode.TASK_NOT_FOUND);
+    expect(JSON.stringify(res.json())).not.toContain("Acme");
+  });
+
+  it("returns 404 when a member reads history on a project they are not on", async () => {
+    harness = await createHarness();
+    harness.store.tasks.push({
+      id: "00000000-0000-4000-8000-000000000049",
+      orgId: ORG_A,
+      projectId: PROJECT_A2,
+      taskListId: LIST_A,
+      parentTaskId: null,
+      number: 9,
+      title: "Hidden",
+      description: "",
+      priority: "none",
+      position: 0,
+      assigneeUserId: null,
+      createdByUserId: null,
+      dueDate: null,
+      startDate: null,
+      endDate: null,
+      completedAt: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: null,
+      labels: [],
+    });
+    const res = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A2}/tasks/00000000-0000-4000-8000-000000000049/history`,
+      headers: { authorization: `Bearer ${harness.tokenMember}`, "x-org-id": ORG_A },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(errorCode(res.json())).toBe(ErrorCode.PROJECT_NOT_FOUND);
   });
 });

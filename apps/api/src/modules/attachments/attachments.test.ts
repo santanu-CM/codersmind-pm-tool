@@ -16,6 +16,7 @@ import type {
   TaskRef,
 } from "./attachments.repository.js";
 import { AttachmentsService } from "./attachments.service.js";
+import { AuditAction, createMemoryAudits, type AuditWriteInput } from "../../lib/audit.js";
 
 const ORG = "00000000-0000-4000-8000-000000000011";
 const PROJECT = "00000000-0000-4000-8000-000000000021";
@@ -70,6 +71,8 @@ class FakeRepo implements AttachmentsRepository {
   ];
   tasks: TaskRef[] = [{ id: TASK, orgId: ORG, projectId: PROJECT }];
   attachments: AttachmentRecord[] = [];
+  comments: { id: string; orgId: string; taskId: string; authorId: string }[] = [];
+  audits = createMemoryAudits();
 
   async findProject(orgId: string, projectId: string) {
     return this.projects.find((row) => row.id === projectId && row.orgId === orgId) ?? null;
@@ -84,11 +87,19 @@ class FakeRepo implements AttachmentsRepository {
     return this.tasks.find((row) => row.id === taskId && row.orgId === orgId && row.projectId === projectId) ?? null;
   }
   async listAttachments(orgId: string, taskId: string) {
-    return this.attachments.filter((row) => row.orgId === orgId && row.taskId === taskId);
+    return this.attachments.filter(
+      (row) => row.orgId === orgId && row.taskId === taskId && row.commentId === null,
+    );
   }
   async findAttachment(orgId: string, taskId: string, attachmentId: string) {
     return (
       this.attachments.find((row) => row.id === attachmentId && row.orgId === orgId && row.taskId === taskId) ?? null
+    );
+  }
+  async findCommentAuthor(orgId: string, taskId: string, commentId: string) {
+    return (
+      this.comments.find((row) => row.id === commentId && row.orgId === orgId && row.taskId === taskId)?.authorId ??
+      null
     );
   }
   async createAttachment(input: {
@@ -101,9 +112,11 @@ class FakeRepo implements AttachmentsRepository {
     originalFilename: string;
     contentType: string;
     byteSize: number;
+    audit?: AuditWriteInput;
   }) {
+    const { audit, ...data } = input;
     const row: AttachmentRecord = {
-      ...input,
+      ...data,
       commentId: null,
       version: 1,
       approvalStatus: "pending" as ProofApprovalStatus,
@@ -111,9 +124,12 @@ class FakeRepo implements AttachmentsRepository {
       updatedAt: NOW,
     };
     this.attachments.push(row);
+    if (audit) {
+      await this.audits.write(audit);
+    }
     return row;
   }
-  async deleteAttachment(orgId: string, taskId: string, attachmentId: string) {
+  async deleteAttachment(orgId: string, taskId: string, attachmentId: string, audit?: AuditWriteInput) {
     const index = this.attachments.findIndex(
       (row) => row.id === attachmentId && row.orgId === orgId && row.taskId === taskId,
     );
@@ -121,7 +137,13 @@ class FakeRepo implements AttachmentsRepository {
       return false;
     }
     this.attachments.splice(index, 1);
+    if (audit) {
+      await this.audits.write(audit);
+    }
     return true;
+  }
+  async writeAuditLog(input: AuditWriteInput) {
+    await this.audits.write(input);
   }
 }
 
@@ -177,7 +199,7 @@ describe("AttachmentsService", () => {
     expect(started.expiresAt).toBe("2026-09-16T12:15:00.000Z");
   });
 
-  it("lets a client initiate an upload and still forbids delete", async () => {
+  it("lets a client initiate an upload and still forbids Files-section delete", async () => {
     const { service } = svc();
     const started = await service.initiateUpload(client, TASK, {
       filename: "shot.png",
@@ -186,6 +208,75 @@ describe("AttachmentsService", () => {
     });
     expect(started.attachmentId).toBe(ATTACHMENT);
     expect(started.uploadUrl).toContain("sig=put");
+  });
+
+  it("lets a client delete their own comment attachment but not a Files-section row", async () => {
+    const { service, store, repo } = svc();
+    const commentId = "00000000-0000-4000-8000-000000000071";
+    const key = buildAttachmentKey({
+      orgId: ORG,
+      projectId: PROJECT,
+      taskId: TASK,
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+    });
+    store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+    await service.completeUpload(client, TASK, {
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+      contentType: "image/png",
+      byteSize: PNG.length,
+    });
+    const row = repo.attachments[0]!;
+    row.commentId = commentId;
+    repo.comments.push({ id: commentId, orgId: ORG, taskId: TASK, authorId: CLIENT });
+
+    await expect(service.deleteAttachment(client, TASK, ATTACHMENT)).resolves.toEqual({ id: ATTACHMENT });
+    expect(repo.attachments).toHaveLength(0);
+
+    store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+    const filesOnly = await service.completeUpload(admin, TASK, {
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+      contentType: "image/png",
+      byteSize: PNG.length,
+    });
+    expect(filesOnly.commentId).toBeNull();
+    await expect(service.deleteAttachment(client, TASK, ATTACHMENT)).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+  });
+
+  it("omits comment-linked attachments from the Files list", async () => {
+    const { service, store, repo } = svc();
+    const chipId = "00000000-0000-4000-8000-000000000092";
+    const commentId = "00000000-0000-4000-8000-000000000071";
+    for (const [id, name] of [
+      [ATTACHMENT, "files.png"],
+      [chipId, "chip.png"],
+    ] as const) {
+      const key = buildAttachmentKey({
+        orgId: ORG,
+        projectId: PROJECT,
+        taskId: TASK,
+        attachmentId: id,
+        filename: name,
+      });
+      store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+      await service.completeUpload(admin, TASK, {
+        attachmentId: id,
+        filename: name,
+        contentType: "image/png",
+        byteSize: PNG.length,
+      });
+    }
+    const chip = repo.attachments.find((row) => row.id === chipId)!;
+    chip.commentId = commentId;
+    repo.comments.push({ id: commentId, orgId: ORG, taskId: TASK, authorId: CLIENT });
+
+    const listed = await service.listAttachments(admin, TASK);
+    expect(listed.map((row) => row.id)).toEqual([ATTACHMENT]);
+    expect(listed.every((row) => row.commentId === null)).toBe(true);
   });
 
   it("rejects complete when the object is missing", async () => {
@@ -241,6 +332,9 @@ describe("AttachmentsService", () => {
     expect(created.approvalStatus).toBe("pending");
     expect(created).not.toHaveProperty("r2Key");
     expect(JSON.stringify(created)).not.toContain("r2Key");
+    expect(repo.audits.rows[0]?.action).toBe(AuditAction.ATTACHMENT_CREATED);
+    expect(repo.audits.rows[0]?.metadata).toEqual({ attachmentId: ATTACHMENT, filename: "shot.png" });
+    expect(JSON.stringify(repo.audits.rows[0]?.metadata)).not.toContain("r2Key");
 
     const listed = await service.listAttachments(client, TASK);
     expect(listed).toHaveLength(1);
@@ -257,6 +351,31 @@ describe("AttachmentsService", () => {
     await service.deleteAttachment(admin, TASK, ATTACHMENT);
     expect(store.deleted).toEqual([key]);
     expect(repo.attachments).toHaveLength(0);
+    expect(repo.audits.rows.at(-1)?.action).toBe(AuditAction.ATTACHMENT_DELETED);
+  });
+
+  it("presigns download URLs for non-image (PDF) attachments the same as images", async () => {
+    const { service, store } = svc();
+    const pdfId = "00000000-0000-4000-8000-000000000096";
+    const pdfBytes = Buffer.from("%PDF-1.4\n% comment attachment regression\n");
+    const key = buildAttachmentKey({
+      orgId: ORG,
+      projectId: PROJECT,
+      taskId: TASK,
+      attachmentId: pdfId,
+      filename: "notes.pdf",
+    });
+    store.objects.set(key, { bytes: pdfBytes, contentType: "application/pdf" });
+    await service.completeUpload(admin, TASK, {
+      attachmentId: pdfId,
+      filename: "notes.pdf",
+      contentType: "application/pdf",
+      byteSize: pdfBytes.length,
+    });
+    const download = await service.downloadAttachment(client, TASK, pdfId);
+    expect(download.id).toBe(pdfId);
+    expect(download.downloadUrl).toContain("sig=get");
+    expect(download.downloadUrl.length).toBeGreaterThan(20);
   });
 
   it("rejects oversize and disallowed types", async () => {

@@ -166,12 +166,37 @@ class Store implements AuthRepository, OrgRepository, CommentsRepository {
     this.comments.push(row);
     return row;
   }
-  async updateComment(input: { orgId: string; taskId: string; commentId: string; body: string }) {
+  async updateComment(input: {
+    orgId: string;
+    taskId: string;
+    commentId: string;
+    body: string;
+    attachmentIds?: string[];
+    authorId: string;
+  }) {
     const row = await this.findComment(input.orgId, input.taskId, input.commentId);
     if (!row) {
       return null;
     }
     row.body = input.body;
+    const attachmentIds = [...new Set(input.attachmentIds ?? [])];
+    if (attachmentIds.length > 0) {
+      for (const id of attachmentIds) {
+        const attachment = this.attachments.find(
+          (item) =>
+            item.id === id &&
+            item.orgId === input.orgId &&
+            item.taskId === input.taskId &&
+            item.uploadedByUserId === input.authorId &&
+            item.commentId === null,
+        );
+        if (!attachment) {
+          throw new CommentAttachmentLinkError();
+        }
+        attachment.commentId = input.commentId;
+        row.attachments.push(attachment);
+      }
+    }
     return row;
   }
   async deleteComment(orgId: string, taskId: string, commentId: string) {

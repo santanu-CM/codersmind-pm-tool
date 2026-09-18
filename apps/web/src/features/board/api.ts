@@ -30,6 +30,8 @@ export type BoardTask = {
   createdAt: string;
   updatedAt: string;
   labels: BoardLabel[];
+  commentCount: number;
+  loggedSeconds: number;
 };
 
 export type BoardList = {
@@ -91,6 +93,17 @@ export function createTask(
     orgId,
     body,
   });
+}
+
+export function deleteTask(accessToken: string, orgId: string, projectId: string, taskId: string) {
+  return apiRequest<{ deleted: boolean }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/tasks/${taskId}`,
+    {
+      method: "DELETE",
+      accessToken,
+      orgId,
+    },
+  );
 }
 
 export function listOrgMembers(accessToken: string, orgId: string) {

@@ -29,9 +29,12 @@ type RequestOptions = {
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
+  const headers: Record<string, string> = {};
+  // Only set JSON content-type when a body is present — Fastify rejects
+  // Content-Type: application/json with an empty body (DELETE/GET).
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
   if (options.accessToken) {
     headers.Authorization = `Bearer ${options.accessToken}`;
   }
