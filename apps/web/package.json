@@ -14,6 +14,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@fontsource-variable/inter": "^5.2.8",
     "@hookform/resolvers": "^5.2.2",
+    "@svar-ui/react-gantt": "^2.7.3",
     "@tanstack/react-query": "^5.90.2",
     "@tiptap/extension-link": "^3.31.3",
     "@tiptap/extension-text-align": "^3.31.3",

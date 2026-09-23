@@ -5,6 +5,7 @@ import { InviteAcceptPage } from "./features/auth/InviteAcceptPage";
 import { LoginPage } from "./features/auth/LoginPage";
 import { ResetPasswordPage } from "./features/auth/ResetPasswordPage";
 import { BoardPage } from "./features/board/BoardPage";
+import { GanttPage } from "./features/gantt/GanttPage";
 import { AppShell } from "./features/shell/AppShell";
 import { HomePage } from "./features/shell/HomePage";
 import { TablePage } from "./features/table/TablePage";
@@ -23,6 +24,7 @@ export function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/projects/:projectId/board" element={<BoardPage />} />
           <Route path="/projects/:projectId/table" element={<TablePage />} />
+          <Route path="/projects/:projectId/gantt" element={<GanttPage />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

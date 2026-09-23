@@ -4,8 +4,7 @@ import { NavLink } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useProject } from "./ProjectContext";
 
-const placeholders: { key: "navGantt" | "navFiles" | "navReports"; icon: LucideIcon }[] = [
-  { key: "navGantt", icon: ChartGantt },
+const placeholders: { key: "navFiles" | "navReports"; icon: LucideIcon }[] = [
   { key: "navFiles", icon: Folder },
   { key: "navReports", icon: ChartColumn },
 ];
@@ -24,6 +23,7 @@ export function Sidebar() {
   const { current } = useProject();
   const boardTo = current ? `/projects/${current.id}/board` : undefined;
   const tableTo = current ? `/projects/${current.id}/table` : undefined;
+  const ganttTo = current ? `/projects/${current.id}/gantt` : undefined;
 
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-neutral-200 bg-white py-3">
@@ -73,6 +73,21 @@ export function Sidebar() {
           >
             <Table2 {...iconProps} />
             {t("navTable")}
+          </span>
+        )}
+        {ganttTo ? (
+          <NavLink to={ganttTo} className={navClass}>
+            <ChartGantt {...iconProps} />
+            {t("navGantt")}
+          </NavLink>
+        ) : (
+          <span
+            aria-disabled="true"
+            title={t("projectSwitcherUnavailable")}
+            className="flex cursor-not-allowed items-center gap-2 border-l-2 border-transparent px-4 py-2 text-body text-neutral-500"
+          >
+            <ChartGantt {...iconProps} />
+            {t("navGantt")}
           </span>
         )}
         {placeholders.map(({ key, icon: Icon }) => (

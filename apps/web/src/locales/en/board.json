@@ -82,5 +82,12 @@
       "none": "Not sorted"
     },
     "openTask": "Open {{title}}"
+  },
+  "gantt": {
+    "title": "Gantt",
+    "loading": "Loading the Gantt chart…",
+    "loadError": "The Gantt chart could not be loaded.",
+    "editHint": "Drag bars to reschedule. Link tasks to create finish-to-start dependencies.",
+    "readonlyHint": "You can view the schedule and dependencies. Editing is available to members and above."
   }
 }

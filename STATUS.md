@@ -1,4 +1,4 @@
-## Current Status — 2026-09-16
+## Current Status — 2026-09-23
 
 ### Done
 - [x] GitHub repo created, dev + production branches, .gitignore, README
@@ -20,7 +20,9 @@
   real pointer drag — POST /move confirmed firing correctly)
 - [x] Table view (frontend, Section 4 step 4 — sortable/filterable list
   reusing GET /board; click title opens the task detail modal)
-- [ ] Gantt chart view
+- [x] Gantt chart view (TaskDependency CRUD + cycle check + GET /gantt;
+  `@svar-ui/react-gantt` MIT; client read-only; reschedule via task PATCH;
+  no auto-cascade — [DECISIONS.md](DECISIONS.md))
 - [ ] Proofing/annotation tool
 - [x] Comments (backend CRUD, client create/edit-own, admin/manager moderate; live smoke + Redis `comment_added`; 17 tests / 8 isolation)
 - [x] File attachments (R2) [note: MinIO locally, same S3 API, env-swap
@@ -40,11 +42,14 @@
   Task history tabs; GET `.../tasks/:taskId/history`; no description/comment
   bodies; no support-access rows; no backfill; `task_id` nullable FK
   ON DELETE SET NULL — [DECISIONS.md](DECISIONS.md))
+- [x] In-app notifications + email for task_assigned / due_date_reminder
+  (SMTP daily limiter; SSE personal filter user+org — [DECISIONS.md](DECISIONS.md))
 - [ ] Reporting (5 fixed reports)
 - [x] Go: notification-service
 - [x] Go: job-service
 - [x] Go: realtime-service
-- [ ] Frontend real-time integration (SSE)
+- [ ] Frontend real-time integration (SSE) [partial: notification bell wired;
+  board/Gantt live invalidate still pending]
 - [ ] Frontend UTC->local timezone conversion verified
 - [ ] Docker/infra setup (incl. Go services, TZ=UTC on all containers)
 - [ ] Observability stack live
@@ -53,8 +58,7 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- Section 4 step 2: app shell (top bar + sidebar, org switcher, project switcher wired to `GET /api/v1/orgs/:orgId/projects`, search stub) is in `apps/web`.
-- Go realtime-service implemented (ticket + SSE); frontend EventSource wiring still pending.
+- (none — Gantt shipped)
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -62,5 +66,5 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Section 3 module 8 — Gantt data endpoints (after time tracking).
-- Section 4 step 3 — Project list + create/edit project.
+- Section 4 step 3 — Project list + create/edit project (if still pending).
+- Proofing/annotation, reporting, or remaining shell polish.

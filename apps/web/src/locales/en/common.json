@@ -67,6 +67,11 @@
     "TIME_ENTRY_INVALID_RANGE": "The end time must be after the start time.",
     "TIME_ENTRY_NOT_FOUND": "That time entry could not be found.",
     "NOTIFICATION_NOT_FOUND": "That notification could not be found.",
+    "DEPENDENCY_NOT_FOUND": "That dependency could not be found.",
+    "DEPENDENCY_CYCLE": "That dependency would create a cycle.",
+    "DEPENDENCY_SELF_NOT_ALLOWED": "A task cannot depend on itself.",
+    "DEPENDENCY_CROSS_PROJECT": "Dependencies cannot link tasks across projects.",
+    "DEPENDENCY_ALREADY_EXISTS": "That dependency already exists.",
     "VALIDATION_ERROR": "Check the form and try again.",
     "RATE_LIMITED": "Too many attempts. Wait a minute and try again.",
     "INTERNAL_ERROR": "Something went wrong. Try again."

@@ -31,6 +31,9 @@ import { createDueDateNotificationConsumer } from "./modules/notifications/notif
 import { createPrismaNotificationsRepository } from "./modules/notifications/notifications.repository.js";
 import { registerNotificationRoutes } from "./modules/notifications/notifications.routes.js";
 import { NotificationsService } from "./modules/notifications/notifications.service.js";
+import { createPrismaDependenciesRepository } from "./modules/dependencies/dependencies.repository.js";
+import { registerDependencyRoutes } from "./modules/dependencies/dependencies.routes.js";
+import { DependenciesService } from "./modules/dependencies/dependencies.service.js";
 import { createRedisTaskEventPublisher } from "./modules/tasks/tasks.events.js";
 import { createPrismaTasksRepository } from "./modules/tasks/tasks.repository.js";
 import { registerTaskRoutes } from "./modules/tasks/tasks.routes.js";
@@ -102,6 +105,10 @@ export async function buildApp(config: AppConfig) {
     config,
   );
   const timeService = new TimeService(createPrismaTimeRepository(prisma), systemClock);
+  const dependenciesService = new DependenciesService(
+    createPrismaDependenciesRepository(prisma),
+    systemClock,
+  );
 
   const guards = createAuthGuards({ jwt, authRepo, orgRepo });
 
@@ -109,6 +116,7 @@ export async function buildApp(config: AppConfig) {
   await registerOrgRoutes(app, orgService, guards);
   await registerProjectRoutes(app, projectsService, guards);
   await registerTaskRoutes(app, tasksService, guards);
+  await registerDependencyRoutes(app, dependenciesService, guards);
   await registerCommentRoutes(app, commentsService, guards);
   await registerAttachmentRoutes(app, attachmentsService, guards);
   await registerTimeRoutes(app, timeService, guards);
