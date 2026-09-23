@@ -1,3 +1,4 @@
+import { invalidateLocalSession, isAuthPath, refreshAccessTokenSingleFlight, getLiveAccessToken } from "./authSession";
 import { readOrgId } from "./sessionStorage";
 
 export type ApiErrorBody = {
@@ -26,6 +27,8 @@ type RequestOptions = {
   body?: unknown;
   accessToken?: string | null;
   orgId?: string | null;
+  /** Internal: set after one silent refresh retry. */
+  _retried?: boolean;
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -35,8 +38,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  if (options.accessToken) {
-    headers.Authorization = `Bearer ${options.accessToken}`;
+  // Prefer the live AuthContext token over a stale closure value from React Query.
+  const accessToken = getLiveAccessToken() ?? options.accessToken ?? null;
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
   }
   const orgId = options.orgId === undefined ? readOrgId() : options.orgId;
   if (orgId) {
@@ -54,6 +59,23 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     payload = (await response.json()) as Envelope<T>;
   } catch {
     throw new ApiError("INTERNAL_ERROR", response.status);
+  }
+
+  const unauthorized =
+    response.status === 401 || payload.error?.code === "AUTH_UNAUTHORIZED";
+
+  if (unauthorized && !isAuthPath(path) && !options._retried) {
+    try {
+      const nextAccess = await refreshAccessTokenSingleFlight();
+      return apiRequest<T>(path, {
+        ...options,
+        accessToken: nextAccess,
+        _retried: true,
+      });
+    } catch {
+      invalidateLocalSession();
+      throw new ApiError(payload.error?.code ?? "AUTH_UNAUTHORIZED", 401);
+    }
   }
 
   if (!response.ok || !payload.success || payload.data === null) {

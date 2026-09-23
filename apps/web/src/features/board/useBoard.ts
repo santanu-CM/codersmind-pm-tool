@@ -3,20 +3,28 @@ import type { TFunction } from "i18next";
 import { ApiError } from "../../lib/api";
 import {
   createTask,
-  createTaskList,
+  createStage,
   deleteTask,
-  deleteTaskList,
+  deleteStage,
   getBoard,
   listOrgMembers,
   moveTask,
-  patchTaskList,
-  reorderTaskLists,
+  patchStage,
+  reorderStages,
   type BoardData,
   type BoardTask,
 } from "./api";
 import { applyTaskMove, mergeMovedTask, type ComputedMove } from "./order";
 
-export function boardQueryKey(orgId: string, projectId: string) {
+export function boardQueryKey(
+  orgId: string,
+  projectId: string,
+  taskListFilter: string | null = null,
+) {
+  return ["board", orgId, projectId, taskListFilter ?? "all"] as const;
+}
+
+export function boardQueryPrefix(orgId: string, projectId: string) {
   return ["board", orgId, projectId] as const;
 }
 
@@ -66,7 +74,15 @@ export function listManageErrorMessage(
   t: TFunction<"board">,
   tc: TFunction<"common">,
   error: unknown,
-  fallbackKey: "listCreateFailed" | "listRenameFailed" | "listDeleteFailed" | "listReorderFailed",
+  fallbackKey:
+    | "listCreateFailed"
+    | "listRenameFailed"
+    | "listDeleteFailed"
+    | "listReorderFailed"
+    | "taskListCreateFailed"
+    | "taskListRenameFailed"
+    | "taskListDeleteFailed"
+    | "taskListReorderFailed",
 ): string {
   if (error instanceof ApiError) {
     if (error.code === "AUTH_FORBIDDEN") {
@@ -83,17 +99,23 @@ function invalidateBoard(
   projectId: string | null,
 ) {
   if (orgId && projectId) {
-    void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
+    void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
   }
 }
 
-export function useBoard(accessToken: string | null, orgId: string | null, projectId: string | null) {
+export function useBoard(
+  accessToken: string | null,
+  orgId: string | null,
+  projectId: string | null,
+  taskListFilter: string | null = null,
+) {
   const queryClient = useQueryClient();
   const enabled = Boolean(accessToken && orgId && projectId);
+  const filterKey = taskListFilter && taskListFilter !== "all" ? taskListFilter : null;
 
   const boardQuery = useQuery({
-    queryKey: orgId && projectId ? boardQueryKey(orgId, projectId) : ["board", "idle"],
-    queryFn: () => getBoard(accessToken!, orgId!, projectId!),
+    queryKey: orgId && projectId ? boardQueryKey(orgId, projectId, filterKey) : ["board", "idle"],
+    queryFn: () => getBoard(accessToken!, orgId!, projectId!, filterKey),
     enabled,
   });
 
@@ -106,11 +128,11 @@ export function useBoard(accessToken: string | null, orgId: string | null, proje
   const moveMutation = useMutation({
     mutationFn: (move: ComputedMove) =>
       moveTask(accessToken!, orgId!, projectId!, move.taskId, {
-        taskListId: move.taskListId,
+        stageId: move.stageId,
         index: move.index,
       }),
     onMutate: (move) => {
-      const key = boardQueryKey(orgId!, projectId!);
+      const key = boardQueryKey(orgId!, projectId!, filterKey);
       const snapshot = queryClient.getQueryData<BoardData>(key);
       if (snapshot) {
         queryClient.setQueryData(key, applyTaskMove(snapshot, move));
@@ -120,11 +142,11 @@ export function useBoard(accessToken: string | null, orgId: string | null, proje
     },
     onError: (_error, _move, context) => {
       if (context?.snapshot && orgId && projectId) {
-        queryClient.setQueryData(boardQueryKey(orgId, projectId), context.snapshot);
+        queryClient.setQueryData(boardQueryKey(orgId, projectId, filterKey), context.snapshot);
       }
     },
     onSuccess: (moved: BoardTask) => {
-      const key = boardQueryKey(orgId!, projectId!);
+      const key = boardQueryKey(orgId!, projectId!, filterKey);
       queryClient.setQueryData<BoardData>(key, (current) =>
         current ? mergeMovedTask(current, moved) : current,
       );
@@ -132,7 +154,7 @@ export function useBoard(accessToken: string | null, orgId: string | null, proje
   });
 
   const createMutation = useMutation({
-    mutationFn: (input: { title: string; taskListId: string }) =>
+    mutationFn: (input: { title: string; stageId: string; taskListId: string }) =>
       createTask(accessToken!, orgId!, projectId!, input),
     onSuccess: () => {
       invalidateBoard(queryClient, orgId, projectId);
@@ -147,22 +169,26 @@ export function useBoard(accessToken: string | null, orgId: string | null, proje
   });
 
   const createListMutation = useMutation({
-    mutationFn: (name: string) => createTaskList(accessToken!, orgId!, projectId!, { name }),
+    mutationFn: (input: { name: string; isDoneColumn?: boolean }) =>
+      createStage(accessToken!, orgId!, projectId!, input),
     onSuccess: () => {
       invalidateBoard(queryClient, orgId, projectId);
     },
   });
 
   const renameListMutation = useMutation({
-    mutationFn: (input: { taskListId: string; name: string }) =>
-      patchTaskList(accessToken!, orgId!, projectId!, input.taskListId, { name: input.name }),
+    mutationFn: (input: { stageId: string; name: string; isDoneColumn: boolean }) =>
+      patchStage(accessToken!, orgId!, projectId!, input.stageId, {
+        name: input.name,
+        isDoneColumn: input.isDoneColumn,
+      }),
     onSuccess: () => {
       invalidateBoard(queryClient, orgId, projectId);
     },
   });
 
   const deleteListMutation = useMutation({
-    mutationFn: (taskListId: string) => deleteTaskList(accessToken!, orgId!, projectId!, taskListId),
+    mutationFn: (stageId: string) => deleteStage(accessToken!, orgId!, projectId!, stageId),
     onSuccess: () => {
       invalidateBoard(queryClient, orgId, projectId);
     },
@@ -170,9 +196,9 @@ export function useBoard(accessToken: string | null, orgId: string | null, proje
 
   const reorderListsMutation = useMutation({
     mutationFn: (orderedIds: string[]) =>
-      reorderTaskLists(accessToken!, orgId!, projectId!, { orderedIds }),
+      reorderStages(accessToken!, orgId!, projectId!, { orderedIds }),
     onMutate: (orderedIds) => {
-      const key = boardQueryKey(orgId!, projectId!);
+      const key = boardQueryKey(orgId!, projectId!, filterKey);
       const snapshot = queryClient.getQueryData<BoardData>(key);
       if (snapshot) {
         const byId = new Map(snapshot.lists.map((list) => [list.id, list]));
@@ -188,7 +214,7 @@ export function useBoard(accessToken: string | null, orgId: string | null, proje
     },
     onError: (_error, _ids, context) => {
       if (context?.snapshot && orgId && projectId) {
-        queryClient.setQueryData(boardQueryKey(orgId, projectId), context.snapshot);
+        queryClient.setQueryData(boardQueryKey(orgId, projectId, filterKey), context.snapshot);
       }
     },
     onSuccess: () => {

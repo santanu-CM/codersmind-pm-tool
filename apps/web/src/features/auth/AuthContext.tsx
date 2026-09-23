@@ -4,9 +4,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import { bindAuthSession } from "../../lib/authSession";
 import type { SessionUser } from "../../lib/sessionStorage";
 import {
   clearSession,
@@ -31,14 +33,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
+  const accessTokenRef = useRef<string | null>(null);
 
-  const applyLogin = useCallback((data: LoginResponse) => {
-    const nextUser = toSessionUser(data);
-    writeRefreshToken(data.refreshToken);
-    writeSessionUser(nextUser);
-    setAccessToken(data.accessToken);
-    setUser(nextUser);
+  const setAccessTokenBoth = useCallback((token: string | null) => {
+    accessTokenRef.current = token;
+    setAccessToken(token);
   }, []);
+
+  const clearAuthState = useCallback(() => {
+    clearSession();
+    accessTokenRef.current = null;
+    setAccessToken(null);
+    setUser(null);
+  }, []);
+
+  useEffect(() => {
+    bindAuthSession({
+      getAccessToken: () => accessTokenRef.current,
+      setAccessToken: setAccessTokenBoth,
+      onSessionInvalid: () => {
+        accessTokenRef.current = null;
+        setAccessToken(null);
+        setUser(null);
+      },
+    });
+    return () => {
+      bindAuthSession(null);
+    };
+  }, [setAccessTokenBoth]);
+
+  const applyLogin = useCallback(
+    (data: LoginResponse) => {
+      const nextUser = toSessionUser(data);
+      writeRefreshToken(data.refreshToken);
+      writeSessionUser(nextUser);
+      setAccessTokenBoth(data.accessToken);
+      setUser(nextUser);
+    },
+    [setAccessTokenBoth],
+  );
 
   useEffect(() => {
     const refreshToken = readRefreshToken();
@@ -56,14 +89,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
         writeRefreshToken(tokens.refreshToken);
-        setAccessToken(tokens.accessToken);
+        setAccessTokenBoth(tokens.accessToken);
         setUser(storedUser);
       })
       .catch(() => {
         if (!cancelled) {
-          clearSession();
-          setAccessToken(null);
-          setUser(null);
+          clearAuthState();
         }
       })
       .finally(() => {
@@ -75,7 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [clearAuthState, setAccessTokenBoth]);
 
   const signIn = useCallback(
     async (email: string, password: string) => {
@@ -94,10 +125,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Session is cleared locally either way.
       }
     }
-    clearSession();
-    setAccessToken(null);
-    setUser(null);
-  }, []);
+    clearAuthState();
+  }, [clearAuthState]);
 
   const value = useMemo(
     () => ({ ready, accessToken, user, signIn, signOut }),

@@ -43,7 +43,7 @@ function toPublicGanttTask(task: GanttTaskRecord) {
     id: task.id,
     orgId: task.orgId,
     projectId: task.projectId,
-    taskListId: task.taskListId,
+    stageId: task.stageId,
     parentTaskId: task.parentTaskId,
     number: task.number,
     title: task.title,

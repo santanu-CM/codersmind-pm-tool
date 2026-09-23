@@ -14,6 +14,7 @@ export type BoardTask = {
   id: string;
   orgId: string;
   projectId: string;
+  stageId: string;
   taskListId: string;
   parentTaskId: string | null;
   number: number;
@@ -32,6 +33,17 @@ export type BoardTask = {
   labels: BoardLabel[];
   commentCount: number;
   loggedSeconds: number;
+};
+
+/** Project task-list container (not a Kanban stage/column). */
+export type TaskListContainer = {
+  id: string;
+  orgId: string;
+  projectId: string;
+  name: string;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type BoardList = {
@@ -59,11 +71,95 @@ export type OrgMember = {
   name: string;
 };
 
-export function getBoard(accessToken: string, orgId: string, projectId: string) {
-  return apiRequest<BoardData>(`/api/v1/orgs/${orgId}/projects/${projectId}/board`, {
+export function getBoard(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  taskListId?: string | null,
+) {
+  const query =
+    taskListId && taskListId !== "all"
+      ? `?taskListId=${encodeURIComponent(taskListId)}`
+      : "";
+  return apiRequest<BoardData>(`/api/v1/orgs/${orgId}/projects/${projectId}/board${query}`, {
     accessToken,
     orgId,
   });
+}
+
+export function listTaskLists(accessToken: string, orgId: string, projectId: string) {
+  return apiRequest<{ taskLists: TaskListContainer[] }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists`,
+    { accessToken, orgId },
+  ).then((data) => data.taskLists);
+}
+
+export function createTaskList(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  body: { name: string },
+) {
+  return apiRequest<TaskListContainer>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists`,
+    {
+      method: "POST",
+      accessToken,
+      orgId,
+      body,
+    },
+  );
+}
+
+export function patchTaskList(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  taskListId: string,
+  body: { name: string },
+) {
+  return apiRequest<TaskListContainer>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/${taskListId}`,
+    {
+      method: "PATCH",
+      accessToken,
+      orgId,
+      body,
+    },
+  );
+}
+
+export function deleteTaskList(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  taskListId: string,
+) {
+  return apiRequest<{ deleted: boolean }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/${taskListId}`,
+    {
+      method: "DELETE",
+      accessToken,
+      orgId,
+    },
+  );
+}
+
+export function reorderTaskLists(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  body: { orderedIds: string[] },
+) {
+  return apiRequest<{ taskLists: TaskListContainer[] }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/reorder`,
+    {
+      method: "POST",
+      accessToken,
+      orgId,
+      body,
+    },
+  );
 }
 
 export function listLabels(accessToken: string, orgId: string, projectId: string) {
@@ -98,7 +194,7 @@ export function deleteLabel(accessToken: string, orgId: string, projectId: strin
   );
 }
 
-export type TaskListRecord = {
+export type StageRecord = {
   id: string;
   orgId: string;
   projectId: string;
@@ -109,13 +205,13 @@ export type TaskListRecord = {
   updatedAt: string;
 };
 
-export function createTaskList(
+export function createStage(
   accessToken: string,
   orgId: string,
   projectId: string,
-  body: { name: string },
+  body: { name: string; isDoneColumn?: boolean },
 ) {
-  return apiRequest<TaskListRecord>(`/api/v1/orgs/${orgId}/projects/${projectId}/task-lists`, {
+  return apiRequest<StageRecord>(`/api/v1/orgs/${orgId}/projects/${projectId}/stages`, {
     method: "POST",
     accessToken,
     orgId,
@@ -123,15 +219,15 @@ export function createTaskList(
   });
 }
 
-export function patchTaskList(
+export function patchStage(
   accessToken: string,
   orgId: string,
   projectId: string,
-  taskListId: string,
-  body: { name: string },
+  stageId: string,
+  body: { name?: string; isDoneColumn?: boolean },
 ) {
-  return apiRequest<TaskListRecord>(
-    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/${taskListId}`,
+  return apiRequest<StageRecord>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/stages/${stageId}`,
     {
       method: "PATCH",
       accessToken,
@@ -141,14 +237,14 @@ export function patchTaskList(
   );
 }
 
-export function deleteTaskList(
+export function deleteStage(
   accessToken: string,
   orgId: string,
   projectId: string,
-  taskListId: string,
+  stageId: string,
 ) {
   return apiRequest<{ deleted: boolean }>(
-    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/${taskListId}`,
+    `/api/v1/orgs/${orgId}/projects/${projectId}/stages/${stageId}`,
     {
       method: "DELETE",
       accessToken,
@@ -157,14 +253,14 @@ export function deleteTaskList(
   );
 }
 
-export function reorderTaskLists(
+export function reorderStages(
   accessToken: string,
   orgId: string,
   projectId: string,
   body: { orderedIds: string[] },
 ) {
-  return apiRequest<{ taskLists: TaskListRecord[] }>(
-    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/reorder`,
+  return apiRequest<{ stages: StageRecord[] }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/stages/reorder`,
     {
       method: "POST",
       accessToken,
@@ -179,7 +275,7 @@ export function moveTask(
   orgId: string,
   projectId: string,
   taskId: string,
-  body: { taskListId: string; index: number },
+  body: { stageId: string; index: number },
 ) {
   return apiRequest<BoardTask>(`/api/v1/orgs/${orgId}/projects/${projectId}/tasks/${taskId}/move`, {
     method: "POST",
@@ -193,7 +289,7 @@ export function createTask(
   accessToken: string,
   orgId: string,
   projectId: string,
-  body: { title: string; taskListId: string; parentTaskId?: string },
+  body: { title: string; stageId: string; taskListId: string; parentTaskId?: string },
 ) {
   return apiRequest<BoardTask>(`/api/v1/orgs/${orgId}/projects/${projectId}/tasks`, {
     method: "POST",

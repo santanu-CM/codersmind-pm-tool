@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
-  title: CodersMind PM Tool API — Tasks, task lists, and labels
+  title: CodersMind PM Tool API — Tasks, stages, and labels
   version: 0.1.0
 paths:
-  /api/v1/orgs/{orgId}/projects/{projectId}/task-lists:
+  /api/v1/orgs/{orgId}/projects/{projectId}/stages:
     get:
-      summary: List task lists (Kanban columns)
+      summary: List stages (Kanban columns)
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -18,11 +18,11 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "200":
-          description: Task lists ordered by position
+          description: Stages ordered by position
         "404":
           description: PROJECT_NOT_FOUND
     post:
-      summary: Create a task list (admin or manager)
+      summary: Create a stage (admin or manager)
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path
@@ -48,7 +48,7 @@ paths:
           description: Created
         "403":
           description: AUTH_FORBIDDEN
-  /api/v1/orgs/{orgId}/projects/{projectId}/task-lists/reorder:
+  /api/v1/orgs/{orgId}/projects/{projectId}/stages/reorder:
     post:
       summary: Reorder columns (admin or manager)
       security: [{ bearerAuth: [] }]
@@ -76,8 +76,8 @@ paths:
         "200":
           description: Lists in new order
         "400":
-          description: TASK_LIST_REORDER_MISMATCH
-  /api/v1/orgs/{orgId}/projects/{projectId}/task-lists/{taskListId}:
+          description: STAGE_REORDER_MISMATCH
+  /api/v1/orgs/{orgId}/projects/{projectId}/stages/{stageId}:
     patch:
       summary: Rename a list or set isDoneColumn (admin or manager)
       security: [{ bearerAuth: [] }]
@@ -91,14 +91,14 @@ paths:
           required: true
           schema: { type: string, format: uuid }
         - in: path
-          name: taskListId
+          name: stageId
           required: true
           schema: { type: string, format: uuid }
       responses:
         "200":
           description: Updated
         "404":
-          description: TASK_LIST_NOT_FOUND
+          description: STAGE_NOT_FOUND
     delete:
       summary: Delete an empty list (admin or manager)
       security: [{ bearerAuth: [] }]
@@ -112,14 +112,14 @@ paths:
           required: true
           schema: { type: string, format: uuid }
         - in: path
-          name: taskListId
+          name: stageId
           required: true
           schema: { type: string, format: uuid }
       responses:
         "200":
           description: Deleted
         "409":
-          description: TASK_LIST_NOT_EMPTY or TASK_LIST_LAST_REMAINING
+          description: STAGE_NOT_EMPTY or STAGE_LAST_REMAINING
   /api/v1/orgs/{orgId}/projects/{projectId}/board:
     get:
       summary: Board payload (lists with tasks and labels)
@@ -175,10 +175,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [title, taskListId]
+              required: [title, stageId]
               properties:
                 title: { type: string }
-                taskListId: { type: string, format: uuid }
+                stageId: { type: string, format: uuid }
                 description: { type: string }
                 parentTaskId: { type: string, format: uuid }
                 assigneeUserIds:
@@ -321,9 +321,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [taskListId, index]
+              required: [stageId, index]
               properties:
-                taskListId: { type: string, format: uuid }
+                stageId: { type: string, format: uuid }
                 index: { type: integer, minimum: 0 }
       responses:
         "200":

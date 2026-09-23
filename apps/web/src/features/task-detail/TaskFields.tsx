@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { BoardLabel, BoardTask, OrgMember, TaskPriority } from "../board/api";
+import type { BoardLabel, BoardTask, OrgMember, TaskListContainer, TaskPriority } from "../board/api";
 import { formatDueDate } from "../board/dates";
 import { sanitizeDescriptionHtml } from "../../lib/html";
 import { AssigneeField } from "./AssigneeField";
@@ -22,6 +22,7 @@ export function TaskFields({
   task,
   members,
   labels,
+  taskLists,
   timeZone,
   canWrite,
   canCreateLabels: canCreateLabelsProp,
@@ -38,6 +39,7 @@ export function TaskFields({
   task: BoardTask;
   members: OrgMember[];
   labels: BoardLabel[];
+  taskLists: TaskListContainer[];
   timeZone: string;
   canWrite: boolean;
   canCreateLabels: boolean;
@@ -50,6 +52,7 @@ export function TaskFields({
   onPatch: (body: {
     title?: string;
     description?: string;
+    taskListId?: string;
     assigneeUserIds?: string[];
     dueDate?: string | null;
     startDate?: string | null;
@@ -75,6 +78,9 @@ export function TaskFields({
     }
     void onPatch({ title: next }).catch(() => setTitle(task.title));
   };
+
+  const currentListName =
+    taskLists.find((list) => list.id === task.taskListId)?.name ?? t("taskListUnknown");
 
   return (
     <div className="space-y-3">
@@ -125,6 +131,32 @@ export function TaskFields({
       {afterDescription}
 
       <div className="border border-neutral-200">
+        <FieldRow label={t("taskListLabel")}>
+          {canWrite && taskLists.length > 0 ? (
+            <select
+              value={task.taskListId}
+              disabled={pending}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (next === task.taskListId) {
+                  return;
+                }
+                void onPatch({ taskListId: next });
+              }}
+              className="field w-full"
+              aria-label={t("taskListLabel")}
+            >
+              {taskLists.map((list) => (
+                <option key={list.id} value={list.id}>
+                  {list.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="text-body text-neutral-700">{currentListName}</p>
+          )}
+        </FieldRow>
+
         <FieldRow label={t("datesLabel")}>
           <div className="flex flex-wrap gap-2">
             {canWrite ? (

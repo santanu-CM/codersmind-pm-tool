@@ -23,7 +23,7 @@ export type GanttTaskRecord = {
   id: string;
   orgId: string;
   projectId: string;
-  taskListId: string;
+  stageId: string;
   parentTaskId: string | null;
   number: number;
   title: string;
@@ -132,7 +132,7 @@ export function createPrismaDependenciesRepository(prisma: PrismaClient): Depend
           id: true,
           orgId: true,
           projectId: true,
-          taskListId: true,
+          stageId: true,
           parentTaskId: true,
           number: true,
           title: true,
@@ -151,7 +151,7 @@ export function createPrismaDependenciesRepository(prisma: PrismaClient): Depend
         id: row.id,
         orgId: row.orgId,
         projectId: row.projectId,
-        taskListId: row.taskListId,
+        stageId: row.stageId,
         parentTaskId: row.parentTaskId,
         number: row.number,
         title: row.title,

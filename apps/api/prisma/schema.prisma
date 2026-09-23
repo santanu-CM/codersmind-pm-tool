@@ -86,6 +86,7 @@ model Organization {
   notifications      Notification[]
   auditLogs          AuditLog[]
   discussions        Discussion[]
+  stages             Stage[]
   taskLists          TaskList[]
   tasks              Task[]
   taskComments       TaskComment[]
@@ -221,6 +222,7 @@ model Project {
 
   org             Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
   members         ProjectMember[]
+  stages          Stage[]
   taskLists       TaskList[]
   tasks           Task[]
   labels          Label[]
@@ -253,7 +255,7 @@ model ProjectMember {
   @@map("project_members")
 }
 
-model TaskList {
+model Stage {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orgId        String   @map("org_id") @db.Uuid
   projectId    String   @map("project_id") @db.Uuid
@@ -269,6 +271,27 @@ model TaskList {
 
   @@unique([id, orgId])
   @@index([orgId, projectId, position])
+  // Partial unique: one is_done_column=true per project — see migration
+  // 20260923180000_stages_one_done_column (Prisma cannot express WHERE clauses).
+  @@map("stages")
+}
+
+/// Named task grouping within a project (ProofHub-style todolist / container).
+model TaskList {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId     String   @map("org_id") @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  name      String
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org     Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project Project      @relation(fields: [projectId, orgId], references: [id, orgId], onDelete: Cascade)
+  tasks   Task[]
+
+  @@unique([id, orgId])
+  @@index([orgId, projectId, position])
   @@map("task_lists")
 }
 
@@ -276,6 +299,7 @@ model Task {
   id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orgId          String       @map("org_id") @db.Uuid
   projectId      String       @map("project_id") @db.Uuid
+  stageId        String       @map("stage_id") @db.Uuid
   taskListId     String       @map("task_list_id") @db.Uuid
   parentTaskId   String?      @map("parent_task_id") @db.Uuid
   number         Int
@@ -296,6 +320,7 @@ model Task {
 
   org          Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
   project      Project          @relation(fields: [projectId, orgId], references: [id, orgId], onDelete: Cascade)
+  stage        Stage            @relation(fields: [stageId, orgId], references: [id, orgId])
   taskList     TaskList         @relation(fields: [taskListId, orgId], references: [id, orgId])
   parentTask   Task?            @relation("TaskHierarchy", fields: [parentTaskId, orgId], references: [id, orgId])
   subtasks     Task[]           @relation("TaskHierarchy")
@@ -312,7 +337,7 @@ model Task {
 
   @@unique([id, orgId])
   @@unique([orgId, number])
-  @@index([orgId, projectId, taskListId, position])
+  @@index([orgId, projectId, taskListId, stageId, position])
   @@index([orgId, createdByUserId])
   @@index([orgId, dueDate])
   @@index([importBatchId])

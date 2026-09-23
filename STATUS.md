@@ -20,12 +20,15 @@
   per-project tabs; Task at `/tasks/board`|/table with legacy redirects;
   Gantt wired; other tabs/Everything/Reports Coming soon
   ([DECISIONS.md](DECISIONS.md))
+- [x] Real Task List containers — Stage rename (`stages`/`stageId`);
+  TaskList required FK + General backfill; Task-tab rail + `?list=` filter;
+  admin|manager list CRUD ([DECISIONS.md](DECISIONS.md))
 - [x] Tasks/subtasks module
 - [x] Kanban board (frontend, dnd-kit drag-and-drop, manually verified by
   real pointer drag — POST /move confirmed firing correctly; admin/manager
-  task-list add/rename/reorder/delete UI — [DECISIONS.md](DECISIONS.md))
+  stage/column add/rename/reorder/delete UI — [DECISIONS.md](DECISIONS.md))
 - [x] Table view (frontend, Section 4 step 4 — sortable/filterable list
-  reusing GET /board; Status filter from `board.lists`; click title opens the task detail modal)
+  reusing GET /board; Status filter from stages; click title opens the task detail modal)
 - [x] Gantt chart view (TaskDependency CRUD + cycle check + GET /gantt;
   `@svar-ui/react-gantt` MIT; client read-only; reschedule via task PATCH;
   no auto-cascade — [DECISIONS.md](DECISIONS.md))
@@ -64,7 +67,7 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- (none — nav shell + task-list Board UI ready; awaiting commit)
+- (none — completion-column singularity + board column scroll verified; awaiting commit)
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -72,6 +75,6 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Commit nav shell + task-list Board UI after review of results.
-- Follow-ups (queued): project Time thin-wire; real Task List containers; Overview/Discussion/Calendar; project Files; Section 5 reports; Everything All Tasks/Time/Activities.
+- Commit Task List containers + JWT refresh + column rename + Board/Table polish + completion-column/scroll fixes after your go-ahead.
+- Follow-ups (queued): project Time thin-wire; Overview/Discussion/Calendar; project Files; Section 5 reports; Everything All Tasks/Time/Activities; Gantt list filter.
 - Proofing/annotation or remaining polish.

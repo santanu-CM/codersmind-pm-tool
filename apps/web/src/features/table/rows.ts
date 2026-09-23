@@ -5,6 +5,7 @@ export type TableRow = BoardTask & {
   listId: string;
   listName: string;
   listPosition: number;
+  isDoneColumn: boolean;
 };
 
 export type TableTreeRow = TableRow & {
@@ -15,6 +16,8 @@ export type TableTreeRow = TableRow & {
 export type DueFilter = "all" | "overdue" | "hasDate" | "none";
 export type AssigneeFilter = "all" | "unassigned" | string;
 export type PriorityFilter = "all" | TaskPriority;
+/** Stage/column filter — named status in the UI (not Task List). */
+export type StatusFilter = "all" | string;
 export type SortKey = "title" | "dueDate" | "priority";
 export type SortDir = "asc" | "desc";
 
@@ -33,6 +36,7 @@ export function flattenBoard(board: BoardData): TableRow[] {
       listId: list.id,
       listName: list.name,
       listPosition: list.position,
+      isDoneColumn: list.isDoneColumn,
     })),
   );
 }
@@ -40,7 +44,7 @@ export function flattenBoard(board: BoardData): TableRow[] {
 export function filterRows(
   rows: TableRow[],
   filters: {
-    listId: string;
+    statusId: StatusFilter;
     assignee: AssigneeFilter;
     priority: PriorityFilter;
     due: DueFilter;
@@ -48,7 +52,7 @@ export function filterRows(
   today: string,
 ): TableRow[] {
   return rows.filter((row) => {
-    if (filters.listId !== "all" && row.listId !== filters.listId) {
+    if (filters.statusId !== "all" && row.listId !== filters.statusId) {
       return false;
     }
     if (filters.assignee === "unassigned") {
@@ -67,8 +71,12 @@ export function filterRows(
     if (filters.due === "hasDate" && !row.dueDate) {
       return false;
     }
-    if (filters.due === "overdue" && (!row.dueDate || row.dueDate >= today)) {
-      return false;
+    // Overdue = past due date and not completed (done-stage / completedAt).
+    // Matches job-service due-date scan which excludes completed_at IS NOT NULL.
+    if (filters.due === "overdue") {
+      if (!row.dueDate || row.dueDate >= today || row.completedAt || row.isDoneColumn) {
+        return false;
+      }
     }
     return true;
   });
@@ -151,7 +159,7 @@ export function buildTreeRows(
 export function visibleRows(
   board: BoardData,
   filters: {
-    listId: string;
+    statusId: StatusFilter;
     assignee: AssigneeFilter;
     priority: PriorityFilter;
     due: DueFilter;

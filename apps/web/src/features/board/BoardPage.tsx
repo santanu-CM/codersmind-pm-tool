@@ -5,10 +5,11 @@ import { apiErrorMessage } from "../auth/formErrors";
 import { useAuth } from "../auth/AuthContext";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
+import { useTaskLists } from "../projects/useTaskLists";
 import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
 import { BoardView } from "./BoardView";
 import type { BoardData, BoardTask } from "./api";
-import { canCreateTasks, canManageTaskLists, canWriteTasks } from "./permissions";
+import { canCreateTasks, canManageStages, canWriteTasks } from "./permissions";
 import {
   createErrorMessage,
   deleteErrorMessage,
@@ -38,10 +39,13 @@ export function BoardPage() {
   const { projectsResolved, projects, projectId, setProjectId } = useProject();
   const canWrite = canWriteTasks(org?.role);
   const canCreate = canCreateTasks(org?.role);
-  const canManageLists = canManageTaskLists(org?.role);
+  const canManageLists = canManageStages(org?.role);
   const stackTaskId = searchParams.get("task");
   const stackSubtaskId = searchParams.get("subtask");
   const openTaskId = stackSubtaskId ?? stackTaskId;
+  const listParam = searchParams.get("list");
+  const taskListFilter =
+    listParam && listParam !== "all" ? listParam : null;
   const {
     boardQuery,
     membersQuery,
@@ -52,7 +56,12 @@ export function BoardPage() {
     renameListMutation,
     deleteListMutation,
     reorderListsMutation,
-  } = useBoard(accessToken, orgId, pathProjectId ?? null);
+  } = useBoard(accessToken, orgId, pathProjectId ?? null, taskListFilter);
+  const { listsQuery } = useTaskLists(accessToken, orgId, pathProjectId ?? null);
+  const defaultTaskListId =
+    taskListFilter ??
+    listsQuery.data?.[0]?.id ??
+    null;
 
   useEffect(() => {
     if (!orgReady || !projectsResolved || !pathProjectId) {
@@ -126,13 +135,13 @@ export function BoardPage() {
           {listManageErrorMessage(t, tc, reorderListsMutation.error, "listReorderFailed")}
         </p>
       ) : null}
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 overflow-hidden">
         <BoardView
           board={boardQuery.data}
           members={membersQuery.data ?? []}
           timeZone={user?.timezone ?? "UTC"}
           canWrite={canWrite}
-          canCreate={canCreate}
+          canCreate={canCreate && Boolean(defaultTaskListId)}
           canManageLists={canManageLists}
           userId={user?.id}
           role={org?.role}
@@ -152,7 +161,7 @@ export function BoardPage() {
               ? listManageErrorMessage(t, tc, renameListMutation.error, "listRenameFailed")
               : undefined
           }
-          renameListTargetId={renameListMutation.variables?.taskListId ?? null}
+          renameListTargetId={renameListMutation.variables?.stageId ?? null}
           deleteListPending={deleteListMutation.isPending}
           deleteListError={
             deleteListMutation.isError
@@ -160,17 +169,24 @@ export function BoardPage() {
               : undefined
           }
           deleteListTargetId={deleteListMutation.variables ?? null}
-          onCreate={async (taskListId, title) => {
-            await createMutation.mutateAsync({ title, taskListId });
+          onCreate={async (stageId, title) => {
+            if (!defaultTaskListId) {
+              return;
+            }
+            await createMutation.mutateAsync({
+              title,
+              stageId,
+              taskListId: defaultTaskListId,
+            });
           }}
-          onCreateList={async (name) => {
-            await createListMutation.mutateAsync(name);
+          onCreateList={async (name, isDoneColumn) => {
+            await createListMutation.mutateAsync({ name, isDoneColumn });
           }}
-          onRenameList={async (taskListId, name) => {
-            await renameListMutation.mutateAsync({ taskListId, name });
+          onRenameList={async (stageId, input) => {
+            await renameListMutation.mutateAsync({ stageId, ...input });
           }}
-          onDeleteList={async (taskListId) => {
-            await deleteListMutation.mutateAsync(taskListId);
+          onDeleteList={async (stageId) => {
+            await deleteListMutation.mutateAsync(stageId);
           }}
           onClearDeleteListError={() => {
             deleteListMutation.reset();
@@ -223,6 +239,7 @@ export function BoardPage() {
           timeZone={user.timezone ?? "UTC"}
           members={membersQuery.data ?? []}
           board={boardQuery.data}
+          taskLists={listsQuery.data ?? []}
           stackParentTitle={stackSubtaskId ? stackParentTitle : undefined}
           onClose={() => {
             setSearchParams(

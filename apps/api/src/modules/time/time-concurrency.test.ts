@@ -62,15 +62,20 @@ async function seedTimerFixture(prisma: PrismaClient, label: string): Promise<Fi
   await prisma.project.create({
     data: { id: projectId, orgId, name: `Timer ${label}` },
   });
-  await prisma.taskList.create({
+  await prisma.stage.create({
     data: { id: listId, orgId, projectId, name: "To do", position: 0 },
+  });
+  const taskListId = crypto.randomUUID();
+  await prisma.taskList.create({
+    data: { id: taskListId, orgId, projectId, name: "General", position: 0 },
   });
   await prisma.task.createMany({
     data: taskIds.map((id, position) => ({
       id,
       orgId,
       projectId,
-      taskListId: listId,
+      stageId: listId,
+      taskListId,
       number: position + 1,
       title: `T${position}`,
       position,

@@ -111,6 +111,37 @@ export function createPrismaProjectsRepository(prisma: PrismaClient): ProjectsRe
             role: input.creatorRole,
           },
         });
+        await tx.stage.createMany({
+          data: [
+            {
+              orgId: input.orgId,
+              projectId: project.id,
+              name: "To do",
+              position: 0,
+            },
+            {
+              orgId: input.orgId,
+              projectId: project.id,
+              name: "In progress",
+              position: 1,
+            },
+            {
+              orgId: input.orgId,
+              projectId: project.id,
+              name: "Done",
+              position: 2,
+              isDoneColumn: true,
+            },
+          ],
+        });
+        await tx.taskList.create({
+          data: {
+            orgId: input.orgId,
+            projectId: project.id,
+            name: "General",
+            position: 0,
+          },
+        });
         return project;
       });
     },

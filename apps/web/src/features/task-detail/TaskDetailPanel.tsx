@@ -10,9 +10,10 @@ import {
   type BoardLabel,
   type BoardTask,
   type OrgMember,
+  type TaskListContainer,
   type TaskPriority,
 } from "../board/api";
-import { boardQueryKey } from "../board/useBoard";
+import { boardQueryPrefix } from "../board/useBoard";
 import { mergeMovedTask } from "../board/order";
 import { useDismiss } from "../shell/useDismiss";
 import {
@@ -90,6 +91,7 @@ export function TaskDetailPanel({
   timeZone,
   members,
   board,
+  taskLists = [],
   stackParentTitle,
   onClose,
   onOpenSubtask,
@@ -104,6 +106,7 @@ export function TaskDetailPanel({
   timeZone: string;
   members: OrgMember[];
   board: BoardData | undefined;
+  taskLists?: TaskListContainer[];
   stackParentTitle?: string;
   onClose: () => void;
   onOpenSubtask: (taskId: string) => void;
@@ -175,7 +178,7 @@ export function TaskDetailPanel({
   const writeTime = canWriteTime(role);
 
   const mergeBoard = (updated: BoardTask) => {
-    queryClient.setQueryData<BoardData>(boardQueryKey(orgId, projectId), (current) =>
+    queryClient.setQueriesData<BoardData>({ queryKey: boardQueryPrefix(orgId, projectId) }, (current) =>
       current ? mergeMovedTask(current, updated) : current,
     );
     queryClient.setQueryData(["task", orgId, projectId, updated.id], updated);
@@ -186,20 +189,26 @@ export function TaskDetailPanel({
     mutationFn: (body: {
       title?: string;
       description?: string;
+      taskListId?: string;
       assigneeUserIds?: string[];
       dueDate?: string | null;
       startDate?: string | null;
       priority?: TaskPriority;
       labelIds?: string[];
     }) => patchTask(accessToken, orgId, projectId, taskId, body),
-    onSuccess: mergeBoard,
+    onSuccess: (updated, variables) => {
+      mergeBoard(updated);
+      if (variables.taskListId) {
+        void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+      }
+    },
   });
 
   const createLabelMutation = useMutation({
     mutationFn: (input: { name: string; color: string }) =>
       createLabel(accessToken, orgId, projectId, input),
     onSuccess: (label: BoardLabel) => {
-      queryClient.setQueryData<BoardData>(boardQueryKey(orgId, projectId), (current) => {
+      queryClient.setQueriesData<BoardData>({ queryKey: boardQueryPrefix(orgId, projectId) }, (current) => {
         if (!current) {
           return current;
         }
@@ -215,7 +224,7 @@ export function TaskDetailPanel({
     mutationFn: (labelId: string) => deleteLabel(accessToken, orgId, projectId, labelId),
     onSuccess: (_deleted, labelId) => {
       const strip = (labels: BoardLabel[]) => labels.filter((row) => row.id !== labelId);
-      queryClient.setQueryData<BoardData>(boardQueryKey(orgId, projectId), (current) => {
+      queryClient.setQueriesData<BoardData>({ queryKey: boardQueryPrefix(orgId, projectId) }, (current) => {
         if (!current) {
           return current;
         }
@@ -251,11 +260,12 @@ export function TaskDetailPanel({
     mutationFn: (title: string) =>
       createTask(accessToken, orgId, projectId, {
         title,
+        stageId: task!.stageId,
         taskListId: task!.taskListId,
         parentTaskId: taskId,
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
     },
   });
@@ -267,7 +277,7 @@ export function TaskDetailPanel({
       void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
-      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
     },
   });
   const commentPatch = useMutation({
@@ -287,7 +297,7 @@ export function TaskDetailPanel({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
-      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
     },
   });
 
@@ -365,7 +375,7 @@ export function TaskDetailPanel({
       void queryClient.invalidateQueries({ queryKey: timerKey(orgId) });
       void queryClient.invalidateQueries({ queryKey: timeEntriesKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
-      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
     },
   });
   const manualMutation = useMutation({
@@ -374,7 +384,7 @@ export function TaskDetailPanel({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: timeEntriesKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
-      void queryClient.invalidateQueries({ queryKey: boardQueryKey(orgId, projectId) });
+      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
     },
   });
 
@@ -482,6 +492,7 @@ export function TaskDetailPanel({
                 task={task}
                 members={members}
                 labels={board?.labels ?? task.labels}
+                taskLists={taskLists}
                 timeZone={timeZone}
                 canWrite={writeTasks}
                 canCreateLabels={createLabels}

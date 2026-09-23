@@ -114,7 +114,7 @@ export function ProjectLayout() {
           })}
         </nav>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-hidden">
         <Outlet />
       </div>
     </div>

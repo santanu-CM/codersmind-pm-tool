@@ -1,16 +1,19 @@
-import { NavLink, Outlet, useParams } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { TaskListsRail } from "./TaskListsRail";
 
 export function TasksLayout() {
   const { t } = useTranslation("common");
   const { projectId } = useParams();
+  const location = useLocation();
   const base = `/projects/${projectId}/tasks`;
+  const search = location.search;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 border-b border-neutral-200 px-6 py-2">
         <NavLink
-          to={`${base}/board`}
+          to={{ pathname: `${base}/board`, search }}
           className={({ isActive }) =>
             `px-2.5 py-1 text-caption font-medium ${
               isActive
@@ -22,7 +25,7 @@ export function TasksLayout() {
           {t("taskViewBoard")}
         </NavLink>
         <NavLink
-          to={`${base}/table`}
+          to={{ pathname: `${base}/table`, search }}
           className={({ isActive }) =>
             `px-2.5 py-1 text-caption font-medium ${
               isActive
@@ -34,8 +37,11 @@ export function TasksLayout() {
           {t("taskViewTable")}
         </NavLink>
       </div>
-      <div className="min-h-0 flex-1">
-        <Outlet />
+      <div className="flex min-h-0 flex-1">
+        <TaskListsRail />
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          <Outlet />
+        </div>
       </div>
     </div>
   );

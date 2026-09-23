@@ -92,7 +92,7 @@ async function seedOrg(params: {
   });
 
   const [todo, inProgress, done] = await prisma.$transaction([
-    prisma.taskList.create({
+    prisma.stage.create({
       data: {
         orgId: org.id,
         projectId: project.id,
@@ -100,7 +100,7 @@ async function seedOrg(params: {
         position: 0,
       },
     }),
-    prisma.taskList.create({
+    prisma.stage.create({
       data: {
         orgId: org.id,
         projectId: project.id,
@@ -108,7 +108,7 @@ async function seedOrg(params: {
         position: 1,
       },
     }),
-    prisma.taskList.create({
+    prisma.stage.create({
       data: {
         orgId: org.id,
         projectId: project.id,
@@ -119,11 +119,21 @@ async function seedOrg(params: {
     }),
   ]);
 
+  const general = await prisma.taskList.create({
+    data: {
+      orgId: org.id,
+      projectId: project.id,
+      name: "General",
+      position: 0,
+    },
+  });
+
   const parent = await prisma.task.create({
     data: {
       orgId: org.id,
       projectId: project.id,
-      taskListId: todo.id,
+      stageId: todo.id,
+      taskListId: general.id,
       number: 1,
       title: "Plan website redesign",
       description: "Parent task with a single subtask",
@@ -141,7 +151,8 @@ async function seedOrg(params: {
     data: {
       orgId: org.id,
       projectId: project.id,
-      taskListId: todo.id,
+      stageId: todo.id,
+      taskListId: general.id,
       parentTaskId: parent.id,
       number: 2,
       title: "Draft homepage wireframes",
@@ -158,7 +169,8 @@ async function seedOrg(params: {
     data: {
       orgId: org.id,
       projectId: project.id,
-      taskListId: inProgress.id,
+      stageId: inProgress.id,
+      taskListId: general.id,
       number: 3,
       title: "Fix overdue billing copy",
       description: "Due date is a calendar DATE in the past",
@@ -176,7 +188,8 @@ async function seedOrg(params: {
     data: {
       orgId: org.id,
       projectId: project.id,
-      taskListId: done.id,
+      stageId: done.id,
+      taskListId: general.id,
       number: 4,
       title: "Kickoff notes",
       description: "Completed seed task",
@@ -193,7 +206,8 @@ async function seedOrg(params: {
     data: {
       orgId: org.id,
       projectId: project.id,
-      taskListId: todo.id,
+      stageId: todo.id,
+      taskListId: general.id,
       number: 5,
       title: "Collect brand assets",
       description: "Has a comment, label, attachment, and time log",

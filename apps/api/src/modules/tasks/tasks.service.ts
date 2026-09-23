@@ -7,7 +7,7 @@ import type { NotificationsService } from "../notifications/notifications.servic
 import { formatCalendarDate, parseCalendarDate } from "./tasks.dates.js";
 import type { TaskEventPublisher } from "./tasks.events.js";
 import { isPermutation } from "./tasks.order.js";
-import { isTaskNestingDbError, type LabelRecord, type TaskListRecord, type TaskRecord, type TasksRepository } from "./tasks.repository.js";
+import { isTaskNestingDbError, type LabelRecord, type StageRecord, type TaskListRecord, type TaskRecord, type TasksRepository } from "./tasks.repository.js";
 
 const MAX_ASSIGNEES = 25;
 
@@ -31,7 +31,7 @@ function canBeAssignee(role: OrgRole, isProjectMember: boolean): boolean {
   return isProjectMember || role === "admin" || role === "manager";
 }
 
-function toPublicList(list: TaskListRecord) {
+function toPublicStage(list: StageRecord) {
   return {
     id: list.id,
     orgId: list.orgId,
@@ -39,6 +39,18 @@ function toPublicList(list: TaskListRecord) {
     name: list.name,
     position: list.position,
     isDoneColumn: list.isDoneColumn,
+    createdAt: list.createdAt.toISOString(),
+    updatedAt: list.updatedAt.toISOString(),
+  };
+}
+
+function toPublicTaskList(list: TaskListRecord) {
+  return {
+    id: list.id,
+    orgId: list.orgId,
+    projectId: list.projectId,
+    name: list.name,
+    position: list.position,
     createdAt: list.createdAt.toISOString(),
     updatedAt: list.updatedAt.toISOString(),
   };
@@ -62,6 +74,7 @@ function toPublicTask(
     id: task.id,
     orgId: task.orgId,
     projectId: task.projectId,
+    stageId: task.stageId,
     taskListId: task.taskListId,
     parentTaskId: task.parentTaskId,
     number: task.number,
@@ -103,6 +116,7 @@ function taskFieldChanges(
   input: {
     title?: string;
     description?: string;
+    taskListId?: string;
     assigneeUserIds?: string[];
     dueDate?: Date | null;
     startDate?: Date | null;
@@ -117,6 +131,9 @@ function taskFieldChanges(
   }
   if (input.description !== undefined && input.description !== before.description) {
     changes.push({ field: "description" });
+  }
+  if (input.taskListId !== undefined && input.taskListId !== before.taskListId) {
+    changes.push({ field: "taskListId", from: before.taskListId, to: input.taskListId });
   }
   if (input.assigneeUserIds !== undefined) {
     const fromSorted = [...before.assigneeUserIds].sort();
@@ -159,13 +176,88 @@ export class TasksService {
     private readonly notifications?: Pick<NotificationsService, "createTaskAssigned">,
   ) {}
 
+  async listStages(actor: Actor) {
+    await this.requireVisibleProject(actor);
+    const rows = await this.repo.listStages(actor.orgId, actor.projectId);
+    return rows.map(toPublicStage);
+  }
+
+  async createStage(actor: Actor, input: { name: string; isDoneColumn?: boolean; bodyOrgId?: string }) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const row = await this.repo.createStage({
+      orgId: actor.orgId,
+      projectId: actor.projectId,
+      name: input.name,
+      isDoneColumn: input.isDoneColumn ?? false,
+    });
+    return toPublicStage(row);
+  }
+
+  async patchStage(
+    actor: Actor,
+    stageId: string,
+    input: { name?: string; isDoneColumn?: boolean; bodyOrgId?: string },
+  ) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const updated = await this.repo.updateStage({
+      orgId: actor.orgId,
+      projectId: actor.projectId,
+      stageId,
+      name: input.name,
+      isDoneColumn: input.isDoneColumn,
+    });
+    if (!updated) {
+      throw new AppError(ErrorCode.STAGE_NOT_FOUND, "Stage not found", 404);
+    }
+    return toPublicStage(updated);
+  }
+
+  async deleteStage(actor: Actor, stageId: string) {
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const list = await this.repo.findStage(actor.orgId, actor.projectId, stageId);
+    if (!list) {
+      throw new AppError(ErrorCode.STAGE_NOT_FOUND, "Stage not found", 404);
+    }
+    const remaining = await this.repo.countStages(actor.orgId, actor.projectId);
+    if (remaining <= 1) {
+      throw new AppError(ErrorCode.STAGE_LAST_REMAINING, "Cannot delete the last stage", 409);
+    }
+    const live = await this.repo.countLiveTasksInStage(actor.orgId, actor.projectId, stageId);
+    if (live > 0) {
+      throw new AppError(
+        ErrorCode.STAGE_NOT_EMPTY,
+        `Stage still has ${live} live task(s) across task lists`,
+        409,
+      );
+    }
+    await this.repo.deleteStage(actor.orgId, actor.projectId, stageId);
+    return { deleted: true };
+  }
+
+  async reorderStages(actor: Actor, input: { orderedIds: string[]; bodyOrgId?: string }) {
+    void input.bodyOrgId;
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const lists = await this.repo.listStages(actor.orgId, actor.projectId);
+    if (!isPermutation(input.orderedIds, lists.map((row) => row.id))) {
+      throw new AppError(ErrorCode.STAGE_REORDER_MISMATCH, "orderedIds must list every stage once", 400);
+    }
+    const rows = await this.repo.reorderStages(actor.orgId, actor.projectId, input.orderedIds);
+    return rows.map(toPublicStage);
+  }
+
   async listTaskLists(actor: Actor) {
     await this.requireVisibleProject(actor);
     const rows = await this.repo.listTaskLists(actor.orgId, actor.projectId);
-    return rows.map(toPublicList);
+    return rows.map(toPublicTaskList);
   }
 
-  async createTaskList(actor: Actor, input: { name: string; isDoneColumn?: boolean; bodyOrgId?: string }) {
+  async createTaskList(actor: Actor, input: { name: string; bodyOrgId?: string }) {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
     this.requireListWrite(actor.role);
@@ -173,16 +265,11 @@ export class TasksService {
       orgId: actor.orgId,
       projectId: actor.projectId,
       name: input.name,
-      isDoneColumn: input.isDoneColumn ?? false,
     });
-    return toPublicList(row);
+    return toPublicTaskList(row);
   }
 
-  async patchTaskList(
-    actor: Actor,
-    taskListId: string,
-    input: { name?: string; isDoneColumn?: boolean; bodyOrgId?: string },
-  ) {
+  async patchTaskList(actor: Actor, taskListId: string, input: { name?: string; bodyOrgId?: string }) {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
     this.requireListWrite(actor.role);
@@ -191,12 +278,11 @@ export class TasksService {
       projectId: actor.projectId,
       taskListId,
       name: input.name,
-      isDoneColumn: input.isDoneColumn,
     });
     if (!updated) {
       throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
     }
-    return toPublicList(updated);
+    return toPublicTaskList(updated);
   }
 
   async deleteTaskList(actor: Actor, taskListId: string) {
@@ -210,7 +296,7 @@ export class TasksService {
     if (remaining <= 1) {
       throw new AppError(ErrorCode.TASK_LIST_LAST_REMAINING, "Cannot delete the last task list", 409);
     }
-    const live = await this.repo.countLiveTasksInList(actor.orgId, actor.projectId, taskListId);
+    const live = await this.repo.countLiveTasksInTaskList(actor.orgId, actor.projectId, taskListId);
     if (live > 0) {
       throw new AppError(ErrorCode.TASK_LIST_NOT_EMPTY, "Task list still has tasks", 409);
     }
@@ -224,27 +310,52 @@ export class TasksService {
     this.requireListWrite(actor.role);
     const lists = await this.repo.listTaskLists(actor.orgId, actor.projectId);
     if (!isPermutation(input.orderedIds, lists.map((row) => row.id))) {
-      throw new AppError(ErrorCode.TASK_LIST_REORDER_MISMATCH, "orderedIds must list every task list once", 400);
+      throw new AppError(
+        ErrorCode.TASK_LIST_REORDER_MISMATCH,
+        "orderedIds must list every task list once",
+        400,
+      );
     }
     const rows = await this.repo.reorderTaskLists(actor.orgId, actor.projectId, input.orderedIds);
-    return rows.map(toPublicList);
+    return rows.map(toPublicTaskList);
   }
 
-  async getBoard(actor: Actor) {
+  async getBoard(actor: Actor, filterTaskListId?: string | null) {
     await this.requireVisibleProject(actor);
-    const [lists, tasks, labels, commentCounts, loggedSeconds] = await Promise.all([
+    if (filterTaskListId) {
+      const taskList = await this.repo.findTaskList(actor.orgId, actor.projectId, filterTaskListId);
+      if (!taskList) {
+        throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+      }
+    }
+    const [lists, taskLists, tasks, labels, commentCounts, loggedSeconds] = await Promise.all([
+      this.repo.listStages(actor.orgId, actor.projectId),
       this.repo.listTaskLists(actor.orgId, actor.projectId),
-      this.repo.listTasks(actor.orgId, actor.projectId),
+      this.repo.listTasks(actor.orgId, actor.projectId, filterTaskListId ?? null),
       this.repo.listLabels(actor.orgId, actor.projectId),
       this.repo.countCommentsByTask(actor.orgId, actor.projectId),
       this.repo.sumLoggedSecondsByTask(actor.orgId, actor.projectId),
     ]);
+    const taskListPosition = new Map(taskLists.map((row) => [row.id, row.position]));
+    const sortedTasks = [...tasks].sort((a, b) => {
+      if (!filterTaskListId) {
+        const listPosA = taskListPosition.get(a.taskListId) ?? 0;
+        const listPosB = taskListPosition.get(b.taskListId) ?? 0;
+        if (listPosA !== listPosB) {
+          return listPosA - listPosB;
+        }
+      }
+      if (a.position !== b.position) {
+        return a.position - b.position;
+      }
+      return a.id.localeCompare(b.id);
+    });
     const byList = new Map<string, ReturnType<typeof toPublicTask>[]>();
     for (const list of lists) {
       byList.set(list.id, []);
     }
-    for (const task of tasks) {
-      const bucket = byList.get(task.taskListId);
+    for (const task of sortedTasks) {
+      const bucket = byList.get(task.stageId);
       if (bucket) {
         bucket.push(
           toPublicTask(task, {
@@ -256,7 +367,7 @@ export class TasksService {
     }
     return {
       lists: lists.map((list) => ({
-        ...toPublicList(list),
+        ...toPublicStage(list),
         tasks: byList.get(list.id) ?? [],
       })),
       labels: labels.map(toPublicLabel),
@@ -301,6 +412,7 @@ export class TasksService {
     actor: Actor,
     input: {
       title: string;
+      stageId: string;
       taskListId: string;
       description?: string;
       parentTaskId?: string;
@@ -314,12 +426,19 @@ export class TasksService {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
     this.requireTaskCreate(actor.role);
-    const list = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
-    if (!list) {
-      throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+    const stage = await this.repo.findStage(actor.orgId, actor.projectId, input.stageId);
+    if (!stage) {
+      throw new AppError(ErrorCode.STAGE_NOT_FOUND, "Stage not found", 404);
     }
+    let taskListId = input.taskListId;
     if (input.parentTaskId) {
-      await this.requireValidParent(actor, input.parentTaskId);
+      const parent = await this.requireValidParent(actor, input.parentTaskId);
+      taskListId = parent.taskListId;
+    } else {
+      const taskList = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
+      if (!taskList) {
+        throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+      }
     }
     await this.requireLabels(actor, input.labelIds ?? []);
     const assigneeUserIds = await this.requireAssignees(actor, input.assigneeUserIds ?? []);
@@ -330,7 +449,8 @@ export class TasksService {
       created = await this.repo.createTask({
         orgId: actor.orgId,
         projectId: actor.projectId,
-        taskListId: input.taskListId,
+        stageId: input.stageId,
+        taskListId,
         parentTaskId: input.parentTaskId ?? null,
         title: input.title,
         description: sanitizeDescriptionHtml(input.description ?? ""),
@@ -340,7 +460,7 @@ export class TasksService {
         createdByUserId: actor.userId,
         dueDate,
         labelIds: input.labelIds ?? [],
-        completedAt: list.isDoneColumn ? now : null,
+        completedAt: stage.isDoneColumn ? now : null,
         audit: {
           orgId: actor.orgId,
           actorUserId: actor.userId,
@@ -369,6 +489,7 @@ export class TasksService {
     input: {
       title?: string;
       description?: string;
+      taskListId?: string;
       assigneeUserIds?: string[];
       dueDate?: string | null;
       startDate?: string | null;
@@ -384,6 +505,12 @@ export class TasksService {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
     }
     this.requireTaskMutate(actor, existing);
+    if (input.taskListId !== undefined && input.taskListId !== existing.taskListId) {
+      const taskList = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
+      if (!taskList) {
+        throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+      }
+    }
     if (input.labelIds) {
       await this.requireLabels(actor, input.labelIds);
     }
@@ -415,6 +542,7 @@ export class TasksService {
       {
         title: input.title,
         description,
+        taskListId: input.taskListId,
         assigneeUserIds,
         dueDate,
         startDate,
@@ -429,6 +557,7 @@ export class TasksService {
       taskId,
       title: input.title,
       description,
+      taskListId: input.taskListId,
       assigneeUserIds,
       assignedByUserId: actor.userId,
       dueDate,
@@ -479,7 +608,7 @@ export class TasksService {
       orgId: deleted.orgId,
       projectId: deleted.projectId,
       taskId: deleted.id,
-      taskListId: deleted.taskListId,
+      stageId: deleted.stageId,
       title: deleted.title,
       actorUserId: actor.userId,
       change: "deleted",
@@ -488,7 +617,7 @@ export class TasksService {
     return { deleted: true };
   }
 
-  async moveTask(actor: Actor, taskId: string, input: { taskListId: string; index: number; bodyOrgId?: string }) {
+  async moveTask(actor: Actor, taskId: string, input: { stageId: string; index: number; bodyOrgId?: string }) {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
     const existing = await this.repo.findTask(actor.orgId, actor.projectId, taskId);
@@ -496,19 +625,19 @@ export class TasksService {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
     }
     this.requireTaskMutate(actor, existing);
-    const dest = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
+    const dest = await this.repo.findStage(actor.orgId, actor.projectId, input.stageId);
     if (!dest) {
-      throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+      throw new AppError(ErrorCode.STAGE_NOT_FOUND, "Stage not found", 404);
     }
-    const listChanged = existing.taskListId !== dest.id;
+    const listChanged = existing.stageId !== dest.id;
     const source = listChanged
-      ? await this.repo.findTaskList(actor.orgId, actor.projectId, existing.taskListId)
+      ? await this.repo.findStage(actor.orgId, actor.projectId, existing.stageId)
       : null;
     const moved = await this.repo.moveTask({
       orgId: actor.orgId,
       projectId: actor.projectId,
       taskId,
-      destListId: input.taskListId,
+      destStageId: input.stageId,
       index: input.index,
       now: this.clock.now(),
       ...(listChanged
@@ -521,9 +650,9 @@ export class TasksService {
               resourceId: taskId,
               taskId,
               metadata: {
-                fromTaskListId: existing.taskListId,
-                fromName: source?.name ?? existing.taskListId,
-                toTaskListId: dest.id,
+                fromStageId: existing.stageId,
+                fromName: source?.name ?? existing.stageId,
+                toStageId: dest.id,
                 toName: dest.name,
               },
             },
@@ -537,7 +666,7 @@ export class TasksService {
       orgId: moved.orgId,
       projectId: moved.projectId,
       taskId: moved.id,
-      taskListId: moved.taskListId,
+      stageId: moved.stageId,
       title: moved.title,
       actorUserId: actor.userId,
       change: "moved",
@@ -639,7 +768,7 @@ export class TasksService {
     throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
   }
 
-  private async requireValidParent(actor: Actor, parentTaskId: string) {
+  private async requireValidParent(actor: Actor, parentTaskId: string): Promise<TaskRecord> {
     const parent = await this.repo.findTask(actor.orgId, actor.projectId, parentTaskId);
     if (!parent) {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Parent task not found", 404);
@@ -650,6 +779,7 @@ export class TasksService {
     if (actor.role === "client") {
       this.requireTaskMutate(actor, parent);
     }
+    return parent;
   }
 
   private async requireLabels(actor: Actor, labelIds: string[]) {
@@ -689,7 +819,7 @@ export class TasksService {
       orgId: created.orgId,
       projectId: created.projectId,
       taskId: created.id,
-      taskListId: created.taskListId,
+      stageId: created.stageId,
       title: created.title,
       actorUserId: actor.userId,
       change: "created",
@@ -730,7 +860,7 @@ export class TasksService {
       orgId: after.orgId,
       projectId: after.projectId,
       taskId: after.id,
-      taskListId: after.taskListId,
+      stageId: after.stageId,
       title: after.title,
       actorUserId: actor.userId,
       change,

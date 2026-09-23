@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext";
 import { useBoard, createErrorMessage, deleteErrorMessage } from "../board/useBoard";
 import type { BoardData, BoardTask } from "../board/api";
 import { canCreateTasks } from "../board/permissions";
+import { useTaskLists } from "../projects/useTaskLists";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
 import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
@@ -34,11 +35,20 @@ export function TablePage() {
   const stackTaskId = searchParams.get("task");
   const stackSubtaskId = searchParams.get("subtask");
   const openTaskId = stackSubtaskId ?? stackTaskId;
+  const listParam = searchParams.get("list");
+  const taskListFilter =
+    listParam && listParam !== "all" ? listParam : null;
   const { boardQuery, membersQuery, createMutation, deleteMutation } = useBoard(
     accessToken,
     orgId,
     pathProjectId ?? null,
+    taskListFilter,
   );
+  const { listsQuery } = useTaskLists(accessToken, orgId, pathProjectId ?? null);
+  const defaultTaskListId =
+    taskListFilter ??
+    listsQuery.data?.[0]?.id ??
+    null;
 
   useEffect(() => {
     if (!orgReady || !projectsResolved || !pathProjectId) {
@@ -109,13 +119,20 @@ export function TablePage() {
           timeZone={user?.timezone ?? "UTC"}
           role={org?.role}
           userId={user?.id}
-          canCreate={canCreate}
+          canCreate={canCreate && Boolean(defaultTaskListId)}
           createPending={createMutation.isPending}
           createError={
             createMutation.isError ? createErrorMessage(t, tc, createMutation.error) : undefined
           }
-          onCreate={async (taskListId, title) => {
-            await createMutation.mutateAsync({ title, taskListId });
+          onCreate={async (stageId, title) => {
+            if (!defaultTaskListId) {
+              return;
+            }
+            await createMutation.mutateAsync({
+              title,
+              stageId,
+              taskListId: defaultTaskListId,
+            });
           }}
           onOpenTask={(taskId) => {
             setSearchParams(
@@ -159,6 +176,7 @@ export function TablePage() {
           timeZone={user.timezone ?? "UTC"}
           members={membersQuery.data ?? []}
           board={boardQuery.data}
+          taskLists={listsQuery.data ?? []}
           stackParentTitle={stackSubtaskId ? stackParentTitle : undefined}
           onClose={() => {
             setSearchParams(

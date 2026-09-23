@@ -25,7 +25,7 @@ export type TaskUpdatedInput = {
   orgId: string;
   projectId: string;
   taskId: string;
-  taskListId: string;
+  stageId: string;
   title: string;
   actorUserId: string;
   change: TaskUpdatedV1["payload"]["change"];
@@ -70,7 +70,7 @@ export function buildTaskUpdatedEvent(input: TaskUpdatedInput): TaskUpdatedV1 {
       orgId: input.orgId,
       projectId: input.projectId,
       taskId: input.taskId,
-      taskListId: input.taskListId,
+      stageId: input.stageId,
       title: input.title,
       actorUserId: input.actorUserId,
       change: input.change,

@@ -132,7 +132,7 @@ export type TaskUpdatedV1 = {
     orgId: string;
     projectId: string;
     taskId: string;
-    taskListId: string;
+    stageId: string;
     title: string;
     actorUserId: string;
     change: "created" | "updated" | "moved" | "deleted";

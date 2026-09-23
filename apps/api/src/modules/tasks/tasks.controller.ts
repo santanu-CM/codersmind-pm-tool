@@ -1,15 +1,20 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { AppError, ErrorCode } from "../../errors.js";
 import {
+  boardQuerySchema,
   createLabelBodySchema,
   createTaskBodySchema,
   createTaskListBodySchema,
+  createStageBodySchema,
   labelParamsSchema,
   moveTaskBodySchema,
   patchTaskBodySchema,
   patchTaskListBodySchema,
+  patchStageBodySchema,
   projectParamsSchema,
+  reorderStagesBodySchema,
   reorderTaskListsBodySchema,
+  stageParamsSchema,
   taskListParamsSchema,
   taskParamsSchema,
 } from "./tasks.schemas.js";
@@ -51,16 +56,56 @@ function actor(request: FastifyRequest) {
 
 export function createTasksController(service: TasksService) {
   return {
+    async listStages(request: FastifyRequest, reply: FastifyReply) {
+      const lists = await service.listStages(actor(request));
+      return ok(reply, { stages: lists });
+    },
+
+    async createStage(request: FastifyRequest, reply: FastifyReply) {
+      const body = createStageBodySchema.parse(request.body);
+      const data = await service.createStage(actor(request), {
+        name: body.name,
+        isDoneColumn: body.isDoneColumn,
+        bodyOrgId: body.orgId,
+      });
+      return created(reply, data);
+    },
+
+    async patchStage(request: FastifyRequest, reply: FastifyReply) {
+      const params = stageParamsSchema.parse(request.params);
+      const body = patchStageBodySchema.parse(request.body);
+      const data = await service.patchStage(actor(request), params.stageId, {
+        name: body.name,
+        isDoneColumn: body.isDoneColumn,
+        bodyOrgId: body.orgId,
+      });
+      return ok(reply, data);
+    },
+
+    async deleteStage(request: FastifyRequest, reply: FastifyReply) {
+      const params = stageParamsSchema.parse(request.params);
+      const data = await service.deleteStage(actor(request), params.stageId);
+      return ok(reply, data);
+    },
+
+    async reorderStages(request: FastifyRequest, reply: FastifyReply) {
+      const body = reorderStagesBodySchema.parse(request.body);
+      const data = await service.reorderStages(actor(request), {
+        orderedIds: body.orderedIds,
+        bodyOrgId: body.orgId,
+      });
+      return ok(reply, { stages: data });
+    },
+
     async listTaskLists(request: FastifyRequest, reply: FastifyReply) {
-      const lists = await service.listTaskLists(actor(request));
-      return ok(reply, { taskLists: lists });
+      const taskLists = await service.listTaskLists(actor(request));
+      return ok(reply, { taskLists });
     },
 
     async createTaskList(request: FastifyRequest, reply: FastifyReply) {
       const body = createTaskListBodySchema.parse(request.body);
       const data = await service.createTaskList(actor(request), {
         name: body.name,
-        isDoneColumn: body.isDoneColumn,
         bodyOrgId: body.orgId,
       });
       return created(reply, data);
@@ -71,7 +116,6 @@ export function createTasksController(service: TasksService) {
       const body = patchTaskListBodySchema.parse(request.body);
       const data = await service.patchTaskList(actor(request), params.taskListId, {
         name: body.name,
-        isDoneColumn: body.isDoneColumn,
         bodyOrgId: body.orgId,
       });
       return ok(reply, data);
@@ -93,7 +137,8 @@ export function createTasksController(service: TasksService) {
     },
 
     async getBoard(request: FastifyRequest, reply: FastifyReply) {
-      const data = await service.getBoard(actor(request));
+      const query = boardQuerySchema.parse(request.query ?? {});
+      const data = await service.getBoard(actor(request), query.taskListId ?? null);
       return ok(reply, data);
     },
 
@@ -118,6 +163,7 @@ export function createTasksController(service: TasksService) {
       const body = createTaskBodySchema.parse(request.body);
       const data = await service.createTask(actor(request), {
         title: body.title,
+        stageId: body.stageId,
         taskListId: body.taskListId,
         description: body.description,
         parentTaskId: body.parentTaskId,
@@ -136,6 +182,7 @@ export function createTasksController(service: TasksService) {
       const data = await service.patchTask(actor(request), params.taskId, {
         title: body.title,
         description: body.description,
+        taskListId: body.taskListId,
         assigneeUserIds: body.assigneeUserIds,
         dueDate: body.dueDate,
         startDate: body.startDate,
@@ -156,7 +203,7 @@ export function createTasksController(service: TasksService) {
       const params = taskParamsSchema.parse(request.params);
       const body = moveTaskBodySchema.parse(request.body);
       const data = await service.moveTask(actor(request), params.taskId, {
-        taskListId: body.taskListId,
+        stageId: body.stageId,
         index: body.index,
         bodyOrgId: body.orgId,
       });

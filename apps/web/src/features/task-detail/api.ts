@@ -16,6 +16,7 @@ export function patchTask(
   body: {
     title?: string;
     description?: string;
+    taskListId?: string;
     assigneeUserIds?: string[];
     dueDate?: string | null;
     startDate?: string | null;

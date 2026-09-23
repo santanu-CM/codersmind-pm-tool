@@ -12,7 +12,7 @@ export function AppShell() {
           <TopBar />
           <div className="flex min-h-0 flex-1">
             <Sidebar />
-            <main className="min-w-0 flex-1 overflow-auto">
+            <main className="min-h-0 min-w-0 flex-1 overflow-auto">
               <Outlet />
             </main>
           </div>

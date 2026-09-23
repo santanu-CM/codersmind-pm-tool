@@ -16,9 +16,17 @@
   "addListSubmit": "Add",
   "addListCancel": "Cancel",
   "renameListPlaceholder": "Column name",
+  "renameListSave": "Save",
+  "completionColumn": {
+    "label": "Completion column",
+    "hint": "Tasks here count as done and are not overdue. Only one column per project.",
+    "badge": "Done"
+  },
   "listActions": {
     "menu": "Column actions",
     "drag": "Drag to reorder column",
+    "rename": "Rename column",
+    "renameHint": "Click to rename this column (applies across all task lists)",
     "delete": "Delete column",
     "deleteConfirm": "Delete “{{name}}”? Columns with tasks cannot be deleted.",
     "deleteLastBlocked": "You cannot delete the only remaining column.",
@@ -64,7 +72,30 @@
     "listRenameFailed": "Couldn't rename that column. Try again.",
     "listDeleteFailed": "Couldn't delete that column. Try again.",
     "listReorderFailed": "Couldn't reorder columns. Try again.",
-    "listNotEmptyHint": "Move or delete the tasks in this column first."
+    "listNotEmptyHint": "Move or delete the tasks in this column first.",
+    "taskListCreateFailed": "Couldn't add that task list. Try again.",
+    "taskListRenameFailed": "Couldn't rename that task list. Try again.",
+    "taskListDeleteFailed": "Couldn't delete that task list. Try again.",
+    "taskListReorderFailed": "Couldn't reorder task lists. Try again."
+  },
+  "taskLists": {
+    "title": "Task lists",
+    "all": "All",
+    "loading": "Loading…",
+    "loadError": "Couldn't load task lists.",
+    "add": "+ Add task list",
+    "addPlaceholder": "Task list name",
+    "addSubmit": "Add",
+    "addCancel": "Cancel",
+    "rename": "Rename",
+    "renamePlaceholder": "Task list name",
+    "menu": "Task list actions",
+    "drag": "Drag to reorder task list",
+    "delete": "Delete task list",
+    "deleteConfirm": "Delete “{{name}}”? Task lists with tasks cannot be deleted.",
+    "deleteLastBlocked": "You cannot delete the only remaining task list.",
+    "deleteCancel": "Cancel",
+    "deleteConfirmAction": "Delete"
   },
   "table": {
     "title": "Table",
@@ -80,15 +111,17 @@
       "dueDate": "Due date",
       "priority": "Priority",
       "status": "Status",
+      "loggedTime": "Logged time",
       "labels": "Labels",
       "actions": "Actions"
     },
     "filters": {
-      "list": "Status",
+      "status": "Status",
       "assignee": "Assignee",
       "priority": "Priority",
       "due": "Due date",
-      "all": "All"
+      "all": "All",
+      "clearAll": "Clear all filters"
     },
     "due": {
       "overdue": "Overdue",

@@ -4,7 +4,7 @@ export type GanttTask = {
   id: string;
   orgId: string;
   projectId: string;
-  taskListId: string;
+  stageId: string;
   parentTaskId: string | null;
   number: number;
   title: string;

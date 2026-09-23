@@ -31,6 +31,8 @@
   "noDueDate": "No due date",
   "noStartDate": "No start date",
   "priorityLabel": "Priority",
+  "taskListLabel": "Task list",
+  "taskListUnknown": "Unknown list",
   "labelsLabel": "Labels",
   "noLabels": "No labels",
   "labelAdd": "Add labels",

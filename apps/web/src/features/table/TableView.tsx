@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Calendar, ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { descriptionPlainText } from "../../lib/html";
+import { useSearchParams } from "react-router-dom";
 import { AddTaskForm } from "../board/AddTaskForm";
 import type { BoardData, BoardTask, OrgMember, TaskPriority } from "../board/api";
 import { AssigneeAvatars } from "../board/AssigneeAvatars";
@@ -9,6 +9,7 @@ import { formatDueDate } from "../board/dates";
 import { LabelChip } from "../board/LabelChip";
 import { TaskActionsMenu } from "../board/TaskActionsMenu";
 import { resolveAvatarPeople } from "../board/UserAvatar";
+import { formatDuration } from "../task-detail/files";
 import {
   visibleRows,
   type AssigneeFilter,
@@ -16,6 +17,7 @@ import {
   type PriorityFilter,
   type SortDir,
   type SortKey,
+  type StatusFilter,
 } from "./rows";
 
 const PRIORITIES: TaskPriority[] = ["none", "low", "medium", "high", "urgent"];
@@ -41,12 +43,13 @@ export function TableView({
   canCreate: boolean;
   createPending: boolean;
   createError?: string;
-  onCreate: (taskListId: string, title: string) => Promise<void> | void;
+  onCreate: (stageId: string, title: string) => Promise<void> | void;
   onOpenTask: (taskId: string) => void;
   onDeleteTask: (task: BoardTask) => void;
 }) {
   const { t } = useTranslation("board");
-  const [listId, setListId] = useState("all");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [statusId, setStatusId] = useState<StatusFilter>("all");
   const [assignee, setAssignee] = useState<AssigneeFilter>("all");
   const [priority, setPriority] = useState<PriorityFilter>("all");
   const [due, setDue] = useState<DueFilter>("all");
@@ -54,13 +57,40 @@ export function TableView({
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
+  const listParam = searchParams.get("list");
+  const taskListActive = Boolean(listParam && listParam !== "all");
+
   const { all, visible } = useMemo(
-    () => visibleRows(board, { listId, assignee, priority, due }, sortKey, sortDir, timeZone, collapsed),
-    [board, listId, assignee, priority, due, sortKey, sortDir, timeZone, collapsed],
+    () =>
+      visibleRows(board, { statusId, assignee, priority, due }, sortKey, sortDir, timeZone, collapsed),
+    [board, statusId, assignee, priority, due, sortKey, sortDir, timeZone, collapsed],
   );
 
   const memberById = useMemo(() => new Map(members.map((member) => [member.userId, member])), [members]);
-  const createListId = listId !== "all" ? listId : (board.lists[0]?.id ?? "");
+  const createListId = statusId !== "all" ? statusId : (board.lists[0]?.id ?? "");
+  const filtersActive =
+    statusId !== "all" ||
+    assignee !== "all" ||
+    priority !== "all" ||
+    due !== "all" ||
+    taskListActive;
+
+  function clearAllFilters() {
+    setStatusId("all");
+    setAssignee("all");
+    setPriority("all");
+    setDue("all");
+    if (taskListActive) {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete("list");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }
 
   function toggleSort(key: SortKey) {
     if (sortKey !== key) {
@@ -104,13 +134,13 @@ export function TableView({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap gap-3 border-b border-neutral-200 px-6 py-3">
+      <div className="flex flex-wrap items-center gap-3 border-b border-neutral-200 px-6 py-3">
         <label className="flex items-center gap-2 text-caption text-neutral-700">
-          {t("table.filters.list")}
+          {t("table.filters.status")}
           <select
             className="field"
-            value={listId}
-            onChange={(event) => setListId(event.target.value)}
+            value={statusId}
+            onChange={(event) => setStatusId(event.target.value as StatusFilter)}
           >
             <option value="all">{t("table.filters.all")}</option>
             {board.lists.map((list) => (
@@ -160,6 +190,15 @@ export function TableView({
             <option value="none">{t("table.due.none")}</option>
           </select>
         </label>
+        {filtersActive ? (
+          <button
+            type="button"
+            className="text-caption font-medium text-brand-500 hover:text-brand-600"
+            onClick={clearAllFilters}
+          >
+            {t("table.filters.clearAll")}
+          </button>
+        ) : null}
       </div>
       {canCreate && createListId ? (
         <div className="border-b border-neutral-200 px-6 py-3">
@@ -212,6 +251,9 @@ export function TableView({
                   </button>
                 </th>
                 <th className="px-3 py-2 text-caption font-medium text-neutral-500">{t("table.columns.status")}</th>
+                <th className="px-3 py-2 text-caption font-medium text-neutral-500">
+                  {t("table.columns.loggedTime")}
+                </th>
                 <th className="px-3 py-2 text-caption font-medium text-neutral-500">{t("table.columns.labels")}</th>
                 <th className="px-3 py-2 pr-6 text-caption font-medium text-neutral-500">
                   <span className="sr-only">{t("table.columns.actions")}</span>
@@ -223,7 +265,8 @@ export function TableView({
                 const assignees = resolveAvatarPeople(row.assigneeUserIds, memberById);
                 const dueLabel = formatDueDate(row.dueDate, timeZone);
                 const isCollapsed = collapsed.has(row.id);
-                const snippet = descriptionPlainText(row.description);
+                const logged =
+                  row.loggedSeconds > 0 ? formatDuration(row.loggedSeconds) : null;
                 return (
                   <tr key={row.id} className="border-b border-neutral-200 even:bg-neutral-50 hover:bg-brand-50">
                     <td className="px-6 py-2.5">
@@ -245,27 +288,17 @@ export function TableView({
                         ) : (
                           <span className="inline-block h-6 w-6 shrink-0" aria-hidden />
                         )}
-                        <div className="min-w-0 flex-1">
-                          <button
-                            type="button"
-                            className="min-w-0 w-full p-0 text-left text-body font-medium text-brand-500 hover:text-brand-600"
-                            onClick={() => onOpenTask(row.id)}
-                            aria-label={t("table.openTask", { title: row.title })}
-                          >
-                            <span className="mr-2 text-caption font-normal text-neutral-500">
-                              #{row.number}
-                            </span>
-                            {row.title}
-                          </button>
-                          {snippet ? (
-                            <p
-                              className="mt-0.5 line-clamp-1 text-caption font-normal text-neutral-500"
-                              title={snippet}
-                            >
-                              {snippet}
-                            </p>
-                          ) : null}
-                        </div>
+                        <button
+                          type="button"
+                          className="min-w-0 flex-1 p-0 text-left text-body font-medium text-brand-500 hover:text-brand-600"
+                          onClick={() => onOpenTask(row.id)}
+                          aria-label={t("table.openTask", { title: row.title })}
+                        >
+                          <span className="mr-2 text-caption font-normal text-neutral-500">
+                            #{row.number}
+                          </span>
+                          {row.title}
+                        </button>
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">
@@ -286,6 +319,7 @@ export function TableView({
                     </td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">{t(`priority.${row.priority}`)}</td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">{row.listName}</td>
+                    <td className="px-3 py-2.5 text-body text-neutral-700">{logged ?? "—"}</td>
                     <td className="px-3 py-2.5">
                       {row.labels.length === 0 ? (
                         <span className="text-body text-neutral-500">—</span>

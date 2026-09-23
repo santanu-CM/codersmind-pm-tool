@@ -124,7 +124,7 @@ class Store implements AuthRepository, OrgRepository, DependenciesRepository {
         id: row.id,
         orgId: row.orgId,
         projectId: row.projectId,
-        taskListId: row.taskListId ?? "list",
+        stageId: row.stageId ?? "list",
         parentTaskId: row.parentTaskId ?? null,
         number: row.number ?? 1,
         title: row.title ?? "t",

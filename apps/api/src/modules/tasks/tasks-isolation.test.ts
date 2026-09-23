@@ -16,6 +16,7 @@ import type {
   MemberRef,
   MoveTaskInput,
   ProjectRef,
+  StageRecord,
   TaskListRecord,
   TaskRecord,
   TasksRepository,
@@ -36,6 +37,8 @@ const PROJECT_B = "00000000-0000-4000-8000-000000000022";
 const LIST_A = "00000000-0000-4000-8000-000000000031";
 const LIST_A_DONE = "00000000-0000-4000-8000-000000000032";
 const LIST_B = "00000000-0000-4000-8000-000000000033";
+const TASK_LIST_A = "00000000-0000-4000-8000-000000000051";
+const TASK_LIST_B = "00000000-0000-4000-8000-000000000052";
 const TASK_A = "00000000-0000-4000-8000-000000000041";
 const TASK_B = "00000000-0000-4000-8000-000000000042";
 const NOW = new Date("2026-09-14T12:00:00.000Z");
@@ -46,7 +49,8 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
   members: OrgMemberRecord[] = [];
   projects: ProjectRef[] = [];
   projectMembers: { orgId: string; projectId: string; userId: string; role: OrgRole }[] = [];
-  lists: TaskListRecord[] = [];
+  lists: StageRecord[] = [];
+  taskLists: TaskListRecord[] = [];
   tasks: TaskRecord[] = [];
   labels: LabelRecord[] = [];
   seq = 80;
@@ -126,19 +130,26 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
   async findUserEmail(userId: string) {
     return this.users.find((user) => user.id === userId)?.email ?? null;
   }
-  async listTaskLists(orgId: string, projectId: string) {
+  async listStages(orgId: string, projectId: string) {
     return this.lists
       .filter((row) => row.orgId === orgId && row.projectId === projectId)
       .sort((a, b) => a.position - b.position);
   }
-  async findTaskList(orgId: string, projectId: string, taskListId: string) {
+  async findStage(orgId: string, projectId: string, stageId: string) {
     return (
-      this.lists.find((row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId) ??
+      this.lists.find((row) => row.id === stageId && row.orgId === orgId && row.projectId === projectId) ??
       null
     );
   }
-  async createTaskList(input: { orgId: string; projectId: string; name: string; isDoneColumn: boolean }) {
-    const row: TaskListRecord = {
+  async createStage(input: { orgId: string; projectId: string; name: string; isDoneColumn: boolean }) {
+    if (input.isDoneColumn) {
+      for (const list of this.lists) {
+        if (list.orgId === input.orgId && list.projectId === input.projectId) {
+          list.isDoneColumn = false;
+        }
+      }
+    }
+    const row: StageRecord = {
       id: `00000000-0000-4000-8000-0000000000${this.seq++}`,
       orgId: input.orgId,
       projectId: input.projectId,
@@ -151,12 +162,110 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     this.lists.push(row);
     return row;
   }
+  async updateStage(input: {
+    orgId: string;
+    projectId: string;
+    stageId: string;
+    name?: string;
+    isDoneColumn?: boolean;
+  }) {
+    const row = await this.findStage(input.orgId, input.projectId, input.stageId);
+    if (!row) {
+      return null;
+    }
+    if (input.name !== undefined) {
+      row.name = input.name;
+    }
+    if (input.isDoneColumn === true) {
+      for (const list of this.lists) {
+        if (
+          list.orgId === input.orgId &&
+          list.projectId === input.projectId &&
+          list.id !== row.id
+        ) {
+          list.isDoneColumn = false;
+        }
+      }
+      row.isDoneColumn = true;
+    } else if (input.isDoneColumn !== undefined) {
+      row.isDoneColumn = input.isDoneColumn;
+    }
+    return row;
+  }
+  async countStages(orgId: string, projectId: string) {
+    return this.lists.filter((row) => row.orgId === orgId && row.projectId === projectId).length;
+  }
+  async countLiveTasksInStage(orgId: string, projectId: string, stageId: string) {
+    return this.tasks.filter(
+      (row) =>
+        row.orgId === orgId && row.projectId === projectId && row.stageId === stageId && !row.deletedAt,
+    ).length;
+  }
+  async deleteStage(orgId: string, projectId: string, stageId: string) {
+    const fallback = this.lists.find(
+      (row) => row.orgId === orgId && row.projectId === projectId && row.id !== stageId,
+    );
+    if (!fallback) {
+      return false;
+    }
+    for (const task of this.tasks) {
+      if (
+        task.orgId === orgId &&
+        task.projectId === projectId &&
+        task.stageId === stageId &&
+        task.deletedAt
+      ) {
+        task.stageId = fallback.id;
+      }
+    }
+    const index = this.lists.findIndex(
+      (row) => row.id === stageId && row.orgId === orgId && row.projectId === projectId,
+    );
+    if (index === -1) {
+      return false;
+    }
+    this.lists.splice(index, 1);
+    return true;
+  }
+  async reorderStages(orgId: string, projectId: string, orderedIds: string[]) {
+    orderedIds.forEach((id, position) => {
+      const row = this.lists.find((list) => list.id === id && list.projectId === projectId);
+      if (row) {
+        row.position = position;
+      }
+    });
+    return this.listStages(orgId, projectId);
+  }
+  async listTaskLists(orgId: string, projectId: string) {
+    return this.taskLists
+      .filter((row) => row.orgId === orgId && row.projectId === projectId)
+      .sort((a, b) => a.position - b.position);
+  }
+  async findTaskList(orgId: string, projectId: string, taskListId: string) {
+    return (
+      this.taskLists.find(
+        (row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId,
+      ) ?? null
+    );
+  }
+  async createTaskList(input: { orgId: string; projectId: string; name: string }) {
+    const row: TaskListRecord = {
+      id: `00000000-0000-4000-8000-0000000000${this.seq++}`,
+      orgId: input.orgId,
+      projectId: input.projectId,
+      name: input.name,
+      position: this.taskLists.filter((list) => list.projectId === input.projectId).length,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    this.taskLists.push(row);
+    return row;
+  }
   async updateTaskList(input: {
     orgId: string;
     projectId: string;
     taskListId: string;
     name?: string;
-    isDoneColumn?: boolean;
   }) {
     const row = await this.findTaskList(input.orgId, input.projectId, input.taskListId);
     if (!row) {
@@ -165,41 +274,47 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     if (input.name !== undefined) {
       row.name = input.name;
     }
-    if (input.isDoneColumn !== undefined) {
-      row.isDoneColumn = input.isDoneColumn;
-    }
     return row;
   }
   async countTaskLists(orgId: string, projectId: string) {
-    return this.lists.filter((row) => row.orgId === orgId && row.projectId === projectId).length;
+    return this.taskLists.filter((row) => row.orgId === orgId && row.projectId === projectId).length;
   }
-  async countLiveTasksInList(orgId: string, projectId: string, taskListId: string) {
+  async countLiveTasksInTaskList(orgId: string, projectId: string, taskListId: string) {
     return this.tasks.filter(
       (row) =>
-        row.orgId === orgId && row.projectId === projectId && row.taskListId === taskListId && !row.deletedAt,
+        row.orgId === orgId &&
+        row.projectId === projectId &&
+        row.taskListId === taskListId &&
+        !row.deletedAt,
     ).length;
   }
   async deleteTaskList(orgId: string, projectId: string, taskListId: string) {
-    const index = this.lists.findIndex(
+    const index = this.taskLists.findIndex(
       (row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId,
     );
     if (index === -1) {
       return false;
     }
-    this.lists.splice(index, 1);
+    this.taskLists.splice(index, 1);
     return true;
   }
   async reorderTaskLists(orgId: string, projectId: string, orderedIds: string[]) {
     orderedIds.forEach((id, position) => {
-      const row = this.lists.find((list) => list.id === id && list.projectId === projectId);
+      const row = this.taskLists.find((list) => list.id === id && list.projectId === projectId);
       if (row) {
         row.position = position;
       }
     });
     return this.listTaskLists(orgId, projectId);
   }
-  async listTasks(orgId: string, projectId: string) {
-    return this.tasks.filter((row) => row.orgId === orgId && row.projectId === projectId && !row.deletedAt);
+  async listTasks(orgId: string, projectId: string, filterTaskListId?: string | null) {
+    return this.tasks.filter(
+      (row) =>
+        row.orgId === orgId &&
+        row.projectId === projectId &&
+        !row.deletedAt &&
+        (!filterTaskListId || row.taskListId === filterTaskListId),
+    );
   }
   async findTask(orgId: string, projectId: string, taskId: string) {
     return (
@@ -213,13 +328,19 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
       id: `00000000-0000-4000-8000-0000000000${this.seq++}`,
       orgId: input.orgId,
       projectId: input.projectId,
+      stageId: input.stageId,
       taskListId: input.taskListId,
       parentTaskId: input.parentTaskId,
       number: this.tasks.length + 1,
       title: input.title,
       description: input.description,
       priority: input.priority,
-      position: this.tasks.filter((task) => task.taskListId === input.taskListId && !task.deletedAt).length,
+      position: this.tasks.filter(
+        (task) =>
+          task.taskListId === input.taskListId &&
+          task.stageId === input.stageId &&
+          !task.deletedAt,
+      ).length,
       assigneeUserIds: input.assigneeUserIds,
       createdByUserId: input.createdByUserId,
       dueDate: input.dueDate,
@@ -244,6 +365,9 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     }
     if (input.title !== undefined) {
       row.title = input.title;
+    }
+    if (input.taskListId !== undefined) {
+      row.taskListId = input.taskListId;
     }
     if (input.startDate !== undefined) {
       row.startDate = input.startDate;
@@ -283,13 +407,13 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
   }
   async moveTask(input: MoveTaskInput) {
     const task = await this.findTask(input.orgId, input.projectId, input.taskId);
-    const dest = await this.findTaskList(input.orgId, input.projectId, input.destListId);
+    const dest = await this.findStage(input.orgId, input.projectId, input.destStageId);
     if (!task || !dest) {
       return null;
     }
     const destIds = compactMove(
       this.tasks
-        .filter((row) => row.taskListId === dest.id && !row.deletedAt)
+        .filter((row) => row.taskListId === task.taskListId && row.stageId === dest.id && !row.deletedAt)
         .sort((a, b) => a.position - b.position)
         .map((row) => row.id),
       task.id,
@@ -299,10 +423,10 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
       const row = this.tasks.find((item) => item.id === id);
       if (row) {
         row.position = position;
-        row.taskListId = dest.id;
+        row.stageId = dest.id;
       }
     });
-    task.taskListId = dest.id;
+    task.stageId = dest.id;
     task.completedAt = dest.isDoneColumn ? input.now : null;
     if (input.audit) {
       await this.audits.write(input.audit);
@@ -438,7 +562,7 @@ async function createHarness() {
     { orgId: ORG_A, projectId: PROJECT_A1, userId: CLIENT_A, role: "client" },
     { orgId: ORG_B, projectId: PROJECT_B, userId: ADMIN_B, role: "admin" },
   );
-  const list = (id: string, orgId: string, projectId: string, name: string, position: number, done = false): TaskListRecord => ({
+  const list = (id: string, orgId: string, projectId: string, name: string, position: number, done = false): StageRecord => ({
     id,
     orgId,
     projectId,
@@ -453,11 +577,39 @@ async function createHarness() {
     list(LIST_A_DONE, ORG_A, PROJECT_A1, "Done", 1, true),
     list(LIST_B, ORG_B, PROJECT_B, "To do", 0),
   );
-  const task = (id: string, orgId: string, projectId: string, listId: string, title: string): TaskRecord => ({
+  store.taskLists.push(
+    {
+      id: TASK_LIST_A,
+      orgId: ORG_A,
+      projectId: PROJECT_A1,
+      name: "General",
+      position: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    {
+      id: TASK_LIST_B,
+      orgId: ORG_B,
+      projectId: PROJECT_B,
+      name: "General",
+      position: 0,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+  );
+  const task = (
+    id: string,
+    orgId: string,
+    projectId: string,
+    listId: string,
+    taskListId: string,
+    title: string,
+  ): TaskRecord => ({
     id,
     orgId,
     projectId,
-    taskListId: listId,
+    stageId: listId,
+    taskListId,
     parentTaskId: null,
     number: 1,
     title,
@@ -475,7 +627,7 @@ async function createHarness() {
     deletedAt: null,
     labels: [],
   });
-  store.tasks.push(task(TASK_A, ORG_A, PROJECT_A1, LIST_A, "Acme task"), task(TASK_B, ORG_B, PROJECT_B, LIST_B, "Globex task"));
+  store.tasks.push(task(TASK_A, ORG_A, PROJECT_A1, LIST_A, TASK_LIST_A, "Acme task"), task(TASK_B, ORG_B, PROJECT_B, LIST_B, TASK_LIST_B, "Globex task"));
 
   const jwt = createJwtSigner("tasks-isolation-secret", "15m");
   const guards = createAuthGuards({ jwt, authRepo: store, orgRepo: store });
@@ -530,7 +682,7 @@ describe("task tenant isolation", () => {
     harness = await createHarness();
     const foreignProject = await harness.app.inject({
       method: "GET",
-      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_B}/task-lists`,
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_B}/stages`,
       headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
     });
     expect(foreignProject.statusCode).toBe(404);
@@ -539,11 +691,11 @@ describe("task tenant isolation", () => {
 
     const acmeLists = await harness.app.inject({
       method: "GET",
-      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/task-lists`,
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/stages`,
       headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
     });
     expect(acmeLists.statusCode).toBe(200);
-    const listIds = (acmeLists.json() as { data: { taskLists: { id: string }[] } }).data.taskLists.map(
+    const listIds = (acmeLists.json() as { data: { stages: { id: string }[] } }).data.stages.map(
       (row) => row.id,
     );
     expect(listIds).not.toContain(LIST_B);
@@ -551,7 +703,7 @@ describe("task tenant isolation", () => {
 
     const stolenList = await harness.app.inject({
       method: "PATCH",
-      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/task-lists/${LIST_B}`,
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/stages/${LIST_B}`,
       headers: {
         authorization: `Bearer ${harness.tokenA}`,
         "x-org-id": ORG_A,
@@ -560,7 +712,7 @@ describe("task tenant isolation", () => {
       payload: { name: "Stolen" },
     });
     expect(stolenList.statusCode).toBe(404);
-    expect(errorCode(stolenList.json())).toBe(ErrorCode.TASK_LIST_NOT_FOUND);
+    expect(errorCode(stolenList.json())).toBe(ErrorCode.STAGE_NOT_FOUND);
     expect(JSON.stringify(stolenList.json())).not.toContain("Globex");
   });
 
@@ -577,7 +729,7 @@ describe("task tenant isolation", () => {
 
     const patch = await harness.app.inject({
       method: "PATCH",
-      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/task-lists/${LIST_B}`,
+      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/stages/${LIST_B}`,
       headers: {
         authorization: `Bearer ${harness.tokenA}`,
         "x-org-id": ORG_B,
@@ -646,7 +798,7 @@ describe("task tenant isolation", () => {
     harness = await createHarness();
     const list = await harness.app.inject({
       method: "POST",
-      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/task-lists`,
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/stages`,
       headers: { authorization: `Bearer ${harness.tokenMember}`, "content-type": "application/json" },
       payload: { name: "Blocked" },
     });
@@ -657,7 +809,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { title: "Client request", taskListId: LIST_A, assigneeUserIds: [MEMBER_A] },
+      payload: { title: "Client request", stageId: LIST_A, taskListId: TASK_LIST_A, assigneeUserIds: [MEMBER_A] },
     });
     expect(created.statusCode).toBe(201);
     const task = (
@@ -691,16 +843,16 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${task.id}/move`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { taskListId: LIST_A_DONE, index: 0 },
+      payload: { stageId: LIST_A_DONE, index: 0 },
     });
     expect(moved.statusCode).toBe(200);
-    expect((moved.json() as { data: { taskListId: string } }).data.taskListId).toBe(LIST_A_DONE);
+    expect((moved.json() as { data: { stageId: string } }).data.stageId).toBe(LIST_A_DONE);
 
     const child = await harness.app.inject({
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { title: "Own subtask", taskListId: LIST_A_DONE, parentTaskId: task.id },
+      payload: { title: "Own subtask", stageId: LIST_A_DONE, taskListId: TASK_LIST_A, parentTaskId: task.id },
     });
     expect(child.statusCode).toBe(201);
 
@@ -725,7 +877,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_A}/move`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { taskListId: LIST_A_DONE, index: 0 },
+      payload: { stageId: LIST_A_DONE, index: 0 },
     });
     expect(foreignMove.statusCode).toBe(403);
     expect(errorCode(foreignMove.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
@@ -734,7 +886,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { title: "Hijack", taskListId: LIST_A, parentTaskId: TASK_A },
+      payload: { title: "Hijack", stageId: LIST_A, taskListId: TASK_LIST_A, parentTaskId: TASK_A },
     });
     expect(foreignChild.statusCode).toBe(403);
     expect(errorCode(foreignChild.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
@@ -750,7 +902,7 @@ describe("task tenant isolation", () => {
         "x-org-id": ORG_A,
         "content-type": "application/json",
       },
-      payload: { title: "Assigned out", taskListId: LIST_A, assigneeUserIds: [ADMIN_B] },
+      payload: { title: "Assigned out", stageId: LIST_A, taskListId: TASK_LIST_A, assigneeUserIds: [ADMIN_B] },
     });
     expect(res.statusCode).toBe(403);
     expect(errorCode(res.json())).toBe(ErrorCode.USER_NOT_ORG_MEMBER);
@@ -769,7 +921,7 @@ describe("task tenant isolation", () => {
       },
       payload: {
         title: "Pair work",
-        taskListId: LIST_A,
+        stageId: LIST_A, taskListId: TASK_LIST_A,
         assigneeUserIds: [MEMBER_A, ADMIN_A],
       },
     });
@@ -806,7 +958,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
       headers: { authorization: `Bearer ${harness.tokenMember}`, "content-type": "application/json" },
-      payload: { title: "New", taskListId: LIST_A, dueDate: "2026-09-21" },
+      payload: { title: "New", stageId: LIST_A, taskListId: TASK_LIST_A, dueDate: "2026-09-21" },
     });
     expect(created.statusCode).toBe(201);
     const taskId = (created.json() as { data: { id: string; dueDate: string } }).data.id;
@@ -816,10 +968,10 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${taskId}/move`,
       headers: { authorization: `Bearer ${harness.tokenA}`, "content-type": "application/json" },
-      payload: { taskListId: LIST_A_DONE, index: 0 },
+      payload: { stageId: LIST_A_DONE, index: 0 },
     });
     expect(moved.statusCode).toBe(200);
-    expect((moved.json() as { data: { taskListId: string; completedAt: string | null } }).data.taskListId).toBe(
+    expect((moved.json() as { data: { stageId: string; completedAt: string | null } }).data.stageId).toBe(
       LIST_A_DONE,
     );
     expect((moved.json() as { data: { completedAt: string | null } }).data.completedAt).toBe(NOW.toISOString());
@@ -831,7 +983,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { title: "Client history", taskListId: LIST_A, description: "<p>Private</p>" },
+      payload: { title: "Client history", stageId: LIST_A, taskListId: TASK_LIST_A, description: "<p>Private</p>" },
     });
     expect(created.statusCode).toBe(201);
     const taskId = (created.json() as { data: { id: string } }).data.id;
@@ -887,7 +1039,7 @@ describe("task tenant isolation", () => {
       id: "00000000-0000-4000-8000-000000000049",
       orgId: ORG_A,
       projectId: PROJECT_A2,
-      taskListId: LIST_A,
+      stageId: LIST_A, taskListId: TASK_LIST_A,
       parentTaskId: null,
       number: 9,
       title: "Hidden",
@@ -1002,7 +1154,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { title: "Client label assign", taskListId: LIST_A },
+      payload: { title: "Client label assign", stageId: LIST_A, taskListId: TASK_LIST_A },
     });
     expect(ownTask.statusCode).toBe(201);
     const ownId = (ownTask.json() as { data: { id: string } }).data.id;

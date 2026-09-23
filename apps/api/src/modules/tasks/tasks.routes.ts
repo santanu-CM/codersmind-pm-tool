@@ -20,7 +20,7 @@ const base = "/api/v1/orgs/:orgId/projects/:projectId";
  * Visibility: admin/manager see all org projects; member/client only with
  * a project_members row (404 PROJECT_NOT_FOUND otherwise).
  *
- * List writes: admin|manager. Task create: admin|manager|member|client.
+ * Stage / task-list writes: admin|manager. Task create: admin|manager|member|client.
  * Task PATCH/move: admin|manager|member, or a client on a task they created.
  * Task DELETE: admin|manager|member. Label create/delete (POST/DELETE /labels):
  * admin|manager only (project-level). Label *assignment* on a task is via
@@ -42,6 +42,22 @@ export async function registerTaskRoutes(
   const taskCreator = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
   const taskMutator = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
   const taskWriter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member")];
+
+  app.get(`${base}/stages`, { preHandler: reader }, (request, reply) =>
+    controller.listStages(request, reply),
+  );
+  app.post(`${base}/stages`, { preHandler: listWriter, ...writeRateLimit }, (request, reply) =>
+    controller.createStage(request, reply),
+  );
+  app.patch(`${base}/stages/:stageId`, { preHandler: listWriter, ...writeRateLimit }, (request, reply) =>
+    controller.patchStage(request, reply),
+  );
+  app.delete(`${base}/stages/:stageId`, { preHandler: listWriter, ...writeRateLimit }, (request, reply) =>
+    controller.deleteStage(request, reply),
+  );
+  app.post(`${base}/stages/reorder`, { preHandler: listWriter, ...writeRateLimit }, (request, reply) =>
+    controller.reorderStages(request, reply),
+  );
 
   app.get(`${base}/task-lists`, { preHandler: reader }, (request, reply) =>
     controller.listTaskLists(request, reply),

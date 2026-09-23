@@ -18,7 +18,7 @@ import {
   arrayMove,
   horizontalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AddListColumn } from "./AddListColumn";
 import type { BoardData, BoardTask, OrgMember } from "./api";
@@ -43,9 +43,22 @@ const collisionDetection: CollisionDetection = (args) => {
   }
   const pointerHits = pointerWithin(args);
   const hits = pointerHits.length > 0 ? pointerHits : rectIntersection(args);
-  const cardHits = hits.filter((hit) => !parseListDropId(String(hit.id)));
+  // Prefer task cards, then list droppables — never prefer column sortables (`col:`)
+  // for task drags, or empty newly-created columns become undroppable.
+  const cardHits = hits.filter((hit) => {
+    const id = String(hit.id);
+    return !parseListDropId(id) && !parseColumnSortId(id);
+  });
   if (cardHits.length > 0) {
     return cardHits;
+  }
+  const listHits = hits.filter((hit) => Boolean(parseListDropId(String(hit.id))));
+  if (listHits.length > 0) {
+    return listHits;
+  }
+  const columnHits = hits.filter((hit) => Boolean(parseColumnSortId(String(hit.id))));
+  if (columnHits.length > 0) {
+    return columnHits;
   }
   if (hits.length > 0) {
     return hits;
@@ -114,10 +127,13 @@ export function BoardView({
   deleteListPending: boolean;
   deleteListError?: string;
   deleteListTargetId?: string | null;
-  onCreate: (taskListId: string, title: string) => Promise<void> | void;
-  onCreateList: (name: string) => Promise<void> | void;
-  onRenameList: (taskListId: string, name: string) => Promise<void> | void;
-  onDeleteList: (taskListId: string) => Promise<void> | void;
+  onCreate: (stageId: string, title: string) => Promise<void> | void;
+  onCreateList: (name: string, isDoneColumn: boolean) => Promise<void> | void;
+  onRenameList: (
+    stageId: string,
+    input: { name: string; isDoneColumn: boolean },
+  ) => Promise<void> | void;
+  onDeleteList: (stageId: string) => Promise<void> | void;
   onClearDeleteListError: () => void;
   onReorderLists: (orderedIds: string[]) => void;
   onMove: (move: ComputedMove) => void;
@@ -143,6 +159,25 @@ export function BoardView({
     columnOrderRef.current = next;
     setColumnOrder(next);
   };
+
+  // If stages are added/removed while a stale columnOrder is held, clear it so
+  // newly created columns mount as droppables without a full page reload.
+  const boardListKey = board.lists.map((list) => list.id).join(",");
+  useEffect(() => {
+    const held = columnOrderRef.current;
+    if (!held) {
+      return;
+    }
+    const boardIds = board.lists.map((list) => list.id);
+    const sameMembership =
+      held.length === boardIds.length && held.every((id) => boardIds.includes(id));
+    if (!sameMembership) {
+      writeColumnOrder(null);
+    }
+    // writeColumnOrder is stable enough for this sync; boardListKey drives the effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardListKey]);
+
   const membersById = useMemo(
     () => new Map(members.map((member) => [member.userId, member])),
     [members],
@@ -215,7 +250,7 @@ export function BoardView({
       deletePending={deleteListPending && deleteListTargetId === list.id}
       deleteError={deleteListTargetId === list.id ? deleteListError : undefined}
       onCreate={(title) => onCreate(list.id, title)}
-      onRename={(name) => onRenameList(list.id, name)}
+      onRename={(input) => onRenameList(list.id, input)}
       onDeleteList={() => onDeleteList(list.id)}
       onClearDeleteError={onClearDeleteListError}
       onOpenTask={openTask}
@@ -224,7 +259,7 @@ export function BoardView({
   ));
 
   const boardRow = (
-    <div className="flex h-full gap-4 overflow-x-auto px-6 py-6">
+    <div className="flex h-full min-h-0 gap-4 overflow-x-auto overflow-y-hidden px-6 py-6">
       {canManageLists ? (
         <SortableContext items={columnSortIds} strategy={horizontalListSortingStrategy}>
           {columns}
@@ -256,7 +291,7 @@ export function BoardView({
 
   if (board.lists.length === 0 && canManageLists) {
     return (
-      <div className="flex h-full gap-4 overflow-x-auto px-6 py-6">
+      <div className="flex h-full min-h-0 gap-4 overflow-x-auto overflow-y-hidden px-6 py-6">
         <AddListColumn
           onSubmit={onCreateList}
           pending={createListPending}
@@ -345,7 +380,8 @@ export function BoardView({
     const origin = originRef.current ?? columnsFromBoard(board);
     let next = draftRef.current ?? origin;
     const overId = event.over ? String(event.over.id) : null;
-    if (overId && !parseListDropId(overId) && !parseColumnSortId(overId)) {
+    // Final snap: resolve over a card, list droppable, or column sortable.
+    if (overId) {
       next = moveItemInColumns(next, String(event.active.id), overId) ?? next;
     }
     const move = computedMoveFromColumns(origin, next, String(event.active.id));

@@ -15,7 +15,7 @@ export function parseColumnSortId(id: string): string | null {
 
 export type ComputedMove = {
   taskId: string;
-  taskListId: string;
+  stageId: string;
   index: number;
 };
 
@@ -37,9 +37,14 @@ export function columnsFromBoard(board: BoardData): ColumnOrder {
 }
 
 export function findListIdForItem(columns: ColumnOrder, id: string): string | undefined {
-  const parsed = parseListDropId(id);
-  if (parsed && parsed in columns) {
-    return parsed;
+  const fromListDrop = parseListDropId(id);
+  if (fromListDrop && fromListDrop in columns) {
+    return fromListDrop;
+  }
+  // Column sortable id (`col:uuid`) — empty columns often collide here instead of list:uuid
+  const fromColumn = parseColumnSortId(id);
+  if (fromColumn && fromColumn in columns) {
+    return fromColumn;
   }
   if (id in columns) {
     return id;
@@ -64,7 +69,8 @@ export function moveItemInColumns(columns: ColumnOrder, activeId: string, overId
     return null;
   }
 
-  const overIsList = Boolean(parseListDropId(overId)) || overId === to;
+  const overIsList =
+    Boolean(parseListDropId(overId)) || Boolean(parseColumnSortId(overId)) || overId === to;
   if (from === to) {
     if (overIsList) {
       return null;
@@ -95,29 +101,30 @@ export function computedMoveFromColumns(
   next: ColumnOrder,
   taskId: string,
 ): ComputedMove | null {
-  const destListId = findListIdForItem(next, taskId);
-  if (!destListId) {
+  const destStageId = findListIdForItem(next, taskId);
+  if (!destStageId) {
     return null;
   }
-  const index = next[destListId].indexOf(taskId);
+  const index = next[destStageId].indexOf(taskId);
   if (index < 0) {
     return null;
   }
   const originListId = findListIdForItem(origin, taskId);
   const originIndex = originListId ? origin[originListId].indexOf(taskId) : -1;
-  if (originListId === destListId && originIndex === index) {
+  if (originListId === destStageId && originIndex === index) {
     return null;
   }
-  return { taskId, taskListId: destListId, index };
+  return { taskId, stageId: destStageId, index };
 }
 
 export function computeMove(board: BoardData, activeId: string, overId: string): ComputedMove | null {
   const source = listOfTask(board, activeId);
-  const destListId = parseListDropId(overId) ?? listOfTask(board, overId)?.id;
-  if (!source || !destListId) {
+  const destStageId =
+    parseListDropId(overId) ?? parseColumnSortId(overId) ?? listOfTask(board, overId)?.id;
+  if (!source || !destStageId) {
     return null;
   }
-  const dest = board.lists.find((list) => list.id === destListId);
+  const dest = board.lists.find((list) => list.id === destStageId);
   if (!dest) {
     return null;
   }
@@ -131,14 +138,15 @@ export function computeMove(board: BoardData, activeId: string, overId: string):
 
   let nextDestIds: string[];
   if (source.id === dest.id) {
-    const overIndex = parseListDropId(overId) ? destIds.length - 1 : destIds.indexOf(overId);
+    const overIndex = parseListDropId(overId) || parseColumnSortId(overId) ? destIds.length - 1 : destIds.indexOf(overId);
     if (overIndex < 0) {
       return null;
     }
     nextDestIds = arrayMove(destIds, activeIndex, overIndex);
   } else {
     nextDestIds = destIds.filter((id) => id !== activeId);
-    const insertAt = parseListDropId(overId) ? nextDestIds.length : destIds.indexOf(overId);
+    const insertAt =
+      parseListDropId(overId) || parseColumnSortId(overId) ? nextDestIds.length : destIds.indexOf(overId);
     if (insertAt < 0) {
       return null;
     }
@@ -152,7 +160,7 @@ export function computeMove(board: BoardData, activeId: string, overId: string):
   if (source.id === dest.id && index === activeIndex) {
     return null;
   }
-  return { taskId: activeId, taskListId: dest.id, index };
+  return { taskId: activeId, stageId: dest.id, index };
 }
 
 export function applyTaskMove(board: BoardData, move: ComputedMove): BoardData {
@@ -170,11 +178,11 @@ export function applyTaskMove(board: BoardData, move: ComputedMove): BoardData {
   if (!moving) {
     return board;
   }
-  const relocated = { ...moving, taskListId: move.taskListId };
+  const relocated = { ...moving, stageId: move.stageId };
   return {
     ...board,
     lists: stripped.map((list) => {
-      if (list.id !== move.taskListId) {
+      if (list.id !== move.stageId) {
         return list;
       }
       const tasks = [...list.tasks];

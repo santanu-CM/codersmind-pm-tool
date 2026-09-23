@@ -46,12 +46,14 @@ function sleep(ms: number) {
 async function lockListTasks(
   tx: { $queryRaw: PrismaClient["$queryRaw"] },
   orgId: string,
-  listId: string,
+  taskListId: string,
+  stageId: string,
 ) {
   await tx.$queryRaw`
     SELECT id FROM tasks
     WHERE org_id = ${orgId}::uuid
-      AND task_list_id = ${listId}::uuid
+      AND task_list_id = ${taskListId}::uuid
+      AND stage_id = ${stageId}::uuid
       AND deleted_at IS NULL
     ORDER BY position ASC, id ASC
     FOR UPDATE
@@ -62,6 +64,7 @@ type Fixture = {
   orgId: string;
   projectId: string;
   listId: string;
+  taskListId: string;
   taskIds: string[];
 };
 
@@ -69,6 +72,7 @@ async function seedList(prisma: PrismaClient, label: string): Promise<Fixture> {
   const orgId = crypto.randomUUID();
   const projectId = crypto.randomUUID();
   const listId = crypto.randomUUID();
+  const taskListId = crypto.randomUUID();
   const taskIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
   await prisma.organization.create({
     data: { id: orgId, name: `Lock ${label}`, slug: `lock-${label}-${orgId.slice(0, 8)}` },
@@ -76,26 +80,30 @@ async function seedList(prisma: PrismaClient, label: string): Promise<Fixture> {
   await prisma.project.create({
     data: { id: projectId, orgId, name: `Lock ${label}` },
   });
-  await prisma.taskList.create({
+  await prisma.stage.create({
     data: { id: listId, orgId, projectId, name: "To do", position: 0 },
+  });
+  await prisma.taskList.create({
+    data: { id: taskListId, orgId, projectId, name: "General", position: 0 },
   });
   await prisma.task.createMany({
     data: taskIds.map((id, position) => ({
       id,
       orgId,
       projectId,
-      taskListId: listId,
+      stageId: listId,
+      taskListId,
       number: position + 1,
       title: `T${position}`,
       position,
     })),
   });
-  return { orgId, projectId, listId, taskIds };
+  return { orgId, projectId, listId, taskListId, taskIds };
 }
 
-async function positions(prisma: PrismaClient, listId: string) {
+async function positions(prisma: PrismaClient, listId: string, taskListId: string) {
   const rows = await prisma.task.findMany({
-    where: { taskListId: listId, deletedAt: null },
+    where: { stageId: listId, taskListId, deletedAt: null },
     select: { id: true, position: true },
     orderBy: [{ position: "asc" }, { id: "asc" }],
   });
@@ -125,14 +133,15 @@ describe("task reorder FOR UPDATE concurrency", () => {
 
         const first = prisma.$transaction(
           async (tx) => {
-            await lockListTasks(tx, fixture.orgId, fixture.listId);
+            await lockListTasks(tx, fixture.orgId, fixture.taskListId, fixture.listId);
             firstLocked.resolve();
             await releaseFirst.promise;
             const destRows = await tx.task.findMany({
               where: {
                 orgId: fixture.orgId,
                 projectId: fixture.projectId,
-                taskListId: fixture.listId,
+                taskListId: fixture.taskListId,
+                stageId: fixture.listId,
                 deletedAt: null,
               },
               select: { id: true },
@@ -151,13 +160,14 @@ describe("task reorder FOR UPDATE concurrency", () => {
         const secondStartedAt = Date.now();
         const second = prisma.$transaction(
           async (tx) => {
-            await lockListTasks(tx, fixture.orgId, fixture.listId);
+            await lockListTasks(tx, fixture.orgId, fixture.taskListId, fixture.listId);
             secondAcquiredAt = Date.now();
             const destRows = await tx.task.findMany({
               where: {
                 orgId: fixture.orgId,
                 projectId: fixture.projectId,
-                taskListId: fixture.listId,
+                taskListId: fixture.taskListId,
+                stageId: fixture.listId,
                 deletedAt: null,
               },
               select: { id: true },
@@ -180,7 +190,7 @@ describe("task reorder FOR UPDATE concurrency", () => {
         expect(secondAcquiredAt).toBeDefined();
         expect(secondAcquiredAt! - secondStartedAt).toBeGreaterThanOrEqual(200);
 
-        const rows = await positions(prisma, fixture.listId);
+        const rows = await positions(prisma, fixture.listId, fixture.taskListId);
         expect(rows.map((row) => row.position)).toEqual([0, 1, 2, 3]);
         expect(new Set(rows.map((row) => row.id)).size).toBe(4);
         expect(rows.map((row) => row.id).sort()).toEqual([...fixture.taskIds].sort());
@@ -204,7 +214,7 @@ describe("task reorder FOR UPDATE concurrency", () => {
             orgId: fixture.orgId,
             projectId: fixture.projectId,
             taskId: fixture.taskIds[0],
-            destListId: fixture.listId,
+            destStageId: fixture.listId,
             index: 3,
             now,
           }),
@@ -212,13 +222,13 @@ describe("task reorder FOR UPDATE concurrency", () => {
             orgId: fixture.orgId,
             projectId: fixture.projectId,
             taskId: fixture.taskIds[3],
-            destListId: fixture.listId,
+            destStageId: fixture.listId,
             index: 0,
             now,
           }),
         ]);
 
-        const rows = await positions(prisma, fixture.listId);
+        const rows = await positions(prisma, fixture.listId, fixture.taskListId);
         expect(rows.map((row) => row.position)).toEqual([0, 1, 2, 3]);
         expect(new Set(rows.map((row) => row.id)).size).toBe(4);
         expect(rows.map((row) => row.id).sort()).toEqual([...fixture.taskIds].sort());

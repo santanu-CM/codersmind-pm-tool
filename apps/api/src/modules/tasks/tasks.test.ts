@@ -10,6 +10,7 @@ import type {
   MemberRef,
   MoveTaskInput,
   ProjectRef,
+  StageRecord,
   TaskListRecord,
   TaskRecord,
   TasksRepository,
@@ -28,6 +29,7 @@ const CLIENT = "00000000-0000-4000-8000-000000000006";
 const OUTSIDER = "00000000-0000-4000-8000-000000000004";
 const LIST_TODO = "00000000-0000-4000-8000-000000000031";
 const LIST_DONE = "00000000-0000-4000-8000-000000000032";
+const TASK_LIST_GENERAL = "00000000-0000-4000-8000-000000000041";
 const NOW = new Date("2026-09-14T12:00:00.000Z");
 
 class RecordingPublisher implements TaskEventPublisher {
@@ -57,7 +59,8 @@ class FakeRepo implements TasksRepository {
     [ADMIN, "admin-a@acme.example"],
     [MEMBER, "member-a@acme.example"],
   ]);
-  lists: TaskListRecord[] = [];
+  lists: StageRecord[] = [];
+  taskLists: TaskListRecord[] = [];
   tasks: TaskRecord[] = [];
   labels: LabelRecord[] = [];
   seq = 0;
@@ -79,20 +82,27 @@ class FakeRepo implements TasksRepository {
   async findUserEmail(userId: string) {
     return this.emails.get(userId) ?? null;
   }
-  async listTaskLists(orgId: string, projectId: string) {
+  async listStages(orgId: string, projectId: string) {
     return this.lists
       .filter((row) => row.orgId === orgId && row.projectId === projectId)
       .sort((a, b) => a.position - b.position);
   }
-  async findTaskList(orgId: string, projectId: string, taskListId: string) {
+  async findStage(orgId: string, projectId: string, stageId: string) {
     return (
-      this.lists.find((row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId) ??
+      this.lists.find((row) => row.id === stageId && row.orgId === orgId && row.projectId === projectId) ??
       null
     );
   }
-  async createTaskList(input: { orgId: string; projectId: string; name: string; isDoneColumn: boolean }) {
+  async createStage(input: { orgId: string; projectId: string; name: string; isDoneColumn: boolean }) {
     const position = this.lists.filter((row) => row.projectId === input.projectId).length;
-    const row: TaskListRecord = {
+    if (input.isDoneColumn) {
+      for (const list of this.lists) {
+        if (list.orgId === input.orgId && list.projectId === input.projectId) {
+          list.isDoneColumn = false;
+        }
+      }
+    }
+    const row: StageRecord = {
       id: `list-${++this.seq}`,
       orgId: input.orgId,
       projectId: input.projectId,
@@ -105,37 +115,64 @@ class FakeRepo implements TasksRepository {
     this.lists.push(row);
     return row;
   }
-  async updateTaskList(input: {
+  async updateStage(input: {
     orgId: string;
     projectId: string;
-    taskListId: string;
+    stageId: string;
     name?: string;
     isDoneColumn?: boolean;
   }) {
-    const row = await this.findTaskList(input.orgId, input.projectId, input.taskListId);
+    const row = await this.findStage(input.orgId, input.projectId, input.stageId);
     if (!row) {
       return null;
     }
     if (input.name !== undefined) {
       row.name = input.name;
     }
-    if (input.isDoneColumn !== undefined) {
+    if (input.isDoneColumn === true) {
+      for (const list of this.lists) {
+        if (
+          list.orgId === input.orgId &&
+          list.projectId === input.projectId &&
+          list.id !== row.id
+        ) {
+          list.isDoneColumn = false;
+        }
+      }
+      row.isDoneColumn = true;
+    } else if (input.isDoneColumn !== undefined) {
       row.isDoneColumn = input.isDoneColumn;
     }
     return row;
   }
-  async countTaskLists(orgId: string, projectId: string) {
+  async countStages(orgId: string, projectId: string) {
     return this.lists.filter((row) => row.orgId === orgId && row.projectId === projectId).length;
   }
-  async countLiveTasksInList(orgId: string, projectId: string, taskListId: string) {
+  async countLiveTasksInStage(orgId: string, projectId: string, stageId: string) {
     return this.tasks.filter(
       (row) =>
-        row.orgId === orgId && row.projectId === projectId && row.taskListId === taskListId && !row.deletedAt,
+        row.orgId === orgId && row.projectId === projectId && row.stageId === stageId && !row.deletedAt,
     ).length;
   }
-  async deleteTaskList(orgId: string, projectId: string, taskListId: string) {
+  async deleteStage(orgId: string, projectId: string, stageId: string) {
+    const fallback = this.lists.find(
+      (row) => row.orgId === orgId && row.projectId === projectId && row.id !== stageId,
+    );
+    if (!fallback) {
+      return false;
+    }
+    for (const task of this.tasks) {
+      if (
+        task.orgId === orgId &&
+        task.projectId === projectId &&
+        task.stageId === stageId &&
+        task.deletedAt
+      ) {
+        task.stageId = fallback.id;
+      }
+    }
     const index = this.lists.findIndex(
-      (row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId,
+      (row) => row.id === stageId && row.orgId === orgId && row.projectId === projectId,
     );
     if (index === -1) {
       return false;
@@ -143,18 +180,93 @@ class FakeRepo implements TasksRepository {
     this.lists.splice(index, 1);
     return true;
   }
-  async reorderTaskLists(orgId: string, projectId: string, orderedIds: string[]) {
+  async reorderStages(orgId: string, projectId: string, orderedIds: string[]) {
     orderedIds.forEach((id, position) => {
       const row = this.lists.find((list) => list.id === id && list.orgId === orgId && list.projectId === projectId);
       if (row) {
         row.position = position;
       }
     });
+    return this.listStages(orgId, projectId);
+  }
+  async listTaskLists(orgId: string, projectId: string) {
+    return this.taskLists
+      .filter((row) => row.orgId === orgId && row.projectId === projectId)
+      .sort((a, b) => a.position - b.position);
+  }
+  async findTaskList(orgId: string, projectId: string, taskListId: string) {
+    return (
+      this.taskLists.find(
+        (row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId,
+      ) ?? null
+    );
+  }
+  async createTaskList(input: { orgId: string; projectId: string; name: string }) {
+    const position = this.taskLists.filter((row) => row.projectId === input.projectId).length;
+    const row: TaskListRecord = {
+      id: `tl-${++this.seq}`,
+      orgId: input.orgId,
+      projectId: input.projectId,
+      name: input.name,
+      position,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    this.taskLists.push(row);
+    return row;
+  }
+  async updateTaskList(input: { orgId: string; projectId: string; taskListId: string; name?: string }) {
+    const row = await this.findTaskList(input.orgId, input.projectId, input.taskListId);
+    if (!row) {
+      return null;
+    }
+    if (input.name !== undefined) {
+      row.name = input.name;
+    }
+    return row;
+  }
+  async countTaskLists(orgId: string, projectId: string) {
+    return this.taskLists.filter((row) => row.orgId === orgId && row.projectId === projectId).length;
+  }
+  async countLiveTasksInTaskList(orgId: string, projectId: string, taskListId: string) {
+    return this.tasks.filter(
+      (row) =>
+        row.orgId === orgId &&
+        row.projectId === projectId &&
+        row.taskListId === taskListId &&
+        !row.deletedAt,
+    ).length;
+  }
+  async deleteTaskList(orgId: string, projectId: string, taskListId: string) {
+    const index = this.taskLists.findIndex(
+      (row) => row.id === taskListId && row.orgId === orgId && row.projectId === projectId,
+    );
+    if (index === -1) {
+      return false;
+    }
+    this.taskLists.splice(index, 1);
+    return true;
+  }
+  async reorderTaskLists(orgId: string, projectId: string, orderedIds: string[]) {
+    orderedIds.forEach((id, position) => {
+      const row = this.taskLists.find(
+        (list) => list.id === id && list.orgId === orgId && list.projectId === projectId,
+      );
+      if (row) {
+        row.position = position;
+      }
+    });
     return this.listTaskLists(orgId, projectId);
   }
-  async listTasks(orgId: string, projectId: string) {
+  async listTasks(orgId: string, projectId: string, filterTaskListId?: string | null) {
     return this.tasks
-      .filter((row) => row.orgId === orgId && row.projectId === projectId && !row.deletedAt)
+      .filter(
+        (row) =>
+          row.orgId === orgId &&
+          row.projectId === projectId &&
+          !row.deletedAt &&
+          (!filterTaskListId || row.taskListId === filterTaskListId),
+      )
       .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
   }
   async findTask(orgId: string, projectId: string, taskId: string) {
@@ -166,12 +278,17 @@ class FakeRepo implements TasksRepository {
   }
   async createTask(input: CreateTaskInput) {
     const siblings = this.tasks.filter(
-      (row) => row.taskListId === input.taskListId && row.projectId === input.projectId && !row.deletedAt,
+      (row) =>
+        row.taskListId === input.taskListId &&
+        row.stageId === input.stageId &&
+        row.projectId === input.projectId &&
+        !row.deletedAt,
     );
     const row: TaskRecord = {
       id: `task-${++this.seq}`,
       orgId: input.orgId,
       projectId: input.projectId,
+      stageId: input.stageId,
       taskListId: input.taskListId,
       parentTaskId: input.parentTaskId,
       number: this.tasks.filter((task) => task.orgId === input.orgId).length + 1,
@@ -206,6 +323,35 @@ class FakeRepo implements TasksRepository {
     }
     if (input.description !== undefined) {
       row.description = input.description;
+    }
+    if (input.taskListId !== undefined && input.taskListId !== row.taskListId) {
+      const dest = await this.findTaskList(input.orgId, input.projectId, input.taskListId);
+      if (!dest) {
+        return null;
+      }
+      const sourceSiblings = this.tasks
+        .filter(
+          (task) =>
+            task.taskListId === row.taskListId &&
+            task.stageId === row.stageId &&
+            task.projectId === input.projectId &&
+            !task.deletedAt &&
+            task.id !== row.id,
+        )
+        .sort((a, b) => a.position - b.position);
+      sourceSiblings.forEach((task, position) => {
+        task.position = position;
+      });
+      const destSiblings = this.tasks.filter(
+        (task) =>
+          task.taskListId === input.taskListId &&
+          task.stageId === row.stageId &&
+          task.projectId === input.projectId &&
+          !task.deletedAt &&
+          task.id !== row.id,
+      );
+      row.taskListId = input.taskListId;
+      row.position = destSiblings.length;
     }
     if (input.assigneeUserIds !== undefined) {
       row.assigneeUserIds = input.assigneeUserIds;
@@ -246,23 +392,30 @@ class FakeRepo implements TasksRepository {
   }
   async moveTask(input: MoveTaskInput) {
     const task = await this.findTask(input.orgId, input.projectId, input.taskId);
-    const dest = await this.findTaskList(input.orgId, input.projectId, input.destListId);
+    const dest = await this.findStage(input.orgId, input.projectId, input.destStageId);
     if (!task || !dest) {
       return null;
     }
     const destIds = compactMove(
       this.tasks
-        .filter((row) => row.taskListId === dest.id && row.projectId === input.projectId && !row.deletedAt)
+        .filter(
+          (row) =>
+            row.taskListId === task.taskListId &&
+            row.stageId === dest.id &&
+            row.projectId === input.projectId &&
+            !row.deletedAt,
+        )
         .sort((a, b) => a.position - b.position)
         .map((row) => row.id),
       task.id,
       input.index,
     );
-    if (task.taskListId !== dest.id) {
+    if (task.stageId !== dest.id) {
       const source = this.tasks
         .filter(
           (row) =>
             row.taskListId === task.taskListId &&
+            row.stageId === task.stageId &&
             row.projectId === input.projectId &&
             !row.deletedAt &&
             row.id !== task.id,
@@ -278,10 +431,10 @@ class FakeRepo implements TasksRepository {
         return;
       }
       row.position = position;
-      row.taskListId = dest.id;
+      row.stageId = dest.id;
       if (id === task.id) {
         row.completedAt = dest.isDoneColumn
-          ? task.taskListId === dest.id
+          ? task.stageId === dest.id
             ? (task.completedAt ?? input.now)
             : input.now
           : null;
@@ -409,6 +562,15 @@ function seedLists(repo: FakeRepo) {
       updatedAt: NOW,
     },
   );
+  repo.taskLists.push({
+    id: TASK_LIST_GENERAL,
+    orgId: ORG,
+    projectId: PROJECT,
+    name: "General",
+    position: 0,
+    createdAt: NOW,
+    updatedAt: NOW,
+  });
 }
 
 function service(repo: FakeRepo, events: TaskEventPublisher = noopTaskEventPublisher) {
@@ -440,31 +602,68 @@ describe("TasksService lists", () => {
     const repo = new FakeRepo();
     seedLists(repo);
     const svc = service(repo);
-    const created = await svc.createTaskList(admin, { name: "Review" });
+    const created = await svc.createStage(admin, { name: "Review" });
     expect(created.name).toBe("Review");
-    await expect(svc.createTaskList(member, { name: "Nope" })).rejects.toMatchObject({
+    await expect(svc.createStage(member, { name: "Nope" })).rejects.toMatchObject({
       code: ErrorCode.AUTH_FORBIDDEN,
     });
-    const reordered = await svc.reorderTaskLists(admin, {
+    const reordered = await svc.reorderStages(admin, {
       orderedIds: [created.id, LIST_DONE, LIST_TODO],
     });
     expect(reordered.map((row) => row.id)).toEqual([created.id, LIST_DONE, LIST_TODO]);
+  });
+
+  it("keeps only one completion column per project when marking isDoneColumn", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    expect((await svc.listStages(admin)).filter((row) => row.isDoneColumn).map((row) => row.id)).toEqual([
+      LIST_DONE,
+    ]);
+
+    const created = await svc.createStage(admin, { name: "Shipped", isDoneColumn: true });
+    expect(created.isDoneColumn).toBe(true);
+    let stages = await svc.listStages(admin);
+    expect(stages.filter((row) => row.isDoneColumn).map((row) => row.id)).toEqual([created.id]);
+    expect(stages.find((row) => row.id === LIST_DONE)?.isDoneColumn).toBe(false);
+
+    const patched = await svc.patchStage(admin, LIST_TODO, { isDoneColumn: true });
+    expect(patched.isDoneColumn).toBe(true);
+    stages = await svc.listStages(admin);
+    expect(stages.filter((row) => row.isDoneColumn).map((row) => row.id)).toEqual([LIST_TODO]);
+    expect(stages.find((row) => row.id === created.id)?.isDoneColumn).toBe(false);
+    expect(stages.find((row) => row.id === LIST_DONE)?.isDoneColumn).toBe(false);
   });
 
   it("rejects deleting a list that still has live tasks or is the last remaining list", async () => {
     const repo = new FakeRepo();
     seedLists(repo);
     const svc = service(repo);
-    await svc.createTask(admin, { title: "Blocking", taskListId: LIST_TODO });
-    await expect(svc.deleteTaskList(admin, LIST_TODO)).rejects.toMatchObject({
-      code: ErrorCode.TASK_LIST_NOT_EMPTY,
+    await svc.createTask(admin, { title: "Blocking", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
+    await expect(svc.deleteStage(admin, LIST_TODO)).rejects.toMatchObject({
+      code: ErrorCode.STAGE_NOT_EMPTY,
     });
-    const empty = await svc.createTaskList(admin, { name: "Empty" });
-    await expect(svc.deleteTaskList(admin, empty.id)).resolves.toEqual({ deleted: true });
-    await svc.deleteTaskList(admin, LIST_DONE);
-    await expect(svc.deleteTaskList(admin, LIST_TODO)).rejects.toMatchObject({
-      code: ErrorCode.TASK_LIST_LAST_REMAINING,
+    const empty = await svc.createStage(admin, { name: "Empty" });
+    await expect(svc.deleteStage(admin, empty.id)).resolves.toEqual({ deleted: true });
+    await svc.deleteStage(admin, LIST_DONE);
+    await expect(svc.deleteStage(admin, LIST_TODO)).rejects.toMatchObject({
+      code: ErrorCode.STAGE_LAST_REMAINING,
     });
+  });
+
+  it("deletes a stage that only has soft-deleted tasks by reassigning them", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const empty = await svc.createStage(admin, { name: "Ghost column" });
+    const created = await svc.createTask(admin, {
+      title: "Soft gone",
+      stageId: empty.id,
+      taskListId: TASK_LIST_GENERAL,
+    });
+    await svc.deleteTask(admin, created.id);
+    await expect(svc.deleteStage(admin, empty.id)).resolves.toEqual({ deleted: true });
+    expect(repo.tasks.find((row) => row.id === created.id)?.stageId).toBe(LIST_TODO);
   });
 
   it("hides lists on a project the member is not on", async () => {
@@ -472,8 +671,46 @@ describe("TasksService lists", () => {
     repo.projects.push({ id: HIDDEN_PROJECT, orgId: ORG, name: "Hidden" });
     const svc = service(repo);
     await expect(
-      svc.listTaskLists({ orgId: ORG, projectId: HIDDEN_PROJECT, userId: MEMBER, role: "member" }),
+      svc.listStages({ orgId: ORG, projectId: HIDDEN_PROJECT, userId: MEMBER, role: "member" }),
     ).rejects.toMatchObject({ code: ErrorCode.PROJECT_NOT_FOUND });
+  });
+});
+
+describe("TasksService task lists", () => {
+  it("lets admin create a task list and forbids members", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const created = await svc.createTaskList(admin, { name: "Sprint 1" });
+    expect(created.name).toBe("Sprint 1");
+    expect(created.position).toBe(1);
+    await expect(svc.createTaskList(member, { name: "Nope" })).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+  });
+
+  it("rejects deleting a task list that still has live tasks", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    await svc.createTaskList(admin, { name: "Other" });
+    await svc.createTask(admin, {
+      title: "Blocking",
+      stageId: LIST_TODO,
+      taskListId: TASK_LIST_GENERAL,
+    });
+    await expect(svc.deleteTaskList(admin, TASK_LIST_GENERAL)).rejects.toMatchObject({
+      code: ErrorCode.TASK_LIST_NOT_EMPTY,
+    });
+  });
+
+  it("rejects deleting the last remaining task list", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    await expect(svc.deleteTaskList(admin, TASK_LIST_GENERAL)).rejects.toMatchObject({
+      code: ErrorCode.TASK_LIST_LAST_REMAINING,
+    });
   });
 });
 
@@ -485,7 +722,7 @@ describe("TasksService tasks", () => {
     const svc = service(repo, events);
     const created = await svc.createTask(admin, {
       title: "Ship",
-      taskListId: LIST_TODO,
+      stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
       assigneeUserIds: [MEMBER],
       dueDate: "2026-09-20",
       priority: "high" as TaskPriority,
@@ -504,7 +741,7 @@ describe("TasksService tasks", () => {
     const svc = service(repo);
     const created = await svc.createTask(admin, {
       title: "Rich",
-      taskListId: LIST_TODO,
+      stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
       description: `<p>Hi<script>alert(1)</script></p><p><a href="javascript:alert(1)">x</a></p>`,
     });
     expect(created.description).not.toContain("script");
@@ -523,7 +760,7 @@ describe("TasksService tasks", () => {
     const svc = service(repo);
     const created = await svc.createTask(client, {
       title: "Client request",
-      taskListId: LIST_TODO,
+      stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
       assigneeUserIds: [MEMBER],
     });
     expect(created.title).toBe("Client request");
@@ -535,12 +772,12 @@ describe("TasksService tasks", () => {
     expect(patched.priority).toBe("high");
     expect(patched.createdByUserId).toBe(CLIENT);
 
-    const moved = await svc.moveTask(client, created.id, { taskListId: LIST_DONE, index: 0 });
-    expect(moved.taskListId).toBe(LIST_DONE);
+    const moved = await svc.moveTask(client, created.id, { stageId: LIST_DONE, index: 0 });
+    expect(moved.stageId).toBe(LIST_DONE);
 
     const child = await svc.createTask(client, {
       title: "Client subtask",
-      taskListId: LIST_DONE,
+      stageId: LIST_DONE, taskListId: TASK_LIST_GENERAL,
       parentTaskId: created.id,
     });
     expect(child.parentTaskId).toBe(created.id);
@@ -551,20 +788,20 @@ describe("TasksService tasks", () => {
       statusCode: 403,
     });
 
-    const others = await svc.createTask(admin, { title: "Admin task", taskListId: LIST_TODO });
+    const others = await svc.createTask(admin, { title: "Admin task", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
     expect(others.createdByUserId).toBe(ADMIN);
     await expect(svc.patchTask(client, others.id, { title: "Stolen" })).rejects.toMatchObject({
       code: ErrorCode.AUTH_FORBIDDEN,
       statusCode: 403,
     });
     await expect(
-      svc.moveTask(client, others.id, { taskListId: LIST_DONE, index: 0 }),
+      svc.moveTask(client, others.id, { stageId: LIST_DONE, index: 0 }),
     ).rejects.toMatchObject({
       code: ErrorCode.AUTH_FORBIDDEN,
       statusCode: 403,
     });
     await expect(
-      svc.createTask(client, { title: "Hijack", taskListId: LIST_TODO, parentTaskId: others.id }),
+      svc.createTask(client, { title: "Hijack", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL, parentTaskId: others.id }),
     ).rejects.toMatchObject({
       code: ErrorCode.AUTH_FORBIDDEN,
       statusCode: 403,
@@ -578,7 +815,7 @@ describe("TasksService tasks", () => {
     const svc = service(repo);
     const created = await svc.createTask(admin, {
       title: "Alpha",
-      taskListId: LIST_TODO,
+      stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
       description: "<p>Secret</p>",
     });
     expect(repo.audits.rows[0]?.action).toBe(AuditAction.TASK_CREATED);
@@ -605,14 +842,14 @@ describe("TasksService tasks", () => {
     await svc.patchTask(admin, created.id, { title: "Beta" });
     expect(repo.audits.rows.filter((row) => row.action === AuditAction.TASK_UPDATED)).toHaveLength(2);
 
-    await svc.moveTask(admin, created.id, { taskListId: LIST_TODO, index: 0 });
+    await svc.moveTask(admin, created.id, { stageId: LIST_TODO, index: 0 });
     expect(repo.audits.rows.some((row) => row.action === AuditAction.TASK_MOVED)).toBe(false);
 
-    await svc.moveTask(admin, created.id, { taskListId: LIST_DONE, index: 0 });
+    await svc.moveTask(admin, created.id, { stageId: LIST_DONE, index: 0 });
     const moved = repo.audits.rows.find((row) => row.action === AuditAction.TASK_MOVED);
     expect(moved?.metadata).toMatchObject({
-      fromTaskListId: LIST_TODO,
-      toTaskListId: LIST_DONE,
+      fromStageId: LIST_TODO,
+      toStageId: LIST_DONE,
       toName: "Done",
     });
 
@@ -633,7 +870,7 @@ describe("TasksService tasks", () => {
     const repo = new FakeRepo();
     seedLists(repo);
     const svc = service(repo);
-    const created = await svc.createTask(admin, { title: "Keep", taskListId: LIST_TODO });
+    const created = await svc.createTask(admin, { title: "Keep", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
     await repo.writeAuditLog({
       orgId: ORG,
       actorUserId: ADMIN,
@@ -662,23 +899,23 @@ describe("TasksService tasks", () => {
       updatedAt: NOW,
     });
     await expect(
-      svc.createTask(admin, { title: "x", taskListId: "00000000-0000-4000-8000-000000000099" }),
-    ).rejects.toMatchObject({ code: ErrorCode.TASK_LIST_NOT_FOUND });
+      svc.createTask(admin, { title: "x", stageId: "00000000-0000-4000-8000-000000000099", taskListId: TASK_LIST_GENERAL }),
+    ).rejects.toMatchObject({ code: ErrorCode.STAGE_NOT_FOUND });
   });
 
   it("rejects nested subtasks and allows one level", async () => {
     const repo = new FakeRepo();
     seedLists(repo);
     const svc = service(repo);
-    const parent = await svc.createTask(admin, { title: "Parent", taskListId: LIST_TODO });
+    const parent = await svc.createTask(admin, { title: "Parent", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
     const child = await svc.createTask(admin, {
       title: "Child",
-      taskListId: LIST_TODO,
+      stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
       parentTaskId: parent.id,
     });
     expect(child.parentTaskId).toBe(parent.id);
     await expect(
-      svc.createTask(admin, { title: "Grandchild", taskListId: LIST_TODO, parentTaskId: child.id }),
+      svc.createTask(admin, { title: "Grandchild", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL, parentTaskId: child.id }),
     ).rejects.toMatchObject({ code: ErrorCode.TASK_NESTING_NOT_ALLOWED, statusCode: 400 });
   });
 
@@ -686,7 +923,7 @@ describe("TasksService tasks", () => {
     const repo = new FakeRepo();
     seedLists(repo);
     const svc = service(repo);
-    const task = await svc.createTask(admin, { title: "Counted", taskListId: LIST_TODO });
+    const task = await svc.createTask(admin, { title: "Counted", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
     repo.commentCounts.set(task.id, 3);
     repo.loggedSeconds.set(task.id, 5400);
     // Same task id key in maps would be wrong if queried without org/project filter —
@@ -712,14 +949,14 @@ describe("TasksService tasks", () => {
     const label = await svc.createLabel(admin, { name: "Bug" });
     const task = await svc.createTask(member, {
       title: "Fix",
-      taskListId: LIST_TODO,
+      stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
       labelIds: [label.id],
     });
     expect(task.labels.map((row) => row.name)).toEqual(["Bug"]);
     await expect(
       svc.createTask(member, {
         title: "Nope",
-        taskListId: LIST_TODO,
+        stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
         labelIds: ["00000000-0000-4000-8000-0000000000aa"],
       }),
     ).rejects.toMatchObject({ code: ErrorCode.LABEL_NOT_FOUND });
@@ -747,12 +984,12 @@ describe("TasksService tasks", () => {
     const keep = await svc.createLabel(admin, { name: "Keep" });
     const first = await svc.createTask(member, {
       title: "One",
-      taskListId: LIST_TODO,
+      stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
       labelIds: [label.id, keep.id],
     });
     const second = await svc.createTask(member, {
       title: "Two",
-      taskListId: LIST_TODO,
+      stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL,
       labelIds: [label.id],
     });
     await expect(svc.deleteLabel(member, label.id)).rejects.toMatchObject({
@@ -783,8 +1020,8 @@ describe("TasksService tasks", () => {
     seedLists(repo);
     const svc = service(repo);
     const label = await svc.createLabel(admin, { name: "Urgent", color: "#dc2626" });
-    const own = await svc.createTask(client, { title: "Mine", taskListId: LIST_TODO });
-    const others = await svc.createTask(admin, { title: "Theirs", taskListId: LIST_TODO });
+    const own = await svc.createTask(client, { title: "Mine", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
+    const others = await svc.createTask(admin, { title: "Theirs", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
     const patched = await svc.patchTask(client, own.id, { labelIds: [label.id] });
     expect(patched.labels.map((row) => row.id)).toEqual([label.id]);
     await expect(svc.patchTask(client, others.id, { labelIds: [label.id] })).rejects.toMatchObject({
@@ -797,9 +1034,9 @@ describe("TasksService tasks", () => {
     seedLists(repo);
     const events = new RecordingPublisher();
     const svc = service(repo, events);
-    const task = await svc.createTask(admin, { title: "Do", taskListId: LIST_TODO });
-    const moved = await svc.moveTask(admin, task.id, { taskListId: LIST_DONE, index: 0 });
-    expect(moved.taskListId).toBe(LIST_DONE);
+    const task = await svc.createTask(admin, { title: "Do", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
+    const moved = await svc.moveTask(admin, task.id, { stageId: LIST_DONE, index: 0 });
+    expect(moved.stageId).toBe(LIST_DONE);
     expect(moved.completedAt).toBe(NOW.toISOString());
     expect(moved.position).toBe(0);
     expect(events.updated.some((row) => row.change === "moved")).toBe(true);
@@ -811,7 +1048,7 @@ describe("TasksService tasks", () => {
     repo.orgMembers.push({ userId: OUTSIDER, role: "member" });
     const svc = service(repo);
     await expect(
-      svc.createTask(admin, { title: "x", taskListId: LIST_TODO, assigneeUserIds: [OUTSIDER] }),
+      svc.createTask(admin, { title: "x", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL, assigneeUserIds: [OUTSIDER] }),
     ).rejects.toMatchObject({ code: ErrorCode.TASK_ASSIGNEE_NOT_ALLOWED });
   });
 });
