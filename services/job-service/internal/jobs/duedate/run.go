@@ -9,6 +9,9 @@ import (
 type Candidate struct {
 	TaskID         string
 	OrgID          string
+	ProjectID      string
+	Title          string
+	ProjectName    string
 	AssigneeUserID string
 	Email          string
 	Timezone       string
@@ -30,6 +33,9 @@ type Ledger interface {
 type Event struct {
 	TaskID         string
 	OrgID          string
+	ProjectID      string
+	Title          string
+	ProjectName    string
 	AssigneeUserID string
 	Email          string
 	DueDate        string
@@ -79,6 +85,9 @@ func Process(ctx context.Context, nowUTC time.Time, candidates []Candidate, ledg
 		if err := pub.Publish(ctx, Event{
 			TaskID:         c.TaskID,
 			OrgID:          c.OrgID,
+			ProjectID:      c.ProjectID,
+			Title:          c.Title,
+			ProjectName:    c.ProjectName,
 			AssigneeUserID: c.AssigneeUserID,
 			Email:          c.Email,
 			DueDate:        CivilDate(c.DueDate).Format("2006-01-02"),

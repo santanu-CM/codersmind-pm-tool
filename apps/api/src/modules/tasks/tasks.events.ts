@@ -11,6 +11,7 @@ type RedisStreamClient = {
 export type TaskAssignedInput = {
   orgId: string;
   projectId: string;
+  projectName: string;
   taskId: string;
   title: string;
   assigneeUserId: string;
@@ -49,6 +50,7 @@ export function buildTaskAssignedEvent(input: TaskAssignedInput): TaskAssignedV1
     payload: {
       orgId: input.orgId,
       projectId: input.projectId,
+      projectName: input.projectName,
       taskId: input.taskId,
       title: input.title,
       assigneeUserId: input.assigneeUserId,

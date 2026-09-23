@@ -94,6 +94,9 @@ export type DueDateReminderV1 = {
   payload: {
     taskId: string;
     orgId: string;
+    projectId: string;
+    title: string;
+    projectName: string;
     assigneeUserId: string;
     email: string;
     /** Calendar DATE as YYYY-MM-DD, not an instant. */
@@ -110,6 +113,7 @@ export type TaskAssignedV1 = {
   payload: {
     orgId: string;
     projectId: string;
+    projectName: string;
     taskId: string;
     title: string;
     assigneeUserId: string;

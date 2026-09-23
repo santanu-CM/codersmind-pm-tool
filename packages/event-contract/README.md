@@ -33,10 +33,18 @@ single-use token (hashed at rest in Postgres).
 Published by job-service when a task's calendar `due_date` is tomorrow,
 today, or overdue in the **assignee's** IANA timezone (`users.timezone`).
 `dueDate` is `YYYY-MM-DD` (a DATE, not a timestamptz). Unassigned tasks
-are skipped. No tokens in the payload.
+are skipped. Payload includes `projectId`, `title`, and `projectName` for
+email and in-app notification copy. No tokens in the payload.
 
-Allow-listed for realtime-service SSE. notification-service does not email
-this type yet.
+Allow-listed for realtime-service SSE. Delivered only to the assignee's SSE
+connection (personal filter). notification-service emails this type.
+
+## task_assigned (v1)
+
+Published by the Node API once per newly added assignee. Payload includes
+`projectName` for email and in-app copy. Allow-listed for realtime-service
+SSE; delivered only to that assignee's connection. notification-service
+emails this type.
 
 ## comment_added (v1)
 

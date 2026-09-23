@@ -19,6 +19,19 @@ type InviteCreatedData struct {
 	ExpiresAt string
 }
 
+type TaskAssignedData struct {
+	Title       string
+	ProjectName string
+	TaskURL     string
+}
+
+type DueDateReminderData struct {
+	SubjectLine string
+	BodyLine    string
+	DueDate     string
+	TaskURL     string
+}
+
 type Rendered struct {
 	Subject string
 	Body    string
@@ -30,6 +43,14 @@ func RenderPasswordReset(tmpl *template.Template, data PasswordResetData) (Rende
 
 func RenderInviteCreated(tmpl *template.Template, data InviteCreatedData) (Rendered, error) {
 	return renderNamed(tmpl, "invite_created.txt", data)
+}
+
+func RenderTaskAssigned(tmpl *template.Template, data TaskAssignedData) (Rendered, error) {
+	return renderNamed(tmpl, "task_assigned.txt", data)
+}
+
+func RenderDueDateReminder(tmpl *template.Template, data DueDateReminderData) (Rendered, error) {
+	return renderNamed(tmpl, "due_date_reminder.txt", data)
 }
 
 func Load(files ...string) (*template.Template, error) {

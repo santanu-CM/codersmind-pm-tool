@@ -4,8 +4,37 @@ Consumes `pm.events` (Redis Streams consumer group `notification-service`) and e
 
 - `password_reset_requested`
 - `invite_created`
+- `task_assigned`
+- `due_date_reminder`
 
 Unknown events are skipped. Tokens are used only to build email links and are never logged.
+
+## SMTP daily soft limit
+
+Outbound sends are counted per **UTC calendar day** in Redis
+(`pm.notification.smtp.sent:YYYY-MM-DD`). Config:
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `SMTP_DAILY_LIMIT` | `1800` | Soft ceiling (headroom under Workspace ~2,000/day) |
+
+Behavior:
+
+1. Before each SMTP attempt, read today's count.
+2. At **80% of the limit** (e.g. 1,440 of 1,800): one structured **WARN**
+   `smtp_daily_limit_approaching` per UTC day (Redis `SET NX` on
+   `pm.notification.smtp.warned:YYYY-MM-DD`).
+3. At or above the limit: **do not send**; structured **ERROR**
+   `smtp_daily_limit_reached`; event is ACKed (not retried); metric
+   `notification_emails_deferred_limit_total` increments.
+4. After a successful SMTP accept, `INCR` the daily key (`EXPIRE` ~48h).
+
+Also on `/metrics`: `notification_emails_sent_today`,
+`notification_smtp_daily_limit`, `notification_emails_deferred_limit_total`.
+
+This is visibility + hard-stop, not digests or per-second throttling. Redis
+read failures fail open (still attempt SMTP) so a cache blip does not block
+password-reset/invite mail.
 
 Local SMTP is Mailpit, not Google Workspace.
 

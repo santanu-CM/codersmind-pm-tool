@@ -27,6 +27,10 @@ import { createRedisCommentEventPublisher } from "./modules/comments/comments.ev
 import { createPrismaCommentsRepository } from "./modules/comments/comments.repository.js";
 import { registerCommentRoutes } from "./modules/comments/comments.routes.js";
 import { CommentsService } from "./modules/comments/comments.service.js";
+import { createDueDateNotificationConsumer } from "./modules/notifications/notifications.consumer.js";
+import { createPrismaNotificationsRepository } from "./modules/notifications/notifications.repository.js";
+import { registerNotificationRoutes } from "./modules/notifications/notifications.routes.js";
+import { NotificationsService } from "./modules/notifications/notifications.service.js";
 import { createRedisTaskEventPublisher } from "./modules/tasks/tasks.events.js";
 import { createPrismaTasksRepository } from "./modules/tasks/tasks.repository.js";
 import { registerTaskRoutes } from "./modules/tasks/tasks.routes.js";
@@ -75,10 +79,15 @@ export async function buildApp(config: AppConfig) {
     config,
   );
   const projectsService = new ProjectsService(projectsRepo);
+  const notificationsService = new NotificationsService(
+    createPrismaNotificationsRepository(prisma),
+    systemClock,
+  );
   const tasksService = new TasksService(
     createPrismaTasksRepository(prisma),
     createRedisTaskEventPublisher(redis),
     systemClock,
+    notificationsService,
   );
   const commentsService = new CommentsService(
     createPrismaCommentsRepository(prisma),
@@ -103,7 +112,17 @@ export async function buildApp(config: AppConfig) {
   await registerCommentRoutes(app, commentsService, guards);
   await registerAttachmentRoutes(app, attachmentsService, guards);
   await registerTimeRoutes(app, timeService, guards);
+  await registerNotificationRoutes(app, notificationsService, guards);
   await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
+
+  const consumerAbort = new AbortController();
+  const dueDateConsumer = createDueDateNotificationConsumer(redis, notificationsService);
+  void dueDateConsumer.start(consumerAbort.signal).catch((error) => {
+    app.log.error({ err: error }, "notification_consumer_stopped");
+  });
+  app.addHook("onClose", async () => {
+    consumerAbort.abort();
+  });
 
   return app;
 }

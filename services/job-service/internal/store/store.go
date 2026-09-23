@@ -77,11 +77,15 @@ func (s Store) ListDueCandidates(ctx context.Context, nowUTC time.Time) ([]dueda
 	rows, err := s.Pool.Query(ctx, `
 		SELECT t.id::text,
 		       t.org_id::text,
+		       t.project_id::text,
+		       t.title,
+		       p.name,
 		       ta.user_id::text,
 		       u.email,
 		       u.timezone,
 		       t.due_date
 		FROM tasks t
+		JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
 		JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id
 		JOIN users u ON u.id = ta.user_id
 		WHERE t.deleted_at IS NULL
@@ -97,7 +101,17 @@ func (s Store) ListDueCandidates(ctx context.Context, nowUTC time.Time) ([]dueda
 	var out []duedate.Candidate
 	for rows.Next() {
 		var c duedate.Candidate
-		if err := rows.Scan(&c.TaskID, &c.OrgID, &c.AssigneeUserID, &c.Email, &c.Timezone, &c.DueDate); err != nil {
+		if err := rows.Scan(
+			&c.TaskID,
+			&c.OrgID,
+			&c.ProjectID,
+			&c.Title,
+			&c.ProjectName,
+			&c.AssigneeUserID,
+			&c.Email,
+			&c.Timezone,
+			&c.DueDate,
+		); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

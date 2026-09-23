@@ -6,6 +6,7 @@ import { compactMove } from "./tasks.order.js";
 export type ProjectRef = {
   id: string;
   orgId: string;
+  name: string;
 };
 
 export type MemberRef = {
@@ -227,7 +228,7 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
     async findProject(orgId, projectId) {
       return prisma.project.findFirst({
         where: { id: projectId, orgId, deletedAt: null },
-        select: { id: true, orgId: true },
+        select: { id: true, orgId: true, name: true },
       });
     },
 

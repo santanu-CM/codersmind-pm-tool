@@ -428,9 +428,9 @@ async function createHarness() {
     { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name },
   );
   store.projects.push(
-    { id: PROJECT_A1, orgId: ORG_A },
-    { id: PROJECT_A2, orgId: ORG_A },
-    { id: PROJECT_B, orgId: ORG_B },
+    { id: PROJECT_A1, orgId: ORG_A, name: "Acme Project" },
+    { id: PROJECT_A2, orgId: ORG_A, name: "Acme Other" },
+    { id: PROJECT_B, orgId: ORG_B, name: "Globex Project" },
   );
   store.projectMembers.push(
     { orgId: ORG_A, projectId: PROJECT_A1, userId: ADMIN_A, role: "admin" },

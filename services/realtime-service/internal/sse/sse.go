@@ -36,9 +36,9 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	ch, unsub := h.Hub.Subscribe(claims.OrgID)
+	ch, unsub := h.Hub.Subscribe(claims.OrgID, claims.Sub)
 	defer unsub()
-	slog.Info("sse_connected", "orgId", claims.OrgID)
+	slog.Info("sse_connected", "orgId", claims.OrgID, "userId", claims.Sub)
 
 	hb := h.Heartbeat
 	if hb <= 0 {

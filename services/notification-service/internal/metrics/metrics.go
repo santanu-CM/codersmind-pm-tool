@@ -11,6 +11,11 @@ type Counters struct {
 	Sent      atomic.Int64
 	Failed    atomic.Int64
 	Skipped   atomic.Int64
+	Deferred  atomic.Int64
+
+	DailyLimit int64
+	// SentToday is optional; when set, /metrics includes the UTC-day gauge.
+	SentToday func() int64
 }
 
 func (c *Counters) Handler() http.Handler {
@@ -28,5 +33,16 @@ func (c *Counters) Handler() http.Handler {
 		fmt.Fprintf(w, "# HELP notification_events_skipped_total Unknown event types skipped.\n")
 		fmt.Fprintf(w, "# TYPE notification_events_skipped_total counter\n")
 		fmt.Fprintf(w, "notification_events_skipped_total %d\n", c.Skipped.Load())
+		fmt.Fprintf(w, "# HELP notification_emails_deferred_limit_total Emails skipped because the UTC daily SMTP soft limit was reached.\n")
+		fmt.Fprintf(w, "# TYPE notification_emails_deferred_limit_total counter\n")
+		fmt.Fprintf(w, "notification_emails_deferred_limit_total %d\n", c.Deferred.Load())
+		fmt.Fprintf(w, "# HELP notification_smtp_daily_limit Soft daily outbound email limit (UTC).\n")
+		fmt.Fprintf(w, "# TYPE notification_smtp_daily_limit gauge\n")
+		fmt.Fprintf(w, "notification_smtp_daily_limit %d\n", c.DailyLimit)
+		if c.SentToday != nil {
+			fmt.Fprintf(w, "# HELP notification_emails_sent_today Emails accepted by SMTP today (UTC).\n")
+			fmt.Fprintf(w, "# TYPE notification_emails_sent_today gauge\n")
+			fmt.Fprintf(w, "notification_emails_sent_today %d\n", c.SentToday())
+		}
 	})
 }

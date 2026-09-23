@@ -91,7 +91,7 @@ func TestAllowListedOrgANotDeliveredToOrgB(t *testing.T) {
 	}
 
 	time.Sleep(50 * time.Millisecond)
-	local.Broadcast("org-a", []byte(`{"name":"due_date_reminder","payload":{"orgId":"org-a"}}`))
+	local.Broadcast("org-a", []byte(`{"name":"due_date_reminder","payload":{"orgId":"org-a","assigneeUserId":"user-1"}}`))
 
 	done := make(chan string, 1)
 	go func() {
@@ -129,7 +129,7 @@ func TestAllowListedOrgADeliveredToOrgA(t *testing.T) {
 	defer res.Body.Close()
 
 	time.Sleep(50 * time.Millisecond)
-	payload := `{"name":"due_date_reminder","payload":{"orgId":"org-a"}}`
+	payload := `{"name":"due_date_reminder","payload":{"orgId":"org-a","assigneeUserId":"user-1"}}`
 	if local.Broadcast("org-a", []byte(payload)) != 1 {
 		t.Fatal("expected 1 subscriber")
 	}

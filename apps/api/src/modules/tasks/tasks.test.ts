@@ -42,7 +42,7 @@ class RecordingPublisher implements TaskEventPublisher {
 }
 
 class FakeRepo implements TasksRepository {
-  projects: ProjectRef[] = [{ id: PROJECT, orgId: ORG }];
+  projects: ProjectRef[] = [{ id: PROJECT, orgId: ORG, name: "Seed" }];
   projectMembers: { orgId: string; projectId: string; userId: string; role: OrgRole }[] = [
     { orgId: ORG, projectId: PROJECT, userId: ADMIN, role: "admin" },
     { orgId: ORG, projectId: PROJECT, userId: MEMBER, role: "member" },
@@ -453,7 +453,7 @@ describe("TasksService lists", () => {
 
   it("hides lists on a project the member is not on", async () => {
     const repo = new FakeRepo();
-    repo.projects.push({ id: HIDDEN_PROJECT, orgId: ORG });
+    repo.projects.push({ id: HIDDEN_PROJECT, orgId: ORG, name: "Hidden" });
     const svc = service(repo);
     await expect(
       svc.listTaskLists({ orgId: ORG, projectId: HIDDEN_PROJECT, userId: MEMBER, role: "member" }),

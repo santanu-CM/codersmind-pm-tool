@@ -29,6 +29,9 @@ func (p RedisPublisher) Publish(ctx context.Context, ev duedate.Event) error {
 		Payload: map[string]any{
 			"taskId":         ev.TaskID,
 			"orgId":          ev.OrgID,
+			"projectId":      ev.ProjectID,
+			"title":          ev.Title,
+			"projectName":    ev.ProjectName,
 			"assigneeUserId": ev.AssigneeUserID,
 			"email":          ev.Email,
 			"dueDate":        ev.DueDate,

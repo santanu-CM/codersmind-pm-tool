@@ -300,7 +300,12 @@ async function seedOrg(params: {
       orgId: org.id,
       userId: params.member.id,
       type: NotificationType.task_assigned,
-      payload: { taskId: overdue.id, taskNumber: overdue.number },
+      payload: {
+        taskId: overdue.id,
+        projectId: project.id,
+        title: overdue.title,
+        projectName: project.name,
+      },
     },
   });
 

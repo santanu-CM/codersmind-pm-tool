@@ -150,6 +150,7 @@ services:
       SMTP_PORT: 1025
       SMTP_FROM: ${SMTP_FROM:-noreply@localhost}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:5173}
+      SMTP_DAILY_LIMIT: ${SMTP_DAILY_LIMIT:-1800}
       NOTIFICATION_METRICS_PORT: 8081
     ports:
       - "${NOTIFICATION_METRICS_PORT:-8081}:8081"

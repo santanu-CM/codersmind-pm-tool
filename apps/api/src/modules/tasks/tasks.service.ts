@@ -3,6 +3,7 @@ import type { Clock } from "../../lib/crypto.js";
 import { AppError, ErrorCode } from "../../errors.js";
 import { AuditAction, toPublicHistoryEntry } from "../../lib/audit.js";
 import { sanitizeDescriptionHtml } from "../../lib/html.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
 import { formatCalendarDate, parseCalendarDate } from "./tasks.dates.js";
 import type { TaskEventPublisher } from "./tasks.events.js";
 import { isPermutation } from "./tasks.order.js";
@@ -155,6 +156,7 @@ export class TasksService {
     private readonly repo: TasksRepository,
     private readonly events: TaskEventPublisher,
     private readonly clock: Clock,
+    private readonly notifications?: Pick<NotificationsService, "createTaskAssigned">,
   ) {}
 
   async listTaskLists(actor: Actor) {
@@ -681,6 +683,8 @@ export class TasksService {
 
   private async publishCreated(actor: Actor, created: TaskRecord) {
     const occurredAt = this.clock.now();
+    const project = await this.repo.findProject(created.orgId, created.projectId);
+    const projectName = project?.name ?? "";
     await this.events.taskUpdated({
       orgId: created.orgId,
       projectId: created.projectId,
@@ -693,9 +697,20 @@ export class TasksService {
     });
     for (const assigneeUserId of created.assigneeUserIds) {
       const email = (await this.repo.findUserEmail(assigneeUserId)) ?? "";
+      if (this.notifications) {
+        await this.notifications.createTaskAssigned({
+          orgId: created.orgId,
+          userId: assigneeUserId,
+          taskId: created.id,
+          projectId: created.projectId,
+          title: created.title,
+          projectName,
+        });
+      }
       await this.events.taskAssigned({
         orgId: created.orgId,
         projectId: created.projectId,
+        projectName,
         taskId: created.id,
         title: created.title,
         assigneeUserId,
@@ -709,6 +724,8 @@ export class TasksService {
 
   private async publishUpdated(actor: Actor, before: TaskRecord, after: TaskRecord, change: "updated") {
     const occurredAt = this.clock.now();
+    const project = await this.repo.findProject(after.orgId, after.projectId);
+    const projectName = project?.name ?? "";
     await this.events.taskUpdated({
       orgId: after.orgId,
       projectId: after.projectId,
@@ -725,9 +742,20 @@ export class TasksService {
         continue;
       }
       const email = (await this.repo.findUserEmail(assigneeUserId)) ?? "";
+      if (this.notifications) {
+        await this.notifications.createTaskAssigned({
+          orgId: after.orgId,
+          userId: assigneeUserId,
+          taskId: after.id,
+          projectId: after.projectId,
+          title: after.title,
+          projectName,
+        });
+      }
       await this.events.taskAssigned({
         orgId: after.orgId,
         projectId: after.projectId,
+        projectName,
         taskId: after.id,
         title: after.title,
         assigneeUserId,
