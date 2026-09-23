@@ -182,6 +182,7 @@ export function TaskCard({
     id: task.id,
     disabled: !sortable,
     animateLayoutChanges: () => false,
+    data: { type: "task" as const },
   });
 
   return (

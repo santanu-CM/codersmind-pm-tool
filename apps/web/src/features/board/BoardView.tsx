@@ -2,6 +2,7 @@ import {
   DndContext,
   DragOverlay,
   PointerSensor,
+  closestCenter,
   closestCorners,
   pointerWithin,
   rectIntersection,
@@ -12,22 +13,34 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  horizontalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AddListColumn } from "./AddListColumn";
 import type { BoardData, BoardTask, OrgMember } from "./api";
 import { BoardColumn } from "./BoardColumn";
 import { TaskCardFace } from "./TaskCard";
 import { resolveAvatarPeople } from "./UserAvatar";
 import {
+  columnSortId,
   columnsFromBoard,
   computedMoveFromColumns,
   moveItemInColumns,
+  parseColumnSortId,
   parseListDropId,
   type ColumnOrder,
   type ComputedMove,
 } from "./order";
 
 const collisionDetection: CollisionDetection = (args) => {
+  const activeType = args.active.data.current?.type;
+  if (activeType === "column") {
+    return closestCenter(args);
+  }
   const pointerHits = pointerWithin(args);
   const hits = pointerHits.length > 0 ? pointerHits : rectIntersection(args);
   const cardHits = hits.filter((hit) => !parseListDropId(String(hit.id)));
@@ -50,17 +63,35 @@ function findTask(board: BoardData, taskId: string): BoardTask | undefined {
   return undefined;
 }
 
+function isColumnDrag(event: { active: { data: { current?: { type?: string } } } }) {
+  return event.active.data.current?.type === "column";
+}
+
 export function BoardView({
   board,
   members,
   timeZone,
   canWrite,
   canCreate,
+  canManageLists,
   userId,
   role,
   createPending,
   createError,
+  createListPending,
+  createListError,
+  renameListPending,
+  renameListError,
+  renameListTargetId,
+  deleteListPending,
+  deleteListError,
+  deleteListTargetId,
   onCreate,
+  onCreateList,
+  onRenameList,
+  onDeleteList,
+  onClearDeleteListError,
+  onReorderLists,
   onMove,
   onOpenTask,
   onDeleteTask,
@@ -70,25 +101,47 @@ export function BoardView({
   timeZone: string;
   canWrite: boolean;
   canCreate: boolean;
+  canManageLists: boolean;
   userId: string | undefined;
   role: string | undefined;
   createPending: boolean;
   createError?: string;
+  createListPending: boolean;
+  createListError?: string;
+  renameListPending: boolean;
+  renameListError?: string;
+  renameListTargetId?: string | null;
+  deleteListPending: boolean;
+  deleteListError?: string;
+  deleteListTargetId?: string | null;
   onCreate: (taskListId: string, title: string) => Promise<void> | void;
+  onCreateList: (name: string) => Promise<void> | void;
+  onRenameList: (taskListId: string, name: string) => Promise<void> | void;
+  onDeleteList: (taskListId: string) => Promise<void> | void;
+  onClearDeleteListError: () => void;
+  onReorderLists: (orderedIds: string[]) => void;
   onMove: (move: ComputedMove) => void;
   onOpenTask: (taskId: string) => void;
   onDeleteTask: (task: BoardTask) => void;
 }) {
   const { t } = useTranslation("board");
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeDragType, setActiveDragType] = useState<"task" | "column" | null>(null);
   const [draft, setDraft] = useState<ColumnOrder | null>(null);
+  const [columnOrder, setColumnOrder] = useState<string[] | null>(null);
   const originRef = useRef<ColumnOrder | null>(null);
   const draftRef = useRef<ColumnOrder | null>(null);
+  const columnOriginRef = useRef<string[] | null>(null);
+  const columnOrderRef = useRef<string[] | null>(null);
 
   const skipClickRef = useRef(false);
   const writeDraft = (next: ColumnOrder | null) => {
     draftRef.current = next;
     setDraft(next);
+  };
+  const writeColumnOrder = (next: string[] | null) => {
+    columnOrderRef.current = next;
+    setColumnOrder(next);
   };
   const membersById = useMemo(
     () => new Map(members.map((member) => [member.userId, member])),
@@ -110,6 +163,7 @@ export function BoardView({
     }
     return map;
   }, [taskById]);
+  const listById = useMemo(() => new Map(board.lists.map((list) => [list.id, list])), [board]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const openTask = (id: string) => {
     if (skipClickRef.current) {
@@ -117,13 +171,29 @@ export function BoardView({
     }
     onOpenTask(id);
   };
-  const activeTask = activeId ? taskById.get(activeId) ?? findTask(board, activeId) : undefined;
-  const lists = board.lists.map((list) => ({
-    ...list,
-    tasks: (draft?.[list.id] ?? list.tasks.map((task) => task.id))
-      .map((id) => taskById.get(id))
-      .filter((task): task is BoardTask => Boolean(task)),
-  }));
+  const activeTask =
+    activeDragType === "task" && activeId
+      ? taskById.get(activeId) ?? findTask(board, activeId)
+      : undefined;
+
+  const orderedListIds = columnOrder ?? board.lists.map((list) => list.id);
+  const lists = orderedListIds
+    .map((listId) => {
+      const list = listById.get(listId);
+      if (!list) {
+        return null;
+      }
+      return {
+        ...list,
+        tasks: (draft?.[list.id] ?? list.tasks.map((task) => task.id))
+          .map((id) => taskById.get(id))
+          .filter((task): task is BoardTask => Boolean(task)),
+      };
+    })
+    .filter((list): list is NonNullable<typeof list> => Boolean(list));
+
+  const columnSortIds = orderedListIds.map((id) => columnSortId(id));
+  const listCount = board.lists.length;
 
   const columns = lists.map((list) => (
     <BoardColumn
@@ -134,19 +204,48 @@ export function BoardView({
       timeZone={timeZone}
       canCreate={canCreate}
       canDrag={canWrite || canCreate}
+      canManageLists={canManageLists}
+      listCount={listCount}
       userId={userId}
       role={role}
       createPending={createPending}
       createError={createError}
+      renamePending={renameListPending && renameListTargetId === list.id}
+      renameError={renameListTargetId === list.id ? renameListError : undefined}
+      deletePending={deleteListPending && deleteListTargetId === list.id}
+      deleteError={deleteListTargetId === list.id ? deleteListError : undefined}
       onCreate={(title) => onCreate(list.id, title)}
+      onRename={(name) => onRenameList(list.id, name)}
+      onDeleteList={() => onDeleteList(list.id)}
+      onClearDeleteError={onClearDeleteListError}
       onOpenTask={openTask}
       onDeleteTask={onDeleteTask}
     />
   ));
 
-  const canReorder = canWrite || canCreate;
+  const boardRow = (
+    <div className="flex h-full gap-4 overflow-x-auto px-6 py-6">
+      {canManageLists ? (
+        <SortableContext items={columnSortIds} strategy={horizontalListSortingStrategy}>
+          {columns}
+        </SortableContext>
+      ) : (
+        columns
+      )}
+      {canManageLists ? (
+        <AddListColumn
+          onSubmit={onCreateList}
+          pending={createListPending}
+          error={createListError}
+        />
+      ) : null}
+    </div>
+  );
 
-  if (board.lists.length === 0) {
+  const canDragCards = canWrite || canCreate;
+  const needsDnd = canDragCards || canManageLists;
+
+  if (board.lists.length === 0 && !canManageLists) {
     return (
       <div className="px-8 py-10">
         <h2 className="text-heading font-semibold text-neutral-900">{t("noListsTitle")}</h2>
@@ -155,19 +254,64 @@ export function BoardView({
     );
   }
 
-  if (!canReorder) {
-    return <div className="flex h-full gap-4 overflow-x-auto px-6 py-6">{columns}</div>;
+  if (board.lists.length === 0 && canManageLists) {
+    return (
+      <div className="flex h-full gap-4 overflow-x-auto px-6 py-6">
+        <AddListColumn
+          onSubmit={onCreateList}
+          pending={createListPending}
+          error={createListError}
+        />
+      </div>
+    );
   }
+
+  if (!needsDnd) {
+    return boardRow;
+  }
+
+  const resetDragState = () => {
+    originRef.current = null;
+    writeDraft(null);
+    columnOriginRef.current = null;
+    writeColumnOrder(null);
+    setActiveId(null);
+    setActiveDragType(null);
+  };
 
   const handleDragStart = (event: DragStartEvent) => {
     skipClickRef.current = true;
+    if (isColumnDrag(event)) {
+      const order = orderedListIds;
+      columnOriginRef.current = order;
+      writeColumnOrder(order);
+      setActiveDragType("column");
+      setActiveId(String(event.active.id));
+      return;
+    }
     const origin = columnsFromBoard(board);
     originRef.current = origin;
     writeDraft(origin);
+    setActiveDragType("task");
     setActiveId(String(event.active.id));
   };
 
   const handleDragOver = (event: DragOverEvent) => {
+    if (isColumnDrag(event)) {
+      const activeListId = parseColumnSortId(String(event.active.id));
+      const overListId = event.over ? parseColumnSortId(String(event.over.id)) : null;
+      if (!activeListId || !overListId || activeListId === overListId) {
+        return;
+      }
+      const order = columnOrderRef.current ?? board.lists.map((list) => list.id);
+      const from = order.indexOf(activeListId);
+      const to = order.indexOf(overListId);
+      if (from < 0 || to < 0 || from === to) {
+        return;
+      }
+      writeColumnOrder(arrayMove(order, from, to));
+      return;
+    }
     const overId = event.over?.id;
     if (!overId) {
       return;
@@ -180,10 +324,28 @@ export function BoardView({
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
+    if (isColumnDrag(event)) {
+      const origin = columnOriginRef.current ?? board.lists.map((list) => list.id);
+      const next = columnOrderRef.current ?? origin;
+      const changed =
+        next.length === origin.length && next.some((id, index) => id !== origin[index]);
+      if (changed) {
+        onReorderLists(next);
+      }
+      writeColumnOrder(null);
+      columnOriginRef.current = null;
+      setActiveId(null);
+      setActiveDragType(null);
+      window.setTimeout(() => {
+        skipClickRef.current = false;
+      }, 0);
+      return;
+    }
+
     const origin = originRef.current ?? columnsFromBoard(board);
     let next = draftRef.current ?? origin;
     const overId = event.over ? String(event.over.id) : null;
-    if (overId && !parseListDropId(overId)) {
+    if (overId && !parseListDropId(overId) && !parseColumnSortId(overId)) {
       next = moveItemInColumns(next, String(event.active.id), overId) ?? next;
     }
     const move = computedMoveFromColumns(origin, next, String(event.active.id));
@@ -193,6 +355,7 @@ export function BoardView({
     originRef.current = null;
     writeDraft(null);
     setActiveId(null);
+    setActiveDragType(null);
     window.setTimeout(() => {
       skipClickRef.current = false;
     }, 0);
@@ -205,14 +368,12 @@ export function BoardView({
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDragCancel={() => {
-        originRef.current = null;
-        writeDraft(null);
-        setActiveId(null);
+        resetDragState();
         skipClickRef.current = false;
       }}
       onDragEnd={handleDragEnd}
     >
-      <div className="flex h-full gap-4 overflow-x-auto px-6 py-6">{columns}</div>
+      {boardRow}
       <DragOverlay dropAnimation={null}>
         {activeTask ? (
           <TaskCardFace

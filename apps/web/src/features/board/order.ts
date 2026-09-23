@@ -6,6 +6,13 @@ export function parseListDropId(id: string): string | null {
   return id.startsWith("list:") ? id.slice(5) : null;
 }
 
+/** Sortable id for a Kanban column (distinct from task UUIDs and list drop ids). */
+export const columnSortId = (listId: string) => `col:${listId}`;
+
+export function parseColumnSortId(id: string): string | null {
+  return id.startsWith("col:") ? id.slice(4) : null;
+}
+
 export type ComputedMove = {
   taskId: string;
   taskListId: string;

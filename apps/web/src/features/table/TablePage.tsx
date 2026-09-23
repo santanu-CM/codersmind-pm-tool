@@ -55,10 +55,10 @@ export function TablePage() {
       return;
     }
     if (projectId) {
-      navigate(`/projects/${projectId}/table`, { replace: true });
+      navigate(`/projects/${projectId}/tasks/table`, { replace: true });
       return;
     }
-    navigate("/", { replace: true });
+    navigate("/projects", { replace: true });
   }, [orgReady, orgId, pathProjectId, projectsResolved, projects, projectId, setProjectId, navigate]);
 
   if (!pathProjectId) {

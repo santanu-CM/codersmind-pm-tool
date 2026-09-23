@@ -451,6 +451,22 @@ describe("TasksService lists", () => {
     expect(reordered.map((row) => row.id)).toEqual([created.id, LIST_DONE, LIST_TODO]);
   });
 
+  it("rejects deleting a list that still has live tasks or is the last remaining list", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    await svc.createTask(admin, { title: "Blocking", taskListId: LIST_TODO });
+    await expect(svc.deleteTaskList(admin, LIST_TODO)).rejects.toMatchObject({
+      code: ErrorCode.TASK_LIST_NOT_EMPTY,
+    });
+    const empty = await svc.createTaskList(admin, { name: "Empty" });
+    await expect(svc.deleteTaskList(admin, empty.id)).resolves.toEqual({ deleted: true });
+    await svc.deleteTaskList(admin, LIST_DONE);
+    await expect(svc.deleteTaskList(admin, LIST_TODO)).rejects.toMatchObject({
+      code: ErrorCode.TASK_LIST_LAST_REMAINING,
+    });
+  });
+
   it("hides lists on a project the member is not on", async () => {
     const repo = new FakeRepo();
     repo.projects.push({ id: HIDDEN_PROJECT, orgId: ORG, name: "Hidden" });

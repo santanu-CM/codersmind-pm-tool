@@ -15,11 +15,17 @@
 - [ ] Scale architecture note + load test plan approved
 - [x] Auth module (backend + frontend)
 - [x] Projects module
+- [x] App shell nav IA — sidebar Home/Projects/Everything/Reports; no
+  top-bar project switcher; `/projects` list+search+create (admin|manager);
+  per-project tabs; Task at `/tasks/board`|/table with legacy redirects;
+  Gantt wired; other tabs/Everything/Reports Coming soon
+  ([DECISIONS.md](DECISIONS.md))
 - [x] Tasks/subtasks module
 - [x] Kanban board (frontend, dnd-kit drag-and-drop, manually verified by
-  real pointer drag — POST /move confirmed firing correctly)
+  real pointer drag — POST /move confirmed firing correctly; admin/manager
+  task-list add/rename/reorder/delete UI — [DECISIONS.md](DECISIONS.md))
 - [x] Table view (frontend, Section 4 step 4 — sortable/filterable list
-  reusing GET /board; click title opens the task detail modal)
+  reusing GET /board; Status filter from `board.lists`; click title opens the task detail modal)
 - [x] Gantt chart view (TaskDependency CRUD + cycle check + GET /gantt;
   `@svar-ui/react-gantt` MIT; client read-only; reschedule via task PATCH;
   no auto-cascade — [DECISIONS.md](DECISIONS.md))
@@ -58,7 +64,7 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- (none — Gantt shipped)
+- (none — nav shell + task-list Board UI ready; awaiting commit)
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -66,5 +72,6 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Section 4 step 3 — Project list + create/edit project (if still pending).
-- Proofing/annotation, reporting, or remaining shell polish.
+- Commit nav shell + task-list Board UI after review of results.
+- Follow-ups (queued): project Time thin-wire; real Task List containers; Overview/Discussion/Calendar; project Files; Section 5 reports; Everything All Tasks/Time/Activities.
+- Proofing/annotation or remaining polish.

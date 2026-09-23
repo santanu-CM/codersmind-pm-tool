@@ -11,6 +11,11 @@ export function canCreateLabels(role: string | undefined | null): boolean {
   return role === "admin" || role === "manager";
 }
 
+/** Board column (Kanban status/stage) create/rename/reorder/delete — admin|manager only. */
+export function canManageTaskLists(role: string | undefined | null): boolean {
+  return role === "admin" || role === "manager";
+}
+
 export function canMutateTask(
   role: string | undefined | null,
   userId: string | undefined | null,

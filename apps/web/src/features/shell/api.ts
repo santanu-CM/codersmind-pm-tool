@@ -28,3 +28,16 @@ export function listOrgProjects(accessToken: string, orgId: string) {
     orgId,
   }).then((data) => data.projects);
 }
+
+export function createProject(
+  accessToken: string,
+  orgId: string,
+  body: { name: string; description?: string },
+) {
+  return apiRequest<Project>(`/api/v1/orgs/${orgId}/projects`, {
+    method: "POST",
+    accessToken,
+    orgId,
+    body,
+  });
+}

@@ -98,6 +98,82 @@ export function deleteLabel(accessToken: string, orgId: string, projectId: strin
   );
 }
 
+export type TaskListRecord = {
+  id: string;
+  orgId: string;
+  projectId: string;
+  name: string;
+  position: number;
+  isDoneColumn: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function createTaskList(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  body: { name: string },
+) {
+  return apiRequest<TaskListRecord>(`/api/v1/orgs/${orgId}/projects/${projectId}/task-lists`, {
+    method: "POST",
+    accessToken,
+    orgId,
+    body,
+  });
+}
+
+export function patchTaskList(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  taskListId: string,
+  body: { name: string },
+) {
+  return apiRequest<TaskListRecord>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/${taskListId}`,
+    {
+      method: "PATCH",
+      accessToken,
+      orgId,
+      body,
+    },
+  );
+}
+
+export function deleteTaskList(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  taskListId: string,
+) {
+  return apiRequest<{ deleted: boolean }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/${taskListId}`,
+    {
+      method: "DELETE",
+      accessToken,
+      orgId,
+    },
+  );
+}
+
+export function reorderTaskLists(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  body: { orderedIds: string[] },
+) {
+  return apiRequest<{ taskLists: TaskListRecord[] }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/task-lists/reorder`,
+    {
+      method: "POST",
+      accessToken,
+      orgId,
+      body,
+    },
+  );
+}
+
 export function moveTask(
   accessToken: string,
   orgId: string,

@@ -41,7 +41,7 @@ export function GanttPage() {
       navigate(`/projects/${projectId}/gantt`, { replace: true });
       return;
     }
-    navigate("/", { replace: true });
+    navigate("/projects", { replace: true });
   }, [orgReady, orgId, pathProjectId, projectsResolved, projects, projectId, setProjectId, navigate]);
 
   if (!pathProjectId) {

@@ -132,7 +132,7 @@ export function NotificationsMenu() {
     setOpen(false);
     const { projectId, taskId } = row.payload;
     if (projectId && taskId) {
-      navigate(`/projects/${projectId}/board?task=${encodeURIComponent(taskId)}`);
+      navigate(`/projects/${projectId}/tasks/board?task=${encodeURIComponent(taskId)}`);
     }
   };
 
