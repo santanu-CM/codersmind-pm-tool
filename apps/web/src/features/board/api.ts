@@ -66,6 +66,38 @@ export function getBoard(accessToken: string, orgId: string, projectId: string) 
   });
 }
 
+export function listLabels(accessToken: string, orgId: string, projectId: string) {
+  return apiRequest<{ labels: BoardLabel[] }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/labels`,
+    { accessToken, orgId },
+  ).then((data) => data.labels);
+}
+
+export function createLabel(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  body: { name: string; color?: string },
+) {
+  return apiRequest<BoardLabel>(`/api/v1/orgs/${orgId}/projects/${projectId}/labels`, {
+    method: "POST",
+    accessToken,
+    orgId,
+    body,
+  });
+}
+
+export function deleteLabel(accessToken: string, orgId: string, projectId: string, labelId: string) {
+  return apiRequest<BoardLabel & { removedFromTaskCount: number }>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/labels/${labelId}`,
+    {
+      method: "DELETE",
+      accessToken,
+      orgId,
+    },
+  );
+}
+
 export function moveTask(
   accessToken: string,
   orgId: string,

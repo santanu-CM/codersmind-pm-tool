@@ -352,6 +352,33 @@ class FakeRepo implements TasksRepository {
     this.labels.push(row);
     return row;
   }
+  async findLabel(orgId: string, projectId: string, labelId: string) {
+    return this.labels.find((row) => row.id === labelId && row.orgId === orgId && row.projectId === projectId) ?? null;
+  }
+  async countTasksUsingLabel(orgId: string, projectId: string, labelId: string) {
+    return this.tasks.filter(
+      (task) =>
+        task.orgId === orgId &&
+        task.projectId === projectId &&
+        !task.deletedAt &&
+        task.labels.some((label) => label.id === labelId),
+    ).length;
+  }
+  async deleteLabel(orgId: string, projectId: string, labelId: string) {
+    const idx = this.labels.findIndex(
+      (row) => row.id === labelId && row.orgId === orgId && row.projectId === projectId,
+    );
+    if (idx < 0) {
+      return null;
+    }
+    const [removed] = this.labels.splice(idx, 1);
+    for (const task of this.tasks) {
+      if (task.orgId === orgId && task.projectId === projectId) {
+        task.labels = task.labels.filter((label) => label.id !== labelId);
+      }
+    }
+    return removed;
+  }
   async findLabelsByIds(orgId: string, projectId: string, ids: string[]) {
     return this.labels.filter(
       (row) => row.orgId === orgId && row.projectId === projectId && ids.includes(row.id),
@@ -666,7 +693,7 @@ describe("TasksService tasks", () => {
     const repo = new FakeRepo();
     seedLists(repo);
     const svc = service(repo);
-    const label = await svc.createLabel(member, { name: "Bug" });
+    const label = await svc.createLabel(admin, { name: "Bug" });
     const task = await svc.createTask(member, {
       title: "Fix",
       taskListId: LIST_TODO,
@@ -680,6 +707,73 @@ describe("TasksService tasks", () => {
         labelIds: ["00000000-0000-4000-8000-0000000000aa"],
       }),
     ).rejects.toMatchObject({ code: ErrorCode.LABEL_NOT_FOUND });
+  });
+
+  it("lets only admin/manager create labels; members and clients are forbidden", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const created = await svc.createLabel(admin, { name: "Seed", color: "#16803c" });
+    expect(created.name).toBe("Seed");
+    await expect(svc.createLabel(member, { name: "Member label" })).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+    await expect(svc.createLabel(client, { name: "Client label" })).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+  });
+
+  it("deletes a label for admin/manager and strips it from every task", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const label = await svc.createLabel(admin, { name: "Bug", color: "#dc2626" });
+    const keep = await svc.createLabel(admin, { name: "Keep" });
+    const first = await svc.createTask(member, {
+      title: "One",
+      taskListId: LIST_TODO,
+      labelIds: [label.id, keep.id],
+    });
+    const second = await svc.createTask(member, {
+      title: "Two",
+      taskListId: LIST_TODO,
+      labelIds: [label.id],
+    });
+    await expect(svc.deleteLabel(member, label.id)).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+    await expect(svc.deleteLabel(client, label.id)).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+
+    const deleted = await svc.deleteLabel(admin, label.id);
+    expect(deleted.id).toBe(label.id);
+    expect(deleted.removedFromTaskCount).toBe(2);
+
+    const board = await svc.getBoard(admin);
+    expect(board.labels.map((row) => row.id)).toEqual([keep.id]);
+    const cards = board.lists.flatMap((list) => list.tasks).filter((row) => row.id === first.id || row.id === second.id);
+    expect(cards).toHaveLength(2);
+    expect(cards.every((row) => row.labels.every((item) => item.id !== label.id))).toBe(true);
+    expect(cards.find((row) => row.id === first.id)?.labels.map((item) => item.id)).toEqual([keep.id]);
+
+    await expect(svc.deleteLabel(admin, label.id)).rejects.toMatchObject({
+      code: ErrorCode.LABEL_NOT_FOUND,
+    });
+  });
+
+  it("lets a client assign labels on their own task but not on someone else's", async () => {
+    const repo = new FakeRepo();
+    seedLists(repo);
+    const svc = service(repo);
+    const label = await svc.createLabel(admin, { name: "Urgent", color: "#dc2626" });
+    const own = await svc.createTask(client, { title: "Mine", taskListId: LIST_TODO });
+    const others = await svc.createTask(admin, { title: "Theirs", taskListId: LIST_TODO });
+    const patched = await svc.patchTask(client, own.id, { labelIds: [label.id] });
+    expect(patched.labels.map((row) => row.id)).toEqual([label.id]);
+    await expect(svc.patchTask(client, others.id, { labelIds: [label.id] })).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
   });
 
   it("moves a task onto the done column and sets completedAt", async () => {

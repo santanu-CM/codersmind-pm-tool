@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Calendar, ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { descriptionPlainText } from "../../lib/html";
 import { AddTaskForm } from "../board/AddTaskForm";
 import type { BoardData, BoardTask, OrgMember, TaskPriority } from "../board/api";
 import { AssigneeAvatars } from "../board/AssigneeAvatars";
 import { formatDueDate } from "../board/dates";
+import { LabelChip } from "../board/LabelChip";
 import { TaskActionsMenu } from "../board/TaskActionsMenu";
 import { resolveAvatarPeople } from "../board/UserAvatar";
 import {
@@ -221,10 +223,11 @@ export function TableView({
                 const assignees = resolveAvatarPeople(row.assigneeUserIds, memberById);
                 const dueLabel = formatDueDate(row.dueDate, timeZone);
                 const isCollapsed = collapsed.has(row.id);
+                const snippet = descriptionPlainText(row.description);
                 return (
                   <tr key={row.id} className="border-b border-neutral-200 even:bg-neutral-50 hover:bg-brand-50">
                     <td className="px-6 py-2.5">
-                      <div className="flex items-center gap-1" style={{ paddingLeft: row.depth * 16 }}>
+                      <div className="flex items-start gap-1" style={{ paddingLeft: row.depth * 16 }}>
                         {row.hasChildren ? (
                           <button
                             type="button"
@@ -242,17 +245,27 @@ export function TableView({
                         ) : (
                           <span className="inline-block h-6 w-6 shrink-0" aria-hidden />
                         )}
-                        <button
-                          type="button"
-                          className="min-w-0 flex-1 p-0 text-left text-body font-medium text-brand-500 hover:text-brand-600"
-                          onClick={() => onOpenTask(row.id)}
-                          aria-label={t("table.openTask", { title: row.title })}
-                        >
-                          <span className="mr-2 text-caption font-normal text-neutral-500">
-                            #{row.number}
-                          </span>
-                          {row.title}
-                        </button>
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            className="min-w-0 w-full p-0 text-left text-body font-medium text-brand-500 hover:text-brand-600"
+                            onClick={() => onOpenTask(row.id)}
+                            aria-label={t("table.openTask", { title: row.title })}
+                          >
+                            <span className="mr-2 text-caption font-normal text-neutral-500">
+                              #{row.number}
+                            </span>
+                            {row.title}
+                          </button>
+                          {snippet ? (
+                            <p
+                              className="mt-0.5 line-clamp-1 text-caption font-normal text-neutral-500"
+                              title={snippet}
+                            >
+                              {snippet}
+                            </p>
+                          ) : null}
+                        </div>
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">
@@ -261,7 +274,16 @@ export function TableView({
                         unassignedLabel={t("unassigned")}
                       />
                     </td>
-                    <td className="px-3 py-2.5 text-body text-neutral-700">{dueLabel ?? "—"}</td>
+                    <td className="px-3 py-2.5 text-body text-neutral-700">
+                      {dueLabel ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <Calendar size={12} strokeWidth={2} className="shrink-0 text-neutral-500" aria-hidden />
+                          {dueLabel}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">{t(`priority.${row.priority}`)}</td>
                     <td className="px-3 py-2.5 text-body text-neutral-700">{row.listName}</td>
                     <td className="px-3 py-2.5">
@@ -270,15 +292,8 @@ export function TableView({
                       ) : (
                         <ul className="flex flex-wrap gap-1">
                           {row.labels.map((label) => (
-                            <li
-                              key={label.id}
-                              className="rounded-sm px-1.5 py-0.5 text-caption text-neutral-700"
-                              style={{
-                                backgroundColor: `${label.color}22`,
-                                borderLeft: `3px solid ${label.color}`,
-                              }}
-                            >
-                              {label.name}
+                            <li key={label.id}>
+                              <LabelChip label={label} />
                             </li>
                           ))}
                         </ul>

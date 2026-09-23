@@ -369,6 +369,30 @@ paths:
       responses:
         "201":
           description: Created
+  /api/v1/orgs/{orgId}/projects/{projectId}/labels/{labelId}:
+    delete:
+      summary: Delete a project label (admin|manager). Removes task_labels rows for it.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: projectId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: labelId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Deleted. data.removedFromTaskCount is how many live tasks lost the label.
+        "403":
+          description: Caller is not admin or manager
+        "404":
+          description: LABEL_NOT_FOUND when the id is outside this org and project
 components:
   securitySchemes:
     bearerAuth:

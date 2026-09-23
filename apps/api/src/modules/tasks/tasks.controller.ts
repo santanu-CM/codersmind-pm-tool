@@ -4,6 +4,7 @@ import {
   createLabelBodySchema,
   createTaskBodySchema,
   createTaskListBodySchema,
+  labelParamsSchema,
   moveTaskBodySchema,
   patchTaskBodySchema,
   patchTaskListBodySchema,
@@ -175,6 +176,12 @@ export function createTasksController(service: TasksService) {
         bodyOrgId: body.orgId,
       });
       return created(reply, data);
+    },
+
+    async deleteLabel(request: FastifyRequest, reply: FastifyReply) {
+      const params = labelParamsSchema.parse(request.params);
+      const data = await service.deleteLabel(actor(request), params.labelId);
+      return ok(reply, data);
     },
   };
 }

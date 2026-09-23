@@ -20,6 +20,10 @@ export const taskParamsSchema = projectParamsSchema.extend({
   taskId: z.string().uuid(),
 });
 
+export const labelParamsSchema = projectParamsSchema.extend({
+  labelId: z.string().uuid(),
+});
+
 export const createTaskListBodySchema = z
   .object({
     name: nameSchema,

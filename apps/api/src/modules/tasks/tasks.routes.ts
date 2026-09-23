@@ -22,8 +22,11 @@ const base = "/api/v1/orgs/:orgId/projects/:projectId";
  *
  * List writes: admin|manager. Task create: admin|manager|member|client.
  * Task PATCH/move: admin|manager|member, or a client on a task they created.
- * Task DELETE and labels: admin|manager|member. Clients cannot DELETE,
- * including tasks they created, and cannot PATCH/move anyone else's.
+ * Task DELETE: admin|manager|member. Label create/delete (POST/DELETE /labels):
+ * admin|manager only (project-level). Label *assignment* on a task is via
+ * PATCH labelIds and follows task mutate rules (client: own tasks only).
+ * Clients cannot DELETE tasks, including ones they created, and cannot
+ * PATCH/move anyone else's.
  */
 export async function registerTaskRoutes(
   app: FastifyInstance,
@@ -34,6 +37,8 @@ export async function registerTaskRoutes(
   const { authenticate, requireOrgContext, requireOrgRoles } = guards;
   const reader = [authenticate, requireOrgContext];
   const listWriter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager")];
+  const labelCreator = listWriter;
+  const labelMutator = listWriter;
   const taskCreator = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
   const taskMutator = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member", "client")];
   const taskWriter = [authenticate, requireOrgContext, requireOrgRoles("admin", "manager", "member")];
@@ -74,7 +79,10 @@ export async function registerTaskRoutes(
   );
 
   app.get(`${base}/labels`, { preHandler: reader }, (request, reply) => controller.listLabels(request, reply));
-  app.post(`${base}/labels`, { preHandler: taskWriter, ...writeRateLimit }, (request, reply) =>
+  app.post(`${base}/labels`, { preHandler: labelCreator, ...writeRateLimit }, (request, reply) =>
     controller.createLabel(request, reply),
+  );
+  app.delete(`${base}/labels/:labelId`, { preHandler: labelMutator, ...writeRateLimit }, (request, reply) =>
+    controller.deleteLabel(request, reply),
   );
 }

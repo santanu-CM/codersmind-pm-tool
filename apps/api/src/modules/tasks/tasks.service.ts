@@ -553,7 +553,8 @@ export class TasksService {
   async createLabel(actor: Actor, input: { name: string; color?: string; bodyOrgId?: string }) {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
-    this.requireTaskWrite(actor.role);
+    // Project-level: admin|manager only — not gated by task ownership.
+    this.requireListWrite(actor.role);
     const row = await this.repo.createLabel({
       orgId: actor.orgId,
       projectId: actor.projectId,
@@ -561,6 +562,28 @@ export class TasksService {
       color: input.color ?? "#185ae8",
     });
     return toPublicLabel(row);
+  }
+
+  async deleteLabel(actor: Actor, labelId: string) {
+    await this.requireVisibleProject(actor);
+    this.requireListWrite(actor.role);
+    const existing = await this.repo.findLabel(actor.orgId, actor.projectId, labelId);
+    if (!existing) {
+      throw new AppError(ErrorCode.LABEL_NOT_FOUND, "Label not found", 404);
+    }
+    const removedFromTaskCount = await this.repo.countTasksUsingLabel(
+      actor.orgId,
+      actor.projectId,
+      labelId,
+    );
+    const deleted = await this.repo.deleteLabel(actor.orgId, actor.projectId, labelId);
+    if (!deleted) {
+      throw new AppError(ErrorCode.LABEL_NOT_FOUND, "Label not found", 404);
+    }
+    return {
+      ...toPublicLabel(deleted),
+      removedFromTaskCount,
+    };
   }
 
   private async toPublicTaskWithAggregates(actor: Actor, task: TaskRecord) {

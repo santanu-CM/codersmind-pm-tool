@@ -154,6 +154,9 @@ export type TasksRepository = {
     name: string;
     color: string;
   }) => Promise<LabelRecord>;
+  findLabel: (orgId: string, projectId: string, labelId: string) => Promise<LabelRecord | null>;
+  countTasksUsingLabel: (orgId: string, projectId: string, labelId: string) => Promise<number>;
+  deleteLabel: (orgId: string, projectId: string, labelId: string) => Promise<LabelRecord | null>;
   findLabelsByIds: (orgId: string, projectId: string, ids: string[]) => Promise<LabelRecord[]>;
 };
 
@@ -677,6 +680,38 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
       return prisma.label.create({
         data: input,
         select: labelSelect,
+      });
+    },
+
+    async findLabel(orgId, projectId, labelId) {
+      return prisma.label.findFirst({
+        where: { id: labelId, orgId, projectId },
+        select: labelSelect,
+      });
+    },
+
+    async countTasksUsingLabel(orgId, projectId, labelId) {
+      return prisma.taskLabel.count({
+        where: {
+          orgId,
+          labelId,
+          task: { orgId, projectId, deletedAt: null },
+        },
+      });
+    },
+
+    async deleteLabel(orgId, projectId, labelId) {
+      return prisma.$transaction(async (tx) => {
+        const existing = await tx.label.findFirst({
+          where: { id: labelId, orgId, projectId },
+          select: labelSelect,
+        });
+        if (!existing) {
+          return null;
+        }
+        await tx.taskLabel.deleteMany({ where: { orgId, labelId } });
+        await tx.label.delete({ where: { id: labelId } });
+        return existing;
       });
     },
 

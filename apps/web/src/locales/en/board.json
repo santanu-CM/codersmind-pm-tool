@@ -26,6 +26,13 @@
   "subtaskOf": "Subtask of: {{title}}",
   "loggedTime": "{{duration}}",
   "commentCount": "{{count}}",
+  "card": {
+    "taskId": "Task ID",
+    "startDate": "Start date",
+    "dueDate": "Due date",
+    "assignees": "Assignees",
+    "loggedTime": "Logged time"
+  },
   "taskActions": {
     "menu": "Task actions",
     "view": "View",

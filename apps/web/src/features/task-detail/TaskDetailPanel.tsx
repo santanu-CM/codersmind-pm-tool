@@ -2,7 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../lib/api";
-import { createTask, type BoardData, type BoardTask, type OrgMember, type TaskPriority } from "../board/api";
+import {
+  createLabel,
+  deleteLabel,
+  createTask,
+  type BoardData,
+  type BoardLabel,
+  type BoardTask,
+  type OrgMember,
+  type TaskPriority,
+} from "../board/api";
 import { boardQueryKey } from "../board/useBoard";
 import { mergeMovedTask } from "../board/order";
 import { useDismiss } from "../shell/useDismiss";
@@ -32,6 +41,7 @@ import { CommentsSection } from "./CommentsSection";
 import { HistorySection } from "./HistorySection";
 import { MAX_ATTACHMENT_BYTES, declaredContentType, formatDuration } from "./files";
 import {
+  canCreateLabels,
   canMutateTask,
   canWriteAttachments,
   canWriteComments,
@@ -159,6 +169,7 @@ export function TaskDetailPanel({
   const elapsed = useElapsedSeconds(runningOnThis ? timer?.startedAt ?? null : null, runningOnThis);
 
   const writeTasks = canMutateTask(role, userId, task?.createdByUserId);
+  const createLabels = canCreateLabels(role);
   const writeComments = canWriteComments(role);
   const writeAttachments = canWriteAttachments(role);
   const writeTime = canWriteTime(role);
@@ -183,6 +194,58 @@ export function TaskDetailPanel({
     }) => patchTask(accessToken, orgId, projectId, taskId, body),
     onSuccess: mergeBoard,
   });
+
+  const createLabelMutation = useMutation({
+    mutationFn: (input: { name: string; color: string }) =>
+      createLabel(accessToken, orgId, projectId, input),
+    onSuccess: (label: BoardLabel) => {
+      queryClient.setQueryData<BoardData>(boardQueryKey(orgId, projectId), (current) => {
+        if (!current) {
+          return current;
+        }
+        if (current.labels.some((row) => row.id === label.id)) {
+          return current;
+        }
+        return { ...current, labels: [...current.labels, label] };
+      });
+    },
+  });
+
+  const deleteLabelMutation = useMutation({
+    mutationFn: (labelId: string) => deleteLabel(accessToken, orgId, projectId, labelId),
+    onSuccess: (_deleted, labelId) => {
+      const strip = (labels: BoardLabel[]) => labels.filter((row) => row.id !== labelId);
+      queryClient.setQueryData<BoardData>(boardQueryKey(orgId, projectId), (current) => {
+        if (!current) {
+          return current;
+        }
+        return {
+          ...current,
+          labels: strip(current.labels),
+          lists: current.lists.map((list) => ({
+            ...list,
+            tasks: list.tasks.map((row) => ({ ...row, labels: strip(row.labels) })),
+          })),
+        };
+      });
+      queryClient.setQueriesData<BoardTask>({ queryKey: ["task", orgId, projectId] }, (current) =>
+        current ? { ...current, labels: strip(current.labels) } : current,
+      );
+    },
+  });
+
+  const labelUsageCount = useCallback(
+    (labelId: string) => {
+      if (!board) {
+        return 0;
+      }
+      return board.lists.reduce(
+        (count, list) => count + list.tasks.filter((row) => row.labels.some((label) => label.id === labelId)).length,
+        0,
+      );
+    },
+    [board],
+  );
 
   const subtaskMutation = useMutation({
     mutationFn: (title: string) =>
@@ -421,12 +484,21 @@ export function TaskDetailPanel({
                 labels={board?.labels ?? task.labels}
                 timeZone={timeZone}
                 canWrite={writeTasks}
-                pending={patchMutation.isPending}
+                canCreateLabels={createLabels}
+                canDeleteLabels={createLabels}
+                pending={
+                  patchMutation.isPending || createLabelMutation.isPending || deleteLabelMutation.isPending
+                }
                 error={patchMutation.isError ? sectionError(patchMutation.error, t("errors.saveFailed")) : undefined}
                 loggedTime={t("loggedTime", { duration: formatDuration(loggedSeconds) })}
                 afterDescription={filesSection}
+                labelUsageCount={labelUsageCount}
                 onPatch={async (body) => {
                   await patchMutation.mutateAsync(body);
+                }}
+                onCreateLabel={async (input) => createLabelMutation.mutateAsync(input)}
+                onDeleteLabel={async (labelId) => {
+                  await deleteLabelMutation.mutateAsync(labelId);
                 }}
               />
               <TimeSection

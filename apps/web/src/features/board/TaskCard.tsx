@@ -1,11 +1,14 @@
+import type { ReactNode } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Calendar, Clock, MessageCircle } from "lucide-react";
+import { Calendar, Clock, Hash, MessageCircle, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { descriptionPlainText } from "../../lib/html";
 import { formatDuration } from "../task-detail/files";
 import type { BoardTask } from "./api";
 import { AssigneeAvatars } from "./AssigneeAvatars";
 import { formatDueDate } from "./dates";
+import { LabelChip } from "./LabelChip";
 import { TaskActionsMenu } from "./TaskActionsMenu";
 import type { AvatarPerson } from "./UserAvatar";
 
@@ -17,23 +20,24 @@ const priorityClass: Record<BoardTask["priority"], string> = {
   urgent: "bg-danger",
 };
 
-function dateLabel(
-  task: BoardTask,
-  timeZone: string,
-  t: (key: string, opts?: Record<string, string>) => string,
-): string | null {
-  const start = formatDueDate(task.startDate, timeZone);
-  const due = formatDueDate(task.dueDate, timeZone);
-  if (start && due) {
-    return t("dateRange", { start, due });
-  }
-  if (start) {
-    return t("startDate", { date: start });
-  }
-  if (due) {
-    return t("dueDate", { date: due });
-  }
-  return null;
+function InfoRow({
+  icon,
+  children,
+  label,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  label: string;
+}) {
+  return (
+    <div className="flex items-center gap-2 text-caption text-neutral-700">
+      <span className="inline-flex shrink-0 text-neutral-500" aria-hidden>
+        {icon}
+      </span>
+      <span className="shrink-0 text-neutral-500">{label}</span>
+      <div className="min-w-0 flex-1 text-neutral-900">{children}</div>
+    </div>
+  );
 }
 
 export function TaskCardFace({
@@ -58,7 +62,9 @@ export function TaskCardFace({
   onDelete?: (task: BoardTask) => void;
 }) {
   const { t } = useTranslation("board");
-  const dates = dateLabel(task, timeZone, t);
+  const snippet = descriptionPlainText(task.description);
+  const start = formatDueDate(task.startDate, timeZone);
+  const due = formatDueDate(task.dueDate, timeZone);
   const logged = task.loggedSeconds > 0 ? formatDuration(task.loggedSeconds) : null;
   const comments = task.commentCount > 0 ? task.commentCount : null;
 
@@ -71,17 +77,17 @@ export function TaskCardFace({
       <div className="flex items-start gap-2">
         {task.priority !== "none" ? (
           <span
-            className={`mt-1 h-2 w-2 shrink-0 rounded-full ${priorityClass[task.priority]}`}
+            className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${priorityClass[task.priority]}`}
             title={t(`priority.${task.priority}`)}
             aria-label={t(`priority.${task.priority}`)}
           />
         ) : null}
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
-            <p className="pt-0.5 text-caption text-neutral-500">{t("taskNumber", { number: task.number })}</p>
+            <h3 className="min-w-0 flex-1 text-body font-medium text-neutral-900">{task.title}</h3>
             {!overlay && onOpen && onDelete ? (
               <TaskActionsMenu
-                className="ml-auto shrink-0"
+                className="shrink-0"
                 role={role}
                 userId={userId}
                 createdByUserId={task.createdByUserId}
@@ -91,7 +97,6 @@ export function TaskCardFace({
               />
             ) : null}
           </div>
-          <h3 className="mt-0.5 text-body font-medium text-neutral-900">{task.title}</h3>
           {parentTitle ? (
             <p className="mt-1 truncate text-caption text-neutral-500" title={parentTitle}>
               {t("subtaskOf", { title: parentTitle })}
@@ -99,43 +104,55 @@ export function TaskCardFace({
           ) : null}
         </div>
       </div>
+
+      {snippet ? (
+        <p className="mt-1.5 line-clamp-2 text-caption text-neutral-500" title={snippet}>
+          {snippet}
+        </p>
+      ) : null}
+
       {task.labels.length > 0 ? (
         <ul className="mt-2 flex flex-wrap gap-1">
           {task.labels.map((label) => (
-            <li
-              key={label.id}
-              className="rounded-sm px-1.5 py-0.5 text-caption text-neutral-700"
-              style={{ backgroundColor: `${label.color}22`, borderLeft: `3px solid ${label.color}` }}
-            >
-              {label.name}
+            <li key={label.id}>
+              <LabelChip label={label} />
             </li>
           ))}
         </ul>
       ) : null}
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <AssigneeAvatars
-          people={assignees}
-          unassignedLabel={t("unassigned")}
-        />
-        {dates ? (
-          <span className="inline-flex items-center gap-1 text-caption text-neutral-500">
-            <Calendar size={12} strokeWidth={2} aria-hidden />
-            {dates}
-          </span>
+
+      <div className="mt-2 space-y-1.5">
+        <InfoRow icon={<Hash size={12} strokeWidth={2} />} label={t("card.taskId")}>
+          {t("taskNumber", { number: task.number })}
+        </InfoRow>
+        {start ? (
+          <InfoRow icon={<Calendar size={12} strokeWidth={2} />} label={t("card.startDate")}>
+            {start}
+          </InfoRow>
+        ) : null}
+        {due ? (
+          <InfoRow icon={<Calendar size={12} strokeWidth={2} />} label={t("card.dueDate")}>
+            {due}
+          </InfoRow>
+        ) : null}
+        {assignees.length > 0 ? (
+          <InfoRow icon={<Users size={12} strokeWidth={2} />} label={t("card.assignees")}>
+            <AssigneeAvatars people={assignees} unassignedLabel={t("unassigned")} />
+          </InfoRow>
         ) : null}
         {logged ? (
-          <span className="inline-flex items-center gap-1 text-caption text-neutral-500">
-            <Clock size={12} strokeWidth={2} aria-hidden />
+          <InfoRow icon={<Clock size={12} strokeWidth={2} />} label={t("card.loggedTime")}>
             {t("loggedTime", { duration: logged })}
-          </span>
-        ) : null}
-        {comments !== null ? (
-          <span className="inline-flex items-center gap-1 text-caption text-neutral-500">
-            <MessageCircle size={12} strokeWidth={2} aria-hidden />
-            {t("commentCount", { count: String(comments) })}
-          </span>
+          </InfoRow>
         ) : null}
       </div>
+
+      {comments !== null ? (
+        <div className="mt-2 flex items-center gap-1.5 border-t border-neutral-200 pt-2 text-caption text-neutral-500">
+          <MessageCircle size={12} strokeWidth={2} aria-hidden />
+          <span>{t("commentCount", { count: String(comments) })}</span>
+        </div>
+      ) : null}
     </article>
   );
 }

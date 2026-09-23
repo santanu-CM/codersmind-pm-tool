@@ -5,6 +5,7 @@ import { formatDueDate } from "../board/dates";
 import { sanitizeDescriptionHtml } from "../../lib/html";
 import { AssigneeField } from "./AssigneeField";
 import { DescriptionEditor } from "./DescriptionEditor";
+import { LabelField } from "./LabelField";
 
 const PRIORITIES: TaskPriority[] = ["none", "low", "medium", "high", "urgent"];
 
@@ -23,21 +24,29 @@ export function TaskFields({
   labels,
   timeZone,
   canWrite,
+  canCreateLabels: canCreateLabelsProp,
+  canDeleteLabels,
   pending,
   error,
   loggedTime,
   afterDescription,
+  labelUsageCount,
   onPatch,
+  onCreateLabel,
+  onDeleteLabel,
 }: {
   task: BoardTask;
   members: OrgMember[];
   labels: BoardLabel[];
   timeZone: string;
   canWrite: boolean;
+  canCreateLabels: boolean;
+  canDeleteLabels: boolean;
   pending: boolean;
   error?: string;
   loggedTime: string;
   afterDescription?: ReactNode;
+  labelUsageCount: (labelId: string) => number;
   onPatch: (body: {
     title?: string;
     description?: string;
@@ -47,6 +56,8 @@ export function TaskFields({
     priority?: TaskPriority;
     labelIds?: string[];
   }) => Promise<void>;
+  onCreateLabel: (input: { name: string; color: string }) => Promise<BoardLabel>;
+  onDeleteLabel: (labelId: string) => Promise<void>;
 }) {
   const { t } = useTranslation("task");
   const { t: tb } = useTranslation("board");
@@ -64,8 +75,6 @@ export function TaskFields({
     }
     void onPatch({ title: next }).catch(() => setTitle(task.title));
   };
-
-  const selected = new Set(task.labels.map((label) => label.id));
 
   return (
     <div className="space-y-3">
@@ -159,53 +168,18 @@ export function TaskFields({
         </FieldRow>
 
         <FieldRow label={t("labelsLabel")}>
-          {labels.length === 0 ? (
-            <p className="text-body text-neutral-500">{t("noLabels")}</p>
-          ) : (
-            <ul className="flex flex-wrap gap-1.5">
-              {labels.map((label) => {
-                const on = selected.has(label.id);
-                if (!canWrite && !on) {
-                  return null;
-                }
-                return (
-                  <li key={label.id}>
-                    {canWrite ? (
-                      <button
-                        type="button"
-                        disabled={pending}
-                        onClick={() => {
-                          const next = on
-                            ? task.labels.filter((row) => row.id !== label.id).map((row) => row.id)
-                            : [...task.labels.map((row) => row.id), label.id];
-                          void onPatch({ labelIds: next });
-                        }}
-                        className={`rounded-sm px-1.5 py-0.5 text-caption ${
-                          on ? "text-neutral-900" : "text-neutral-500"
-                        }`}
-                        style={{
-                          backgroundColor: on ? `${label.color}22` : "transparent",
-                          borderLeft: `3px solid ${label.color}`,
-                        }}
-                      >
-                        {label.name}
-                      </button>
-                    ) : (
-                      <span
-                        className="rounded-sm px-1.5 py-0.5 text-caption text-neutral-700"
-                        style={{ backgroundColor: `${label.color}22`, borderLeft: `3px solid ${label.color}` }}
-                      >
-                        {label.name}
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {!canWrite && task.labels.length === 0 ? (
-            <p className="text-body text-neutral-500">{t("noLabels")}</p>
-          ) : null}
+          <LabelField
+            selectedLabels={task.labels}
+            projectLabels={labels}
+            canWrite={canWrite}
+            canCreate={canCreateLabelsProp}
+            canDelete={canDeleteLabels}
+            pending={pending}
+            usageCount={labelUsageCount}
+            onApply={(labelIds) => onPatch({ labelIds })}
+            onCreate={onCreateLabel}
+            onDelete={onDeleteLabel}
+          />
         </FieldRow>
 
         <FieldRow label={t("assigneeLabel")}>

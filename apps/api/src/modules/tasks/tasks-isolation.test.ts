@@ -251,6 +251,14 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     if (input.assigneeUserIds !== undefined) {
       row.assigneeUserIds = input.assigneeUserIds;
     }
+    if (input.labelIds !== undefined) {
+      row.labels = this.labels.filter(
+        (label) =>
+          label.orgId === input.orgId &&
+          label.projectId === input.projectId &&
+          input.labelIds!.includes(label.id),
+      );
+    }
     if (input.audit) {
       await this.audits.write(input.audit);
     }
@@ -301,8 +309,8 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     }
     return task;
   }
-  async listLabels() {
-    return this.labels;
+  async listLabels(orgId: string, projectId: string) {
+    return this.labels.filter((row) => row.orgId === orgId && row.projectId === projectId);
   }
   commentCounts = new Map<string, number>();
   loggedSeconds = new Map<string, number>();
@@ -354,6 +362,33 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     const row: LabelRecord = { id: `00000000-0000-4000-8000-0000000000${this.seq++}`, ...input };
     this.labels.push(row);
     return row;
+  }
+  async findLabel(orgId: string, projectId: string, labelId: string) {
+    return this.labels.find((row) => row.id === labelId && row.orgId === orgId && row.projectId === projectId) ?? null;
+  }
+  async countTasksUsingLabel(orgId: string, projectId: string, labelId: string) {
+    return this.tasks.filter(
+      (task) =>
+        task.orgId === orgId &&
+        task.projectId === projectId &&
+        !task.deletedAt &&
+        task.labels.some((label) => label.id === labelId),
+    ).length;
+  }
+  async deleteLabel(orgId: string, projectId: string, labelId: string) {
+    const idx = this.labels.findIndex(
+      (row) => row.id === labelId && row.orgId === orgId && row.projectId === projectId,
+    );
+    if (idx < 0) {
+      return null;
+    }
+    const [removed] = this.labels.splice(idx, 1);
+    for (const task of this.tasks) {
+      if (task.orgId === orgId && task.projectId === projectId) {
+        task.labels = task.labels.filter((label) => label.id !== labelId);
+      }
+    }
+    return removed;
   }
   async findLabelsByIds(orgId: string, projectId: string, ids: string[]) {
     return this.labels.filter(
@@ -877,5 +912,199 @@ describe("task tenant isolation", () => {
     });
     expect(res.statusCode).toBe(404);
     expect(errorCode(res.json())).toBe(ErrorCode.PROJECT_NOT_FOUND);
+  });
+
+  it("keeps labels project-scoped: Globex cannot list/create/use Acme labels", async () => {
+    harness = await createHarness();
+    const created = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "content-type": "application/json" },
+      payload: { name: "Acme-only", color: "#185ae8" },
+    });
+    expect(created.statusCode).toBe(201);
+    const labelId = (created.json() as { data: { id: string } }).data.id;
+
+    const listA = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(listA.statusCode).toBe(200);
+    expect(JSON.stringify(listA.json())).toContain("Acme-only");
+
+    const listB = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/labels`,
+      headers: { authorization: `Bearer ${harness.tokenB}`, "x-org-id": ORG_B },
+    });
+    expect(listB.statusCode).toBe(200);
+    expect(JSON.stringify(listB.json())).not.toContain("Acme-only");
+    expect(JSON.stringify(listB.json())).not.toContain(labelId);
+
+    const stealCreate = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels`,
+      headers: {
+        authorization: `Bearer ${harness.tokenB}`,
+        "content-type": "application/json",
+        "x-org-id": ORG_B,
+      },
+      payload: { name: "Stolen", color: "#dc2626" },
+    });
+    expect([401, 403, 404]).toContain(stealCreate.statusCode);
+    expect(JSON.stringify(stealCreate.json())).not.toContain("Acme-only");
+
+    const useOnGlobex = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/tasks/${TASK_B}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenB}`,
+        "content-type": "application/json",
+        "x-org-id": ORG_B,
+      },
+      payload: { labelIds: [labelId] },
+    });
+    expect(useOnGlobex.statusCode).toBe(404);
+    expect(errorCode(useOnGlobex.json())).toBe(ErrorCode.LABEL_NOT_FOUND);
+  });
+
+  it("forbids member and client from creating labels; client may assign on own task only", async () => {
+    harness = await createHarness();
+    const memberCreate = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels`,
+      headers: { authorization: `Bearer ${harness.tokenMember}`, "content-type": "application/json" },
+      payload: { name: "Member nope", color: "#16803c" },
+    });
+    expect(memberCreate.statusCode).toBe(403);
+    expect(errorCode(memberCreate.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+
+    const clientCreate = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { name: "Client nope", color: "#b45309" },
+    });
+    expect(clientCreate.statusCode).toBe(403);
+    expect(errorCode(clientCreate.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+
+    const label = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "content-type": "application/json" },
+      payload: { name: "Shared", color: "#0f766e" },
+    });
+    expect(label.statusCode).toBe(201);
+    const labelId = (label.json() as { data: { id: string } }).data.id;
+
+    const ownTask = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { title: "Client label assign", taskListId: LIST_A },
+    });
+    expect(ownTask.statusCode).toBe(201);
+    const ownId = (ownTask.json() as { data: { id: string } }).data.id;
+
+    const assignOwn = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${ownId}`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { labelIds: [labelId] },
+    });
+    expect(assignOwn.statusCode).toBe(200);
+    expect(
+      (assignOwn.json() as { data: { labels: { id: string }[] } }).data.labels.map((row) => row.id),
+    ).toEqual([labelId]);
+
+    const assignOther = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_A}`,
+      headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
+      payload: { labelIds: [labelId] },
+    });
+    expect(assignOther.statusCode).toBe(403);
+    expect(errorCode(assignOther.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+  });
+
+  it("stops Globex from deleting an Acme label by id, and a real delete strips assignments", async () => {
+    harness = await createHarness();
+    const created = await harness.app.inject({
+      method: "POST",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "content-type": "application/json" },
+      payload: { name: "Acme-only", color: "#185ae8" },
+    });
+    expect(created.statusCode).toBe(201);
+    const labelId = (created.json() as { data: { id: string } }).data.id;
+
+    const assigned = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_A}`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "content-type": "application/json" },
+      payload: { labelIds: [labelId] },
+    });
+    expect(assigned.statusCode).toBe(200);
+
+    const guessed = await harness.app.inject({
+      method: "DELETE",
+      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/labels/${labelId}`,
+      headers: { authorization: `Bearer ${harness.tokenB}`, "x-org-id": ORG_B },
+    });
+    expect(guessed.statusCode).toBe(404);
+    expect(errorCode(guessed.json())).toBe(ErrorCode.LABEL_NOT_FOUND);
+
+    const crossUrl = await harness.app.inject({
+      method: "DELETE",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels/${labelId}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenB}`,
+        "x-org-id": ORG_B,
+      },
+    });
+    expect([401, 403, 404]).toContain(crossUrl.statusCode);
+
+    const memberDelete = await harness.app.inject({
+      method: "DELETE",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels/${labelId}`,
+      headers: { authorization: `Bearer ${harness.tokenMember}` },
+    });
+    expect(memberDelete.statusCode).toBe(403);
+    expect(errorCode(memberDelete.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+
+    const stillThere = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_A}`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(stillThere.statusCode).toBe(200);
+    expect(
+      (stillThere.json() as { data: { labels: { id: string }[] } }).data.labels.map((row) => row.id),
+    ).toContain(labelId);
+
+    const deleted = await harness.app.inject({
+      method: "DELETE",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels/${labelId}`,
+      headers: { authorization: `Bearer ${harness.tokenA}` },
+    });
+    expect(deleted.statusCode).toBe(200);
+    expect((deleted.json() as { data: { removedFromTaskCount: number } }).data.removedFromTaskCount).toBe(1);
+
+    const afterTask = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_A}`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(
+      (afterTask.json() as { data: { labels: { id: string }[] } }).data.labels.map((row) => row.id),
+    ).not.toContain(labelId);
+
+    const afterList = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/labels`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(JSON.stringify(afterList.json())).not.toContain(labelId);
   });
 });
