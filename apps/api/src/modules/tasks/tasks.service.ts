@@ -374,19 +374,81 @@ export class TasksService {
     };
   }
 
-  async listTasks(actor: Actor) {
+  async listTasks(
+    actor: Actor,
+    query: {
+      limit: number;
+      offset: number;
+      taskListId?: string;
+      stageId?: string;
+      parentTaskId?: string;
+      assignee?: "unassigned" | string;
+      priority?: TaskPriority;
+      due?: "overdue" | "hasDate" | "none";
+      today?: string;
+      sort: "title" | "dueDate" | "priority" | "position";
+      sortDir: "asc" | "desc";
+    },
+  ) {
     await this.requireVisibleProject(actor);
-    const [rows, commentCounts, loggedSeconds] = await Promise.all([
-      this.repo.listTasks(actor.orgId, actor.projectId),
-      this.repo.countCommentsByTask(actor.orgId, actor.projectId),
-      this.repo.sumLoggedSecondsByTask(actor.orgId, actor.projectId),
-    ]);
-    return rows.map((task) =>
-      toPublicTask(task, {
-        commentCount: commentCounts.get(task.id) ?? 0,
-        loggedSeconds: loggedSeconds.get(task.id) ?? 0,
+    if (query.taskListId) {
+      const taskList = await this.repo.findTaskList(actor.orgId, actor.projectId, query.taskListId);
+      if (!taskList) {
+        throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+      }
+    }
+    if (query.stageId) {
+      const stage = await this.repo.findStage(actor.orgId, actor.projectId, query.stageId);
+      if (!stage) {
+        throw new AppError(ErrorCode.STAGE_NOT_FOUND, "Stage not found", 404);
+      }
+    }
+    if (query.parentTaskId) {
+      const parent = await this.repo.findTask(actor.orgId, actor.projectId, query.parentTaskId);
+      if (!parent) {
+        throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
+      }
+    }
+    if (query.assignee && query.assignee !== "unassigned") {
+      const member = await this.repo.findOrgMember(actor.orgId, query.assignee);
+      if (!member) {
+        throw new AppError(ErrorCode.ORG_MEMBER_NOT_FOUND, "Assignee is not an organization member", 404);
+      }
+    }
+
+    const [stages, page] = await Promise.all([
+      this.repo.listStages(actor.orgId, actor.projectId),
+      this.repo.listTasksPage(actor.orgId, actor.projectId, {
+        limit: query.limit,
+        offset: query.offset,
+        taskListId: query.taskListId,
+        stageId: query.stageId,
+        parentTaskId: query.parentTaskId,
+        assignee: query.assignee,
+        priority: query.priority,
+        due: query.due,
+        today: query.today ? parseCalendarDate(query.today) : undefined,
+        sort: query.sort,
+        sortDir: query.sortDir,
       }),
-    );
+    ]);
+
+    const taskIds = page.rows.map((row) => row.id);
+    const [commentCounts, loggedSeconds] = await Promise.all([
+      this.repo.countCommentsForTaskIds(actor.orgId, actor.projectId, taskIds),
+      this.repo.sumLoggedSecondsForTaskIds(actor.orgId, actor.projectId, taskIds),
+    ]);
+
+    return {
+      tasks: page.rows.map((task) =>
+        toPublicTask(task, {
+          commentCount: commentCounts.get(task.id) ?? 0,
+          loggedSeconds: loggedSeconds.get(task.id) ?? 0,
+        }),
+      ),
+      stages: stages.map(toPublicStage),
+      page: { limit: query.limit, offset: query.offset, total: page.total },
+    };
   }
 
   async getTask(actor: Actor, taskId: string) {

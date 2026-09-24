@@ -111,6 +111,21 @@ export type MoveTaskInput = {
   audit?: AuditWriteInput;
 };
 
+export type ListTasksPageQuery = {
+  limit: number;
+  offset: number;
+  taskListId?: string;
+  stageId?: string;
+  parentTaskId?: string;
+  assignee?: "unassigned" | string;
+  priority?: TaskPriority;
+  due?: "overdue" | "hasDate" | "none";
+  /** Parsed UTC midnight calendar date when due=overdue. */
+  today?: Date;
+  sort: "title" | "dueDate" | "priority" | "position";
+  sortDir: "asc" | "desc";
+};
+
 export type TasksRepository = {
   findProject: (orgId: string, projectId: string) => Promise<ProjectRef | null>;
   findProjectMember: (orgId: string, projectId: string, userId: string) => Promise<MemberRef | null>;
@@ -160,6 +175,11 @@ export type TasksRepository = {
     projectId: string,
     filterTaskListId?: string | null,
   ) => Promise<TaskRecord[]>;
+  listTasksPage: (
+    orgId: string,
+    projectId: string,
+    query: ListTasksPageQuery,
+  ) => Promise<{ rows: TaskRecord[]; total: number }>;
   findTask: (orgId: string, projectId: string, taskId: string) => Promise<TaskRecord | null>;
   createTask: (input: CreateTaskInput) => Promise<TaskRecord>;
   updateTask: (input: UpdateTaskInput) => Promise<TaskRecord | null>;
@@ -178,6 +198,18 @@ export type TasksRepository = {
   countCommentsByTask: (orgId: string, projectId: string) => Promise<Map<string, number>>;
   /** Sum of completed time_entries.durationSeconds per task (running timers excluded). */
   sumLoggedSecondsByTask: (orgId: string, projectId: string) => Promise<Map<string, number>>;
+  /** Comment counts for the given live task IDs only (org+project scoped). */
+  countCommentsForTaskIds: (
+    orgId: string,
+    projectId: string,
+    taskIds: string[],
+  ) => Promise<Map<string, number>>;
+  /** Logged seconds for the given task IDs only (org+project scoped). */
+  sumLoggedSecondsForTaskIds: (
+    orgId: string,
+    projectId: string,
+    taskIds: string[],
+  ) => Promise<Map<string, number>>;
   /** Assignee user IDs per live task in the project (org+project scoped), ordered by assignedAt. */
   listAssigneesByTask: (orgId: string, projectId: string) => Promise<Map<string, string[]>>;
   countCommentsForTask: (orgId: string, projectId: string, taskId: string) => Promise<number>;
@@ -554,6 +586,64 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
       return rows.map(toTaskRecord);
     },
 
+    async listTasksPage(orgId, projectId, query) {
+      const where: Prisma.TaskWhereInput = {
+        orgId,
+        projectId,
+        deletedAt: null,
+        ...(query.taskListId ? { taskListId: query.taskListId } : {}),
+        ...(query.stageId ? { stageId: query.stageId } : {}),
+        ...(query.parentTaskId ? { parentTaskId: query.parentTaskId } : {}),
+        ...(query.priority ? { priority: query.priority } : {}),
+      };
+
+      if (query.assignee === "unassigned") {
+        where.assignees = { none: {} };
+      } else if (query.assignee) {
+        where.assignees = { some: { userId: query.assignee } };
+      }
+
+      if (query.due === "none") {
+        where.dueDate = null;
+      } else if (query.due === "hasDate") {
+        where.dueDate = { not: null };
+      } else if (query.due === "overdue" && query.today) {
+        where.dueDate = { lt: query.today, not: null };
+        where.completedAt = null;
+        where.stage = { isDoneColumn: false };
+      }
+
+      const dir = query.sortDir;
+      let orderBy: Prisma.TaskOrderByWithRelationInput[];
+      if (query.sort === "title") {
+        orderBy = [{ title: dir }, { id: "asc" }];
+      } else if (query.sort === "dueDate") {
+        // Nulls last for asc (Prisma default for nullable varies — use explicit nulls)
+        orderBy = [{ dueDate: { sort: dir, nulls: "last" } }, { id: "asc" }];
+      } else if (query.sort === "priority") {
+        orderBy = [{ priority: dir }, { id: "asc" }];
+      } else {
+        orderBy = [
+          { stage: { position: "asc" } },
+          { position: dir },
+          { number: "asc" },
+          { id: "asc" },
+        ];
+      }
+
+      const [total, rows] = await Promise.all([
+        prisma.task.count({ where }),
+        prisma.task.findMany({
+          where,
+          include: taskInclude,
+          orderBy,
+          skip: query.offset,
+          take: query.limit,
+        }),
+      ]);
+      return { rows: rows.map(toTaskRecord), total };
+    },
+
     async findTask(orgId, projectId, taskId) {
       const row = await prisma.task.findFirst({
         where: { id: taskId, orgId, projectId, deletedAt: null },
@@ -892,6 +982,39 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
         where: {
           orgId,
           projectId,
+          durationSeconds: { not: null },
+        },
+        _sum: { durationSeconds: true },
+      });
+      return new Map(rows.map((row) => [row.taskId, row._sum.durationSeconds ?? 0]));
+    },
+
+    async countCommentsForTaskIds(orgId, projectId, taskIds) {
+      if (taskIds.length === 0) {
+        return new Map();
+      }
+      const rows = await prisma.taskComment.groupBy({
+        by: ["taskId"],
+        where: {
+          orgId,
+          taskId: { in: taskIds },
+          task: { orgId, projectId, deletedAt: null },
+        },
+        _count: { _all: true },
+      });
+      return new Map(rows.map((row) => [row.taskId, row._count._all]));
+    },
+
+    async sumLoggedSecondsForTaskIds(orgId, projectId, taskIds) {
+      if (taskIds.length === 0) {
+        return new Map();
+      }
+      const rows = await prisma.timeEntry.groupBy({
+        by: ["taskId"],
+        where: {
+          orgId,
+          projectId,
+          taskId: { in: taskIds },
           durationSeconds: { not: null },
         },
         _sum: { durationSeconds: true },

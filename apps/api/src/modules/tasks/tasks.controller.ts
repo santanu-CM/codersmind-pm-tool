@@ -7,6 +7,7 @@ import {
   createTaskListBodySchema,
   createStageBodySchema,
   labelParamsSchema,
+  listTasksQuerySchema,
   moveTaskBodySchema,
   patchTaskBodySchema,
   patchTaskListBodySchema,
@@ -143,8 +144,21 @@ export function createTasksController(service: TasksService) {
     },
 
     async listTasks(request: FastifyRequest, reply: FastifyReply) {
-      const tasks = await service.listTasks(actor(request));
-      return ok(reply, { tasks });
+      const query = listTasksQuerySchema.parse(request.query ?? {});
+      const data = await service.listTasks(actor(request), {
+        limit: query.limit,
+        offset: query.offset,
+        taskListId: query.taskListId,
+        stageId: query.stageId,
+        parentTaskId: query.parentTaskId,
+        assignee: query.assignee,
+        priority: query.priority,
+        due: query.due,
+        today: query.today,
+        sort: query.sort,
+        sortDir: query.sortDir,
+      });
+      return ok(reply, data);
     },
 
     async getTask(request: FastifyRequest, reply: FastifyReply) {

@@ -1,5 +1,11 @@
-import type { BoardData, BoardTask, TaskPriority } from "../board/api";
-import { todayCalendarDate } from "../board/dates";
+import type { BoardTask, TaskPriority } from "../board/api";
+
+export type StageLike = {
+  id: string;
+  name: string;
+  position: number;
+  isDoneColumn: boolean;
+};
 
 export type TableRow = BoardTask & {
   listId: string;
@@ -29,56 +35,17 @@ const PRIORITY_RANK: Record<TaskPriority, number> = {
   urgent: 4,
 };
 
-export function flattenBoard(board: BoardData): TableRow[] {
-  return board.lists.flatMap((list) =>
-    list.tasks.map((task) => ({
+export function toTableRows(tasks: BoardTask[], stages: StageLike[]): TableRow[] {
+  const stageById = new Map(stages.map((stage) => [stage.id, stage]));
+  return tasks.map((task) => {
+    const stage = stageById.get(task.stageId);
+    return {
       ...task,
-      listId: list.id,
-      listName: list.name,
-      listPosition: list.position,
-      isDoneColumn: list.isDoneColumn,
-    })),
-  );
-}
-
-export function filterRows(
-  rows: TableRow[],
-  filters: {
-    statusId: StatusFilter;
-    assignee: AssigneeFilter;
-    priority: PriorityFilter;
-    due: DueFilter;
-  },
-  today: string,
-): TableRow[] {
-  return rows.filter((row) => {
-    if (filters.statusId !== "all" && row.listId !== filters.statusId) {
-      return false;
-    }
-    if (filters.assignee === "unassigned") {
-      if (row.assigneeUserIds.length > 0) {
-        return false;
-      }
-    } else if (filters.assignee !== "all" && !row.assigneeUserIds.includes(filters.assignee)) {
-      return false;
-    }
-    if (filters.priority !== "all" && row.priority !== filters.priority) {
-      return false;
-    }
-    if (filters.due === "none" && row.dueDate) {
-      return false;
-    }
-    if (filters.due === "hasDate" && !row.dueDate) {
-      return false;
-    }
-    // Overdue = past due date and not completed (done-stage / completedAt).
-    // Matches job-service due-date scan which excludes completed_at IS NOT NULL.
-    if (filters.due === "overdue") {
-      if (!row.dueDate || row.dueDate >= today || row.completedAt || row.isDoneColumn) {
-        return false;
-      }
-    }
-    return true;
+      listId: task.stageId,
+      listName: stage?.name ?? "",
+      listPosition: stage?.position ?? 0,
+      isDoneColumn: stage?.isDoneColumn ?? false,
+    };
   });
 }
 
@@ -109,13 +76,10 @@ function compareRows(a: TableRow, b: TableRow, key: SortKey | null, dir: SortDir
   return a.listPosition - b.listPosition || a.position - b.position;
 }
 
-export function sortRows(rows: TableRow[], key: SortKey | null, dir: SortDir): TableRow[] {
-  return [...rows].sort((a, b) => compareRows(a, b, key, dir));
-}
-
 /**
  * Tree takes precedence over flat sort: sort roots, then siblings under each parent.
- * Orphaned subtasks (parent not in the filtered set) render as roots.
+ * Orphaned subtasks (parent not in the current page) render as roots.
+ * Server already sorted the page; we only re-group for parent/child display.
  */
 export function buildTreeRows(
   filtered: TableRow[],
@@ -154,24 +118,4 @@ export function buildTreeRows(
     }
   }
   return out;
-}
-
-export function visibleRows(
-  board: BoardData,
-  filters: {
-    statusId: StatusFilter;
-    assignee: AssigneeFilter;
-    priority: PriorityFilter;
-    due: DueFilter;
-  },
-  sortKey: SortKey | null,
-  sortDir: SortDir,
-  timeZone: string,
-  collapsed: Set<string> = new Set(),
-): { all: TableRow[]; visible: TableTreeRow[] } {
-  const all = flattenBoard(board);
-  const today = todayCalendarDate(timeZone);
-  const filtered = filterRows(all, filters, today);
-  const visible = buildTreeRows(filtered, sortKey, sortDir, collapsed);
-  return { all, visible };
 }

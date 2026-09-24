@@ -34,6 +34,37 @@ export const boardQuerySchema = z
   })
   .strict();
 
+/** Table / flat task list — same page defaults as org members/invites. */
+export const DEFAULT_TASK_PAGE_LIMIT = 50;
+export const MAX_TASK_PAGE_LIMIT = 100;
+
+export const listTasksQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(MAX_TASK_PAGE_LIMIT).default(DEFAULT_TASK_PAGE_LIMIT),
+    offset: z.coerce.number().int().min(0).default(0),
+    taskListId: z.string().uuid().optional(),
+    stageId: z.string().uuid().optional(),
+    /** Filter to direct children of this parent (table detail / tree helpers). */
+    parentTaskId: z.string().uuid().optional(),
+    assignee: z.union([z.literal("unassigned"), z.string().uuid()]).optional(),
+    priority: prioritySchema.optional(),
+    due: z.enum(["overdue", "hasDate", "none"]).optional(),
+    /** Calendar YYYY-MM-DD for overdue; required when due=overdue (user-local "today"). */
+    today: calendarDateSchema.optional(),
+    sort: z.enum(["title", "dueDate", "priority", "position"]).default("position"),
+    sortDir: z.enum(["asc", "desc"]).default("asc"),
+  })
+  .strict()
+  .superRefine((query, ctx) => {
+    if (query.due === "overdue" && !query.today) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "today is required when due=overdue",
+        path: ["today"],
+      });
+    }
+  });
+
 export const createStageBodySchema = z
   .object({
     name: nameSchema,

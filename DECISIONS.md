@@ -2,18 +2,65 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-09-24 — Tasks/Board/Table/Gantt scale design (growth-risk follow-through):
+  **Problem:** `GET .../board` and `GET .../gantt` return the full live task
+  set (board optional `taskListId` only). Table reuses `/board` and filters/
+  sorts client-side. Column headers use `list.tasks.length` (loaded only).
+  Board also aggregates comments + logged time for **every** project task on
+  each fetch. Move is `POST .../move` `{ stageId, index }` with
+  `FOR UPDATE` + compact rewrite on the full `(taskListId, stageId)` sibling
+  set. Pain is real around ~500–1,500 tasks (payload + first paint + DnD);
+  clear problem by ~2,000+, especially fat Done columns. Render/DnD usually
+  hurts before Postgres.
+
+  **Locked approach (implement in phases; do not ship Board load-more without
+  the move contract):**
+  1. **Table (Slice A, first):** `GET .../tasks` offset/limit +
+     `page: { limit, offset, total }` (default 50, max 100), server-side
+     filters (taskListId, stageId/status, assignee incl. unassigned,
+     priority, due overdue/hasDate/none) + sort (title|dueDate|priority|
+     position). Filter/sort change resets to page 1. Aggregates only for
+     returned task IDs. Table stops riding full `/board`.
+  2. **Board + DnD (Slices B+C, together):** per-column prefix load
+     (`limitPerColumn` default **50**, max **100**), `taskCount` + `hasMore`
+     on each column, load-more appends by `position ASC` (prefix invariant —
+     never a middle window). Move body becomes
+     `{ stageId, afterTaskId?, beforeTaskId?, place?: "end" }` (replaces raw
+     `index`); server still locks full sibling set and compact-rewrites.
+     Drop below last loaded while `hasMore` must not pretend
+     `index === loaded.length` is column end — use anchors or `place:"end"`.
+  3. **All-lists DnD:** single-`taskListId` is the **canonical DnD board**.
+     **"All lists" is read-oriented — no card DnD.** Reason: `place:"end"`-only
+     drag looks like normal reorder but always snaps to end, which is more
+     confusing than disabling drag. Position scope remains
+     `(taskListId, stageId)`; mixed All-lists columns already disagree with
+     that scope under index-based move.
+  4. **Gantt (Slice E, independent):** no pagination (partial timeline is
+     wrong). Hard cap **1,000** tasks ordered by `startDate` (then stable
+     tie-break), response `{ truncated, total, returned, messageCode:
+     "GANTT_TRUNCATED" }` + UI copy; deps only when both ends are in the
+     returned set. Optional filters (taskListId / date range / hide
+     completed) to shrink without paging.
+  5. **Aggregates:** comment counts and logged-seconds must be computed only
+     for **loaded** tasks (table page / board column window), never the full
+     project, in the same pass as pagination — otherwise pagination does not
+     fix the underlying cost.
+
+  **Phasing:** A → B+C as one unit → E anytime. Do not ship Board load-more
+  without the anchor/`place:"end"` move contract.
+
+  **Standing growth-risk (remainder):** notifications (limit≠pages), project
+  time entries, busy-task comments, project members / attachments / history.
+  Global search already planned with per-type caps. Assignee pickers
+  currently call members with `limit=100` (API max).
+
 - 2026-09-24 — Org members/invites pagination (first real list paging):
   offset/limit + `page: { limit, offset, total }` (default limit 50, max 100);
   server-side `q` (members: name|email; invites: email-only v1); invites
   `status` filter server-side; `GET .../members/export?q=` returns full
   filtered CSV (safety cap 10k, never page-scoped). Prev/Next UI only.
-  **Standing growth-risk (do not lose):** Tasks/Board/Table is the **next
-  serious** pagination candidate (explicit full-set skip in older DECISIONS —
-  long-running projects will hurt first). Also revisit: notifications
-  (limit≠pages), project time entries, busy-task comments, then project
-  members / attachments / history. Global search already planned with
-  per-type caps. Assignee pickers currently call members with `limit=100`
-  (API max) — revisit when orgs routinely exceed that.
+  **Follow-up logged 2026-09-24:** Tasks/Board/Table/Gantt scale design
+  (see entry above) — Table Slice A next.
 - 2026-09-24 — Section 3e slice 1 (team_members_csv import API only):
   endpoints `POST .../imports/upload-url`, `.../parse`, `.../preview`,
   `.../confirm`, `GET .../imports/:batchId` (admin|manager). Presigned R2/MinIO

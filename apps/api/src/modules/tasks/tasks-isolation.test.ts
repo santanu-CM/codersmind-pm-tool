@@ -321,6 +321,50 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
         (!filterTaskListId || row.taskListId === filterTaskListId),
     );
   }
+  async listTasksPage(
+    orgId: string,
+    projectId: string,
+    query: import("./tasks.repository.js").ListTasksPageQuery,
+  ) {
+    const stageById = new Map(this.lists.map((row) => [row.id, row]));
+    let all = this.tasks.filter(
+      (row) => row.orgId === orgId && row.projectId === projectId && !row.deletedAt,
+    );
+    if (query.taskListId) {
+      all = all.filter((row) => row.taskListId === query.taskListId);
+    }
+    if (query.stageId) {
+      all = all.filter((row) => row.stageId === query.stageId);
+    }
+    if (query.parentTaskId) {
+      all = all.filter((row) => row.parentTaskId === query.parentTaskId);
+    }
+    if (query.priority) {
+      all = all.filter((row) => row.priority === query.priority);
+    }
+    if (query.assignee === "unassigned") {
+      all = all.filter((row) => row.assigneeUserIds.length === 0);
+    } else if (query.assignee) {
+      all = all.filter((row) => row.assigneeUserIds.includes(query.assignee!));
+    }
+    if (query.due === "none") {
+      all = all.filter((row) => !row.dueDate);
+    } else if (query.due === "hasDate") {
+      all = all.filter((row) => Boolean(row.dueDate));
+    } else if (query.due === "overdue" && query.today) {
+      all = all.filter((row) => {
+        const stage = stageById.get(row.stageId);
+        return (
+          Boolean(row.dueDate) &&
+          row.dueDate! < query.today! &&
+          !row.completedAt &&
+          stage?.isDoneColumn === false
+        );
+      });
+    }
+    all.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+    return { rows: all.slice(query.offset, query.offset + query.limit), total: all.length };
+  }
   async findTask(orgId: string, projectId: string, taskId: string) {
     return (
       this.tasks.find(
@@ -460,6 +504,26 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
         continue;
       }
       out.set(task.id, this.loggedSeconds.get(task.id) ?? 0);
+    }
+    return out;
+  }
+  async countCommentsForTaskIds(orgId: string, projectId: string, taskIds: string[]) {
+    const out = new Map<string, number>();
+    for (const id of taskIds) {
+      const task = await this.findTask(orgId, projectId, id);
+      if (task) {
+        out.set(id, this.commentCounts.get(id) ?? 0);
+      }
+    }
+    return out;
+  }
+  async sumLoggedSecondsForTaskIds(orgId: string, projectId: string, taskIds: string[]) {
+    const out = new Map<string, number>();
+    for (const id of taskIds) {
+      const task = await this.findTask(orgId, projectId, id);
+      if (task) {
+        out.set(id, this.loggedSeconds.get(id) ?? 0);
+      }
     }
     return out;
   }
@@ -1263,5 +1327,37 @@ describe("task tenant isolation", () => {
       headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
     });
     expect(JSON.stringify(afterList.json())).not.toContain(labelId);
+  });
+
+  it("lists tasks with page envelope and never returns another org's tasks", async () => {
+    harness = await createHarness();
+    const listed = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks?limit=50&offset=0`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect(listed.statusCode).toBe(200);
+    const body = listed.json() as {
+      data: {
+        tasks: { id: string; orgId: string }[];
+        page: { limit: number; offset: number; total: number };
+        stages: { id: string }[];
+      };
+    };
+    expect(body.data.page).toEqual(
+      expect.objectContaining({ limit: 50, offset: 0 }),
+    );
+    expect(body.data.page.total).toBeGreaterThanOrEqual(1);
+    expect(body.data.stages.length).toBeGreaterThan(0);
+    expect(body.data.tasks.every((row) => row.orgId === ORG_A)).toBe(true);
+    expect(body.data.tasks.map((row) => row.id)).not.toContain(TASK_B);
+
+    const cross = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_B}/projects/${PROJECT_B}/tasks?limit=50&offset=0`,
+      headers: { authorization: `Bearer ${harness.tokenA}`, "x-org-id": ORG_A },
+    });
+    expect([401, 403, 404]).toContain(cross.statusCode);
+    expect(JSON.stringify(cross.json())).not.toContain(TASK_B);
   });
 });

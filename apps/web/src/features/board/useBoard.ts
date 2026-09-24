@@ -100,6 +100,7 @@ function invalidateBoard(
 ) {
   if (orgId && projectId) {
     void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+    void queryClient.invalidateQueries({ queryKey: ["project-tasks", orgId, projectId] });
   }
 }
 

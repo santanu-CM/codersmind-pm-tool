@@ -133,6 +133,9 @@
       "desc": "Sorted descending",
       "none": "Not sorted"
     },
+    "paginationShowing": "Showing {{from}}–{{to}} of {{total}}",
+    "paginationPrevious": "Previous",
+    "paginationNext": "Next",
     "openTask": "Open {{title}}"
   },
   "gantt": {

@@ -269,6 +269,70 @@ class FakeRepo implements TasksRepository {
       )
       .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
   }
+  async listTasksPage(
+    orgId: string,
+    projectId: string,
+    query: import("./tasks.repository.js").ListTasksPageQuery,
+  ) {
+    const stageById = new Map(this.lists.map((row) => [row.id, row]));
+    let all = this.tasks.filter(
+      (row) => row.orgId === orgId && row.projectId === projectId && !row.deletedAt,
+    );
+    if (query.taskListId) {
+      all = all.filter((row) => row.taskListId === query.taskListId);
+    }
+    if (query.stageId) {
+      all = all.filter((row) => row.stageId === query.stageId);
+    }
+    if (query.parentTaskId) {
+      all = all.filter((row) => row.parentTaskId === query.parentTaskId);
+    }
+    if (query.priority) {
+      all = all.filter((row) => row.priority === query.priority);
+    }
+    if (query.assignee === "unassigned") {
+      all = all.filter((row) => row.assigneeUserIds.length === 0);
+    } else if (query.assignee) {
+      all = all.filter((row) => row.assigneeUserIds.includes(query.assignee!));
+    }
+    if (query.due === "none") {
+      all = all.filter((row) => !row.dueDate);
+    } else if (query.due === "hasDate") {
+      all = all.filter((row) => Boolean(row.dueDate));
+    } else if (query.due === "overdue" && query.today) {
+      all = all.filter((row) => {
+        const stage = stageById.get(row.stageId);
+        return (
+          Boolean(row.dueDate) &&
+          row.dueDate! < query.today! &&
+          !row.completedAt &&
+          stage?.isDoneColumn === false
+        );
+      });
+    }
+    const rank: Record<string, number> = { none: 0, low: 1, medium: 2, high: 3, urgent: 4 };
+    all.sort((a, b) => {
+      const mul = query.sortDir === "asc" ? 1 : -1;
+      let cmp = 0;
+      if (query.sort === "title") {
+        cmp = a.title.localeCompare(b.title);
+      } else if (query.sort === "dueDate") {
+        if (!a.dueDate && !b.dueDate) cmp = 0;
+        else if (!a.dueDate) return 1;
+        else if (!b.dueDate) return -1;
+        else cmp = a.dueDate.getTime() - b.dueDate.getTime();
+      } else if (query.sort === "priority") {
+        cmp = (rank[a.priority] ?? 0) - (rank[b.priority] ?? 0);
+      } else {
+        const sa = stageById.get(a.stageId)?.position ?? 0;
+        const sb = stageById.get(b.stageId)?.position ?? 0;
+        cmp = sa - sb || a.position - b.position || a.number - b.number;
+      }
+      if (cmp !== 0) return cmp * (query.sort === "position" ? 1 : mul);
+      return a.id.localeCompare(b.id);
+    });
+    return { rows: all.slice(query.offset, query.offset + query.limit), total: all.length };
+  }
   async findTask(orgId: string, projectId: string, taskId: string) {
     return (
       this.tasks.find(
@@ -470,6 +534,26 @@ class FakeRepo implements TasksRepository {
         continue;
       }
       out.set(task.id, this.loggedSeconds.get(task.id) ?? 0);
+    }
+    return out;
+  }
+  async countCommentsForTaskIds(orgId: string, projectId: string, taskIds: string[]) {
+    const out = new Map<string, number>();
+    for (const id of taskIds) {
+      const task = await this.findTask(orgId, projectId, id);
+      if (task) {
+        out.set(id, this.commentCounts.get(id) ?? 0);
+      }
+    }
+    return out;
+  }
+  async sumLoggedSecondsForTaskIds(orgId: string, projectId: string, taskIds: string[]) {
+    const out = new Map<string, number>();
+    for (const id of taskIds) {
+      const task = await this.findTask(orgId, projectId, id);
+      if (task) {
+        out.set(id, this.loggedSeconds.get(id) ?? 0);
+      }
     }
     return out;
   }
@@ -1050,5 +1134,149 @@ describe("TasksService tasks", () => {
     await expect(
       svc.createTask(admin, { title: "x", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL, assigneeUserIds: [OUTSIDER] }),
     ).rejects.toMatchObject({ code: ErrorCode.TASK_ASSIGNEE_NOT_ALLOWED });
+  });
+
+  describe("listTasks pagination", () => {
+    it("returns page meta and only the requested page of tasks", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      for (let i = 0; i < 75; i += 1) {
+        await svc.createTask(admin, {
+          title: `T${String(i).padStart(3, "0")}`,
+          stageId: LIST_TODO,
+          taskListId: TASK_LIST_GENERAL,
+        });
+      }
+      const page0 = await svc.listTasks(admin, {
+        limit: 50,
+        offset: 0,
+        sort: "title",
+        sortDir: "asc",
+      });
+      expect(page0.page).toEqual({ limit: 50, offset: 0, total: 75 });
+      expect(page0.tasks).toHaveLength(50);
+      expect(page0.stages.map((row) => row.id)).toEqual(
+        expect.arrayContaining([LIST_TODO, LIST_DONE]),
+      );
+
+      const page1 = await svc.listTasks(admin, {
+        limit: 50,
+        offset: 50,
+        sort: "title",
+        sortDir: "asc",
+      });
+      expect(page1.page).toEqual({ limit: 50, offset: 50, total: 75 });
+      expect(page1.tasks).toHaveLength(25);
+      const ids0 = new Set(page0.tasks.map((row) => row.id));
+      expect(page1.tasks.every((row) => !ids0.has(row.id))).toBe(true);
+    });
+
+    it("out-of-range offset returns empty tasks with correct total", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      await svc.createTask(admin, { title: "Only", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
+      const page = await svc.listTasks(admin, {
+        limit: 50,
+        offset: 100,
+        sort: "position",
+        sortDir: "asc",
+      });
+      expect(page.tasks).toEqual([]);
+      expect(page.page).toEqual({ limit: 50, offset: 100, total: 1 });
+    });
+
+    it("filters by priority and resets total to the filtered set", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      await svc.createTask(admin, {
+        title: "High",
+        stageId: LIST_TODO,
+        taskListId: TASK_LIST_GENERAL,
+        priority: "high",
+      });
+      await svc.createTask(admin, {
+        title: "Low",
+        stageId: LIST_TODO,
+        taskListId: TASK_LIST_GENERAL,
+        priority: "low",
+      });
+      const page = await svc.listTasks(admin, {
+        limit: 50,
+        offset: 0,
+        priority: "high",
+        sort: "position",
+        sortDir: "asc",
+      });
+      expect(page.page.total).toBe(1);
+      expect(page.tasks.map((row) => row.title)).toEqual(["High"]);
+    });
+
+    it("filters overdue excluding done-column and completed tasks", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      const overdue = await svc.createTask(admin, {
+        title: "Late",
+        stageId: LIST_TODO,
+        taskListId: TASK_LIST_GENERAL,
+        dueDate: "2026-01-01",
+      });
+      await svc.createTask(admin, {
+        title: "Done late",
+        stageId: LIST_DONE,
+        taskListId: TASK_LIST_GENERAL,
+        dueDate: "2026-01-01",
+      });
+      await svc.createTask(admin, {
+        title: "Future",
+        stageId: LIST_TODO,
+        taskListId: TASK_LIST_GENERAL,
+        dueDate: "2026-12-31",
+      });
+      void overdue;
+      const page = await svc.listTasks(admin, {
+        limit: 50,
+        offset: 0,
+        due: "overdue",
+        today: "2026-06-01",
+        sort: "position",
+        sortDir: "asc",
+      });
+      expect(page.tasks.map((row) => row.title)).toEqual(["Late"]);
+      expect(page.page.total).toBe(1);
+    });
+
+    it("aggregates comments/time only for the returned page ids", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      const first = await svc.createTask(admin, {
+        title: "A",
+        stageId: LIST_TODO,
+        taskListId: TASK_LIST_GENERAL,
+      });
+      const second = await svc.createTask(admin, {
+        title: "B",
+        stageId: LIST_TODO,
+        taskListId: TASK_LIST_GENERAL,
+      });
+      repo.commentCounts.set(first.id, 7);
+      repo.commentCounts.set(second.id, 99);
+      repo.loggedSeconds.set(first.id, 120);
+      repo.loggedSeconds.set(second.id, 999);
+      const page = await svc.listTasks(admin, {
+        limit: 1,
+        offset: 0,
+        sort: "title",
+        sortDir: "asc",
+      });
+      expect(page.tasks).toHaveLength(1);
+      expect(page.tasks[0]?.id).toBe(first.id);
+      expect(page.tasks[0]?.commentCount).toBe(7);
+      expect(page.tasks[0]?.loggedSeconds).toBe(120);
+    });
   });
 });

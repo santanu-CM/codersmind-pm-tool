@@ -14,6 +14,7 @@ import {
   type TaskPriority,
 } from "../board/api";
 import { boardQueryPrefix } from "../board/useBoard";
+import { tableTasksQueryPrefix } from "../table/api";
 import { mergeMovedTask } from "../board/order";
 import { useDismiss } from "../shell/useDismiss";
 import {
@@ -185,6 +186,11 @@ export function TaskDetailPanel({
     void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
   };
 
+  const invalidateTaskLists = () => {
+    void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+    void queryClient.invalidateQueries({ queryKey: tableTasksQueryPrefix(orgId, projectId) });
+  };
+
   const patchMutation = useMutation({
     mutationFn: (body: {
       title?: string;
@@ -199,7 +205,7 @@ export function TaskDetailPanel({
     onSuccess: (updated, variables) => {
       mergeBoard(updated);
       if (variables.taskListId) {
-        void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+        invalidateTaskLists();
       }
     },
   });
@@ -265,7 +271,7 @@ export function TaskDetailPanel({
         parentTaskId: taskId,
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+      invalidateTaskLists();
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
     },
   });
@@ -277,7 +283,7 @@ export function TaskDetailPanel({
       void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
-      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+      invalidateTaskLists();
     },
   });
   const commentPatch = useMutation({
@@ -297,7 +303,7 @@ export function TaskDetailPanel({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: commentsKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
-      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+      invalidateTaskLists();
     },
   });
 
@@ -375,7 +381,7 @@ export function TaskDetailPanel({
       void queryClient.invalidateQueries({ queryKey: timerKey(orgId) });
       void queryClient.invalidateQueries({ queryKey: timeEntriesKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
-      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+      invalidateTaskLists();
     },
   });
   const manualMutation = useMutation({
@@ -384,7 +390,7 @@ export function TaskDetailPanel({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: timeEntriesKey(orgId, projectId, taskId) });
       void queryClient.invalidateQueries({ queryKey: historyKey(orgId, projectId, taskId) });
-      void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
+      invalidateTaskLists();
     },
   });
 
