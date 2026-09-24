@@ -22,6 +22,7 @@ export type ObjectStore = {
   }): Promise<string>;
   presignGet(input: { key: string; expiresInSeconds: number }): Promise<string>;
   head(key: string): Promise<ObjectHead | null>;
+  get(key: string): Promise<Buffer | null>;
   getRange(key: string, start: number, end: number): Promise<Buffer | null>;
   delete(key: string): Promise<void>;
 };
@@ -75,6 +76,21 @@ export function createS3ObjectStore(
           contentLength: result.ContentLength ?? 0,
           contentType: result.ContentType,
         };
+      } catch (error) {
+        if (isNotFound(error)) {
+          return null;
+        }
+        throw error;
+      }
+    },
+
+    async get(key) {
+      try {
+        const result = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+        if (!result.Body) {
+          return null;
+        }
+        return Buffer.from(await result.Body.transformToByteArray());
       } catch (error) {
         if (isNotFound(error)) {
           return null;

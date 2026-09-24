@@ -70,8 +70,9 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- (none) — Team polish + member deactivate implemented 2026-09-24;
-  awaiting commit.
+- Section 3e slice 1 (shared import API for `team_members_csv`): implemented
+  2026-09-24 — awaiting review before commit. Slice 2 (Go consumer / invites /
+  notify / UI) not started.
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -79,5 +80,6 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
+- After slice 1 confirm: Section 3e slice 2 (enqueue + Go consumer + invites).
 - Follow-ups (queued): project Time thin-wire; Discussion/Calendar; project Files; Section 5 reports; Everything All Tasks/Time/Activities; Gantt list filter.
 - Proofing/annotation or remaining polish.

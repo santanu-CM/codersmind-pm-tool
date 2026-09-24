@@ -44,6 +44,9 @@ class FakeStore implements ObjectStore {
   async head() {
     return null;
   }
+  async get() {
+    return null;
+  }
   async getRange() {
     return null;
   }

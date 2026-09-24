@@ -49,6 +49,10 @@ class FakeStore implements ObjectStore {
     }
     return { contentLength: row.bytes.length, contentType: row.contentType };
   }
+  async get(key: string) {
+    const row = this.objects.get(key);
+    return row ? row.bytes : null;
+  }
   async getRange(key: string, start: number, end: number) {
     const row = this.objects.get(key);
     if (!row) {

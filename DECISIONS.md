@@ -2,6 +2,14 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-09-24 — Section 3e slice 1 (team_members_csv import API only):
+  endpoints `POST .../imports/upload-url`, `.../parse`, `.../preview`,
+  `.../confirm`, `GET .../imports/:batchId` (admin|manager). Presigned R2/MinIO
+  upload; `csv-parse` for UTF-8 CSV. Cap **2,000 data rows** → explicit
+  `IMPORT_TOO_MANY_ROWS` (never truncate). Confirm sets `summary.phase=
+  "confirmed"` + `processingNote` but keeps top-level `status=pending` (no
+  enqueue, no invites, no `import_batch_rows` — intentional pause for slice 2).
+  Preview statuses `valid|skipped|failed` are ephemeral (not row table writes).
 - 2026-09-24 — Team page secondary tabs: **Members** (default) | **Invites** |
   **Invite** (not “Create Team”). Members: name/email search + admin|manager
   CSV export of the current (org-scoped, search-filtered) list. Avatar-first

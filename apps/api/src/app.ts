@@ -20,6 +20,12 @@ import { ProjectsService } from "./modules/projects/projects.service.js";
 import { createPrismaAttachmentsRepository } from "./modules/attachments/attachments.repository.js";
 import { registerAttachmentRoutes } from "./modules/attachments/attachments.routes.js";
 import { AttachmentsService, systemIdGenerator } from "./modules/attachments/attachments.service.js";
+import { createPrismaImportsRepository } from "./modules/imports/imports.repository.js";
+import { registerImportRoutes } from "./modules/imports/imports.routes.js";
+import {
+  ImportsService,
+  systemIdGenerator as importIdGenerator,
+} from "./modules/imports/imports.service.js";
 import { createPrismaTimeRepository } from "./modules/time/time.repository.js";
 import { registerTimeRoutes } from "./modules/time/time.routes.js";
 import { TimeService } from "./modules/time/time.service.js";
@@ -97,12 +103,19 @@ export async function buildApp(config: AppConfig) {
     createRedisCommentEventPublisher(redis),
     systemClock,
   );
+  const objectStore = createS3ObjectStore(config);
   const attachmentsService = new AttachmentsService(
     createPrismaAttachmentsRepository(prisma),
-    createS3ObjectStore(config),
+    objectStore,
     systemClock,
     systemIdGenerator,
     config,
+  );
+  const importsService = new ImportsService(
+    createPrismaImportsRepository(prisma),
+    objectStore,
+    systemClock,
+    importIdGenerator,
   );
   const timeService = new TimeService(createPrismaTimeRepository(prisma), systemClock);
   const dependenciesService = new DependenciesService(
@@ -119,6 +132,7 @@ export async function buildApp(config: AppConfig) {
   await registerDependencyRoutes(app, dependenciesService, guards);
   await registerCommentRoutes(app, commentsService, guards);
   await registerAttachmentRoutes(app, attachmentsService, guards);
+  await registerImportRoutes(app, importsService, guards);
   await registerTimeRoutes(app, timeService, guards);
   await registerNotificationRoutes(app, notificationsService, guards);
   await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
