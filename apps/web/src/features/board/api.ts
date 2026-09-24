@@ -312,8 +312,12 @@ export function deleteTask(accessToken: string, orgId: string, projectId: string
 }
 
 export function listOrgMembers(accessToken: string, orgId: string) {
-  return apiRequest<{ members: OrgMember[] }>(`/api/v1/orgs/${orgId}/members`, {
-    accessToken,
-    orgId,
-  }).then((data) => data.members);
+  // Assignee pickers / overview need a broad roster; API max is 100 (see DECISIONS.md).
+  return apiRequest<{ members: OrgMember[]; page: { total: number } }>(
+    `/api/v1/orgs/${orgId}/members?limit=100&offset=0`,
+    {
+      accessToken,
+      orgId,
+    },
+  ).then((data) => data.members);
 }

@@ -70,16 +70,16 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- Section 3e slice 1 (shared import API for `team_members_csv`): implemented
-  2026-09-24 — awaiting review before commit. Slice 2 (Go consumer / invites /
-  notify / UI) not started.
+- (none) — members/invites pagination + export implemented 2026-09-24;
+  awaiting review before commit.
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
 - Section 7 encryption inventory still pending except the documented [email-plaintext exception](DECISIONS.md).
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
+- Pagination growth-risk standing note in DECISIONS.md — Tasks/Board next.
 
 ### Next up
-- After slice 1 confirm: Section 3e slice 2 (enqueue + Go consumer + invites).
+- After pagination confirm: Section 3e slice 2 (enqueue + Go consumer + invites).
 - Follow-ups (queued): project Time thin-wire; Discussion/Calendar; project Files; Section 5 reports; Everything All Tasks/Time/Activities; Gantt list filter.
 - Proofing/annotation or remaining polish.

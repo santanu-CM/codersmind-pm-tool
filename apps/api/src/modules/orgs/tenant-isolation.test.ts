@@ -90,8 +90,31 @@ class IsolationStore implements AuthRepository, OrgRepository {
     return this.orgs.filter((org) => ids.includes(org.id) && !org.deletedAt);
   }
 
-  async listMembers(orgId: string) {
-    return this.members.filter((row) => row.orgId === orgId);
+  async listMembersPage(orgId: string, query: { limit: number; offset: number; q: string }) {
+    const needle = query.q.trim().toLowerCase();
+    let all = this.members.filter((row) => row.orgId === orgId);
+    if (needle) {
+      all = all.filter(
+        (row) =>
+          row.name.toLowerCase().includes(needle) || row.email.toLowerCase().includes(needle),
+      );
+    }
+    return {
+      rows: all.slice(query.offset, query.offset + query.limit),
+      total: all.length,
+    };
+  }
+
+  async listMembersForExport(orgId: string, q: string, max: number) {
+    const needle = q.trim().toLowerCase();
+    let all = this.members.filter((row) => row.orgId === orgId);
+    if (needle) {
+      all = all.filter(
+        (row) =>
+          row.name.toLowerCase().includes(needle) || row.email.toLowerCase().includes(needle),
+      );
+    }
+    return all.slice(0, max);
   }
 
   async findMember(orgId: string, userId: string) {
@@ -128,8 +151,33 @@ class IsolationStore implements AuthRepository, OrgRepository {
     return this.invites.find((invite) => invite.tokenHash === tokenHash) ?? null;
   }
 
-  async listInvites(orgId: string) {
-    return this.invites.filter((invite) => invite.orgId === orgId);
+  async listInvitesPage(
+    orgId: string,
+    query: { limit: number; offset: number; q: string; status?: InviteStatus; now: Date },
+  ) {
+    const needle = query.q.trim().toLowerCase();
+    let all = this.invites.filter((invite) => invite.orgId === orgId);
+    if (needle) {
+      all = all.filter((invite) => invite.email.toLowerCase().includes(needle));
+    }
+    if (query.status === "pending") {
+      all = all.filter(
+        (invite) => invite.status === "pending" && invite.expiresAt.getTime() > query.now.getTime(),
+      );
+    } else if (query.status === "expired") {
+      all = all.filter(
+        (invite) =>
+          invite.status === "expired" ||
+          (invite.status === "pending" && invite.expiresAt.getTime() <= query.now.getTime()),
+      );
+    } else if (query.status) {
+      all = all.filter((invite) => invite.status === query.status);
+    }
+    all = [...all].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return {
+      rows: all.slice(query.offset, query.offset + query.limit),
+      total: all.length,
+    };
   }
 
   async createOrgWithInvite(input: {

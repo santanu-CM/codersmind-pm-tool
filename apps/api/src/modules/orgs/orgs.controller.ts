@@ -5,6 +5,9 @@ import {
   acceptInviteBodySchema,
   createOrgInviteBodySchema,
   createPlatformOrgBodySchema,
+  exportMembersQuerySchema,
+  listInvitesQuerySchema,
+  listMembersQuerySchema,
   setMemberDisabledBodySchema,
 } from "./orgs.schemas.js";
 
@@ -49,8 +52,19 @@ export function createOrgController(service: OrgService) {
 
     async listMembers(request: FastifyRequest, reply: FastifyReply) {
       const org = requireOrg(request);
-      const members = await service.listMembers(org.orgId);
-      return ok(reply, { members });
+      const query = listMembersQuerySchema.parse(request.query);
+      const data = await service.listMembers(org.orgId, query);
+      return ok(reply, data);
+    },
+
+    async exportMembers(request: FastifyRequest, reply: FastifyReply) {
+      const org = requireOrg(request);
+      const query = exportMembersQuerySchema.parse(request.query);
+      const { csv, filename } = await service.exportMembersCsv(org.orgId, query.q);
+      return reply
+        .header("Content-Type", "text/csv; charset=utf-8")
+        .header("Content-Disposition", `attachment; filename="${filename}"`)
+        .send(csv);
     },
 
     async setMemberDisabled(request: FastifyRequest, reply: FastifyReply) {
@@ -68,13 +82,26 @@ export function createOrgController(service: OrgService) {
         targetUserId: params.userId,
         disabled: body.disabled,
       });
-      return ok(reply, { member });
+      return ok(reply, {
+        member: {
+          ...member,
+          disabledAt: member.disabledAt ? member.disabledAt.toISOString() : null,
+        },
+      });
     },
 
     async listInvites(request: FastifyRequest, reply: FastifyReply) {
       const org = requireOrg(request);
-      const invites = await service.listInvites(org.orgId);
-      return ok(reply, { invites });
+      const query = listInvitesQuerySchema.parse(request.query);
+      const data = await service.listInvites(org.orgId, query);
+      return ok(reply, {
+        invites: data.invites.map((invite) => ({
+          ...invite,
+          expiresAt: invite.expiresAt.toISOString(),
+          createdAt: invite.createdAt.toISOString(),
+        })),
+        page: data.page,
+      });
     },
 
     async createPlatformOrg(request: FastifyRequest, reply: FastifyReply) {
@@ -102,7 +129,15 @@ export function createOrgController(service: OrgService) {
         role: body.role,
         bodyOrgId: body.orgId,
       });
-      return reply.status(201).send({ success: true, data, error: null });
+      return reply.status(201).send({
+        success: true,
+        data: {
+          ...data,
+          expiresAt: data.expiresAt.toISOString(),
+          createdAt: data.createdAt.toISOString(),
+        },
+        error: null,
+      });
     },
 
     async supportGetOrg(request: FastifyRequest, reply: FastifyReply) {
@@ -113,14 +148,23 @@ export function createOrgController(service: OrgService) {
 
     async supportListMembers(request: FastifyRequest, reply: FastifyReply) {
       const support = requireSupport(request);
-      const members = await service.listMembers(support.orgId);
-      return ok(reply, { members });
+      const query = listMembersQuerySchema.parse(request.query);
+      const data = await service.listMembers(support.orgId, query);
+      return ok(reply, data);
     },
 
     async supportListInvites(request: FastifyRequest, reply: FastifyReply) {
       const support = requireSupport(request);
-      const invites = await service.listInvites(support.orgId);
-      return ok(reply, { invites });
+      const query = listInvitesQuerySchema.parse(request.query);
+      const data = await service.listInvites(support.orgId, query);
+      return ok(reply, {
+        invites: data.invites.map((invite) => ({
+          ...invite,
+          expiresAt: invite.expiresAt.toISOString(),
+          createdAt: invite.createdAt.toISOString(),
+        })),
+        page: data.page,
+      });
     },
 
     async acceptInvite(request: FastifyRequest, reply: FastifyReply) {

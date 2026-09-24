@@ -34,10 +34,11 @@ const inviteRateLimit = {
  *
  * JWT + org member (path :orgId / X-Org-Id / JWT orgId; mismatch → 403):
  *   GET  /api/v1/orgs/:orgId
- *   GET  /api/v1/orgs/:orgId/members
+ *   GET  /api/v1/orgs/:orgId/members  (?limit&offset&q)
  *
  * JWT + org member + role admin|manager:
- *   GET  /api/v1/orgs/:orgId/invites
+ *   GET  /api/v1/orgs/:orgId/invites  (?limit&offset&q&status)
+ *   GET  /api/v1/orgs/:orgId/members/export  (?q) → text/csv
  *   POST /api/v1/orgs/:orgId/invites
  *   PATCH /api/v1/orgs/:orgId/members/:userId
  *
@@ -66,6 +67,9 @@ export async function registerOrgRoutes(
   );
   app.get("/api/v1/orgs/:orgId", { preHandler: member }, (request, reply) =>
     controller.getOrg(request, reply),
+  );
+  app.get("/api/v1/orgs/:orgId/members/export", { preHandler: adminOrManager }, (request, reply) =>
+    controller.exportMembers(request, reply),
   );
   app.get("/api/v1/orgs/:orgId/members", { preHandler: member }, (request, reply) =>
     controller.listMembers(request, reply),

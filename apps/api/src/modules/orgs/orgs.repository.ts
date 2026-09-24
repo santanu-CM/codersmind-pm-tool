@@ -45,11 +45,29 @@ export type OrgUserRecord = {
   deletedAt: Date | null;
 };
 
+export type PageQuery = {
+  limit: number;
+  offset: number;
+  q: string;
+};
+
+export type InvitePageQuery = PageQuery & {
+  status?: InviteStatus;
+  /** Used to treat overdue pending invites as expired for filter/status semantics. */
+  now: Date;
+};
+
+export type PageResult<T> = {
+  rows: T[];
+  total: number;
+};
+
 export type OrgRepository = {
   findOrgById: (id: string) => Promise<OrgRecord | null>;
   findOrgBySlug: (slug: string) => Promise<OrgRecord | null>;
   listOrgsByIds: (ids: string[]) => Promise<OrgRecord[]>;
-  listMembers: (orgId: string) => Promise<OrgMemberRecord[]>;
+  listMembersPage: (orgId: string, query: PageQuery) => Promise<PageResult<OrgMemberRecord>>;
+  listMembersForExport: (orgId: string, q: string, max: number) => Promise<OrgMemberRecord[]>;
   findMember: (orgId: string, userId: string) => Promise<OrgMemberRow | null>;
   countActiveAdmins: (orgId: string) => Promise<number>;
   setMemberDisabledAt: (
@@ -60,7 +78,7 @@ export type OrgRepository = {
   findUserByEmail: (email: string) => Promise<OrgUserRecord | null>;
   findPendingInvite: (orgId: string, email: string) => Promise<InviteRecord | null>;
   findInviteByTokenHash: (tokenHash: string) => Promise<InviteRecord | null>;
-  listInvites: (orgId: string) => Promise<InviteRecord[]>;
+  listInvitesPage: (orgId: string, query: InvitePageQuery) => Promise<PageResult<InviteRecord>>;
   createOrgWithInvite: (input: {
     name: string;
     slug: string;
@@ -150,11 +168,60 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
       });
     },
 
-    async listMembers(orgId) {
+    async listMembersPage(orgId, query) {
+      const q = query.q.trim();
+      const where = {
+        orgId,
+        ...(q
+          ? {
+              OR: [
+                { user: { name: { contains: q, mode: "insensitive" as const } } },
+                { user: { email: { contains: q, mode: "insensitive" as const } } },
+              ],
+            }
+          : {}),
+      };
+      const [total, rows] = await Promise.all([
+        prisma.orgMember.count({ where }),
+        prisma.orgMember.findMany({
+          where,
+          include: { user: { select: { email: true, name: true } } },
+          orderBy: { createdAt: "asc" },
+          skip: query.offset,
+          take: query.limit,
+        }),
+      ]);
+      return {
+        total,
+        rows: rows.map((row) => ({
+          orgId: row.orgId,
+          userId: row.userId,
+          role: row.role,
+          email: row.user.email,
+          name: row.user.name,
+          disabledAt: row.disabledAt,
+        })),
+      };
+    },
+
+    async listMembersForExport(orgId, q, max) {
+      const needle = q.trim();
+      const where = {
+        orgId,
+        ...(needle
+          ? {
+              OR: [
+                { user: { name: { contains: needle, mode: "insensitive" as const } } },
+                { user: { email: { contains: needle, mode: "insensitive" as const } } },
+              ],
+            }
+          : {}),
+      };
       const rows = await prisma.orgMember.findMany({
-        where: { orgId },
+        where,
         include: { user: { select: { email: true, name: true } } },
         orderBy: { createdAt: "asc" },
+        take: max + 1,
       });
       return rows.map((row) => ({
         orgId: row.orgId,
@@ -210,13 +277,35 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
       return row ? toInviteRecord(row) : null;
     },
 
-    async listInvites(orgId) {
-      const rows = await prisma.invite.findMany({
-        where: { orgId },
-        include: inviteInvitedByInclude,
-        orderBy: { createdAt: "desc" },
-      });
-      return rows.map(toInviteRecord);
+    async listInvitesPage(orgId, query) {
+      const q = query.q.trim();
+      const emailFilter = q ? { email: { contains: q, mode: "insensitive" as const } } : {};
+      let statusWhere: Record<string, unknown> = {};
+      if (query.status === "pending") {
+        statusWhere = { status: "pending", expiresAt: { gt: query.now } };
+      } else if (query.status === "expired") {
+        statusWhere = {
+          OR: [{ status: "expired" }, { status: "pending", expiresAt: { lte: query.now } }],
+        };
+      } else if (query.status) {
+        statusWhere = { status: query.status };
+      }
+      const where = {
+        orgId,
+        ...emailFilter,
+        ...statusWhere,
+      };
+      const [total, rows] = await Promise.all([
+        prisma.invite.count({ where }),
+        prisma.invite.findMany({
+          where,
+          include: inviteInvitedByInclude,
+          orderBy: { createdAt: "desc" },
+          skip: query.offset,
+          take: query.limit,
+        }),
+      ]);
+      return { total, rows: rows.map(toInviteRecord) };
     },
 
     async createOrgWithInvite(input) {

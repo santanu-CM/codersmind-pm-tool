@@ -2,6 +2,18 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-09-24 — Org members/invites pagination (first real list paging):
+  offset/limit + `page: { limit, offset, total }` (default limit 50, max 100);
+  server-side `q` (members: name|email; invites: email-only v1); invites
+  `status` filter server-side; `GET .../members/export?q=` returns full
+  filtered CSV (safety cap 10k, never page-scoped). Prev/Next UI only.
+  **Standing growth-risk (do not lose):** Tasks/Board/Table is the **next
+  serious** pagination candidate (explicit full-set skip in older DECISIONS —
+  long-running projects will hurt first). Also revisit: notifications
+  (limit≠pages), project time entries, busy-task comments, then project
+  members / attachments / history. Global search already planned with
+  per-type caps. Assignee pickers currently call members with `limit=100`
+  (API max) — revisit when orgs routinely exceed that.
 - 2026-09-24 — Section 3e slice 1 (team_members_csv import API only):
   endpoints `POST .../imports/upload-url`, `.../parse`, `.../preview`,
   `.../confirm`, `GET .../imports/:batchId` (admin|manager). Presigned R2/MinIO

@@ -82,6 +82,7 @@
     "ORG_MEMBER_SELF_DISABLE": "You cannot deactivate your own account.",
     "ORG_MEMBER_LAST_ADMIN": "You cannot deactivate the last active admin.",
     "ORG_MEMBER_ROLE_NOT_ALLOWED": "You cannot deactivate a member with that role.",
+    "ORG_EXPORT_TOO_LARGE": "Too many rows to export. Narrow the search and try again.",
     "IMPORT_NOT_FOUND": "That import batch could not be found.",
     "IMPORT_INVALID_PHASE": "This import step is not valid for the current batch state.",
     "IMPORT_FILE_MISSING": "The uploaded import file was not found. Upload again.",

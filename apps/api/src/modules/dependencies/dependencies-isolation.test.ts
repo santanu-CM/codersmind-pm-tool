@@ -71,8 +71,13 @@ class Store implements AuthRepository, OrgRepository, DependenciesRepository {
   async listOrgsByIds(ids: string[]) {
     return this.orgs.filter((org) => ids.includes(org.id));
   }
-  async listMembers(orgId: string) {
-    return this.members.filter((row) => row.orgId === orgId);
+  async listMembersPage(orgId: string, query: { limit: number; offset: number; q: string }) {
+    const all = this.members.filter((row: { orgId: string }) => row.orgId === orgId);
+    void query.q;
+    return { rows: all.slice(query.offset, query.offset + query.limit), total: all.length };
+  }
+  async listMembersForExport(orgId: string, _q: string, max: number) {
+    return this.members.filter((row: { orgId: string }) => row.orgId === orgId).slice(0, max);
   }
   async findMember(orgId: string, userId: string) {
     const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
@@ -84,8 +89,8 @@ class Store implements AuthRepository, OrgRepository, DependenciesRepository {
   async findInviteByTokenHash() {
     return null;
   }
-  async listInvites() {
-    return [];
+  async listInvitesPage() {
+    return { rows: [] as never[], total: 0 };
   }
   async createOrgWithInvite(): Promise<never> {
     throw new Error("unused");

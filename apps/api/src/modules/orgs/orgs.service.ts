@@ -1,10 +1,11 @@
 import bcrypt from "bcrypt";
-import type { OrgRole } from "@prisma/client";
+import type { InviteStatus, OrgRole } from "@prisma/client";
 import { parseDurationToMs, type AppConfig } from "../../config.js";
 import { AppError, ErrorCode } from "../../errors.js";
 import { hashToken, type Clock, type TokenGenerator } from "../../lib/crypto.js";
 import type { OrgEventPublisher } from "./orgs.events.js";
-import type { InviteRecord, OrgRecord, OrgRepository } from "./orgs.repository.js";
+import type { InviteRecord, OrgMemberRecord, OrgRecord, OrgRepository } from "./orgs.repository.js";
+import { MAX_MEMBER_EXPORT_ROWS } from "./orgs.schemas.js";
 
 const MANAGER_INVITE_ROLES: readonly OrgRole[] = ["manager", "member", "client"];
 
@@ -18,6 +19,21 @@ export type InvitePublic = {
   createdAt: Date;
   invitedByUserId: string;
   invitedByName: string;
+};
+
+export type PageMeta = {
+  limit: number;
+  offset: number;
+  total: number;
+};
+
+export type MemberPublic = {
+  orgId: string;
+  userId: string;
+  role: OrgRole;
+  email: string;
+  name: string;
+  disabledAt: string | null;
 };
 
 export class OrgService {
@@ -50,9 +66,34 @@ export class OrgService {
     return { id: org.id, name: org.name, slug: org.slug, ...(role ? { role } : {}) };
   }
 
-  async listMembers(orgId: string) {
+  async listMembers(
+    orgId: string,
+    query: { limit: number; offset: number; q: string },
+  ): Promise<{ members: MemberPublic[]; page: PageMeta }> {
     await this.requireActiveOrg(orgId);
-    return this.repo.listMembers(orgId);
+    const result = await this.repo.listMembersPage(orgId, query);
+    return {
+      members: result.rows.map(toMemberPublic),
+      page: { limit: query.limit, offset: query.offset, total: result.total },
+    };
+  }
+
+  async exportMembersCsv(
+    orgId: string,
+    q: string,
+  ): Promise<{ csv: string; filename: string; rowCount: number }> {
+    await this.requireActiveOrg(orgId);
+    const rows = await this.repo.listMembersForExport(orgId, q, MAX_MEMBER_EXPORT_ROWS);
+    if (rows.length > MAX_MEMBER_EXPORT_ROWS) {
+      throw new AppError(
+        ErrorCode.ORG_EXPORT_TOO_LARGE,
+        `Export exceeds ${MAX_MEMBER_EXPORT_ROWS} rows; narrow the search`,
+        400,
+      );
+    }
+    const csv = buildMembersCsv(rows);
+    const stamp = this.clock.now().toISOString().slice(0, 10);
+    return { csv, filename: `members-${stamp}.csv`, rowCount: rows.length };
   }
 
   async setMemberDisabled(input: {
@@ -129,11 +170,17 @@ export class OrgService {
     };
   }
 
-  async listInvites(orgId: string): Promise<InvitePublic[]> {
+  async listInvites(
+    orgId: string,
+    query: { limit: number; offset: number; q: string; status?: InviteStatus },
+  ): Promise<{ invites: InvitePublic[]; page: PageMeta }> {
     await this.requireActiveOrg(orgId);
     const now = this.clock.now();
-    const rows = await this.repo.listInvites(orgId);
-    return rows.map((row) => toInvitePublic(row, now));
+    const result = await this.repo.listInvitesPage(orgId, { ...query, now });
+    return {
+      invites: result.rows.map((row) => toInvitePublic(row, now)),
+      page: { limit: query.limit, offset: query.offset, total: result.total },
+    };
   }
 
   async createOrgWithFirstAdmin(input: {
@@ -334,4 +381,42 @@ function toInvitePublic(invite: InviteRecord, now: Date): InvitePublic {
     invitedByUserId: invite.invitedByUserId,
     invitedByName: invite.invitedByName,
   };
+}
+
+function toMemberPublic(row: OrgMemberRecord): MemberPublic {
+  return {
+    orgId: row.orgId,
+    userId: row.userId,
+    role: row.role,
+    email: row.email,
+    name: row.name,
+    disabledAt: row.disabledAt ? row.disabledAt.toISOString() : null,
+  };
+}
+
+/** CSV cell escaping + formula-injection guard (matches Team page export). */
+function csvCell(value: string): string {
+  let text = value.replace(/\r\n|\n|\r/g, " ");
+  if (/^[=+\-@]/.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+function buildMembersCsv(rows: OrgMemberRecord[]): string {
+  const header = ["Name", "Email", "Role", "Status"].map(csvCell).join(",");
+  const body = rows.map((row) =>
+    [
+      row.name,
+      row.email,
+      row.role,
+      row.disabledAt ? "Deactivated" : "Active",
+    ]
+      .map(csvCell)
+      .join(","),
+  );
+  return `\uFEFF${[header, ...body].join("\n")}`;
 }

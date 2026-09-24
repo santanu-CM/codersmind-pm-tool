@@ -44,8 +44,13 @@ class Store implements AuthRepository, OrgRepository {
   async listOrgsByIds() {
     return [];
   }
-  async listMembers() {
-    return [];
+  async listMembersPage(orgId: string, query: { limit: number; offset: number; q: string }) {
+    const all = this.members.filter((row: { orgId: string }) => row.orgId === orgId);
+    void query.q;
+    return { rows: all.slice(query.offset, query.offset + query.limit), total: all.length };
+  }
+  async listMembersForExport(orgId: string, _q: string, max: number) {
+    return this.members.filter((row: { orgId: string }) => row.orgId === orgId).slice(0, max);
   }
   async findMember() {
     return null;
@@ -56,8 +61,8 @@ class Store implements AuthRepository, OrgRepository {
   async findInviteByTokenHash() {
     return null;
   }
-  async listInvites() {
-    return [];
+  async listInvitesPage() {
+    return { rows: [] as never[], total: 0 };
   }
   async createOrgWithInvite(): Promise<never> {
     throw new Error("unused");
