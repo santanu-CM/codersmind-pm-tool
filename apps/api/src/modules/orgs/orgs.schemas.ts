@@ -33,6 +33,13 @@ export const acceptInviteBodySchema = z
   })
   .strict();
 
+export const setMemberDisabledBodySchema = z
+  .object({
+    disabled: z.boolean(),
+  })
+  .strict();
+
 export type CreatePlatformOrgBody = z.infer<typeof createPlatformOrgBodySchema>;
 export type CreateOrgInviteBody = z.infer<typeof createOrgInviteBodySchema>;
 export type AcceptInviteBody = z.infer<typeof acceptInviteBodySchema>;
+export type SetMemberDisabledBody = z.infer<typeof setMemberDisabledBodySchema>;

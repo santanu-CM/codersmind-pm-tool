@@ -215,8 +215,8 @@ export function createPrismaProjectsRepository(prisma: PrismaClient): ProjectsRe
     },
 
     async findOrgMember(orgId, userId) {
-      return prisma.orgMember.findUnique({
-        where: { orgId_userId: { orgId, userId } },
+      return prisma.orgMember.findFirst({
+        where: { orgId, userId, disabledAt: null },
         select: { orgId: true, userId: true, role: true },
       });
     },

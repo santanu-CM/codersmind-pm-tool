@@ -14,6 +14,14 @@ export type OrgMemberRecord = {
   role: OrgRole;
   email: string;
   name: string;
+  disabledAt: Date | null;
+};
+
+export type OrgMemberRow = {
+  orgId: string;
+  userId: string;
+  role: OrgRole;
+  disabledAt: Date | null;
 };
 
 export type InviteRecord = {
@@ -25,6 +33,8 @@ export type InviteRecord = {
   expiresAt: Date;
   status: InviteStatus;
   invitedByUserId: string;
+  invitedByName: string;
+  createdAt: Date;
 };
 
 export type OrgUserRecord = {
@@ -40,7 +50,13 @@ export type OrgRepository = {
   findOrgBySlug: (slug: string) => Promise<OrgRecord | null>;
   listOrgsByIds: (ids: string[]) => Promise<OrgRecord[]>;
   listMembers: (orgId: string) => Promise<OrgMemberRecord[]>;
-  findMember: (orgId: string, userId: string) => Promise<{ orgId: string; userId: string; role: OrgRole } | null>;
+  findMember: (orgId: string, userId: string) => Promise<OrgMemberRow | null>;
+  countActiveAdmins: (orgId: string) => Promise<number>;
+  setMemberDisabledAt: (
+    orgId: string,
+    userId: string,
+    disabledAt: Date | null,
+  ) => Promise<OrgMemberRow>;
   findUserByEmail: (email: string) => Promise<OrgUserRecord | null>;
   findPendingInvite: (orgId: string, email: string) => Promise<InviteRecord | null>;
   findInviteByTokenHash: (tokenHash: string) => Promise<InviteRecord | null>;
@@ -74,6 +90,38 @@ export type OrgRepository = {
     acceptedAt: Date;
   }) => Promise<{ userId: string }>;
 };
+
+const inviteInvitedByInclude = {
+  invitedBy: { select: { name: true } },
+} as const;
+
+type InviteRow = {
+  id: string;
+  orgId: string;
+  email: string;
+  role: OrgRole;
+  tokenHash: string;
+  expiresAt: Date;
+  status: InviteStatus;
+  invitedByUserId: string;
+  createdAt: Date;
+  invitedBy: { name: string };
+};
+
+function toInviteRecord(row: InviteRow): InviteRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    email: row.email,
+    role: row.role,
+    tokenHash: row.tokenHash,
+    expiresAt: row.expiresAt,
+    status: row.status,
+    invitedByUserId: row.invitedByUserId,
+    invitedByName: row.invitedBy.name,
+    createdAt: row.createdAt,
+  };
+}
 
 export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
   return {
@@ -114,13 +162,28 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
         role: row.role,
         email: row.user.email,
         name: row.user.name,
+        disabledAt: row.disabledAt,
       }));
     },
 
     async findMember(orgId, userId) {
       return prisma.orgMember.findUnique({
         where: { orgId_userId: { orgId, userId } },
-        select: { orgId: true, userId: true, role: true },
+        select: { orgId: true, userId: true, role: true, disabledAt: true },
+      });
+    },
+
+    async countActiveAdmins(orgId) {
+      return prisma.orgMember.count({
+        where: { orgId, role: "admin", disabledAt: null },
+      });
+    },
+
+    async setMemberDisabledAt(orgId, userId, disabledAt) {
+      return prisma.orgMember.update({
+        where: { orgId_userId: { orgId, userId } },
+        data: { disabledAt },
+        select: { orgId: true, userId: true, role: true, disabledAt: true },
       });
     },
 
@@ -132,20 +195,28 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
     },
 
     async findPendingInvite(orgId, email) {
-      return prisma.invite.findFirst({
+      const row = await prisma.invite.findFirst({
         where: { orgId, email, status: "pending" },
+        include: inviteInvitedByInclude,
       });
+      return row ? toInviteRecord(row) : null;
     },
 
     async findInviteByTokenHash(tokenHash) {
-      return prisma.invite.findFirst({ where: { tokenHash } });
+      const row = await prisma.invite.findFirst({
+        where: { tokenHash },
+        include: inviteInvitedByInclude,
+      });
+      return row ? toInviteRecord(row) : null;
     },
 
     async listInvites(orgId) {
-      return prisma.invite.findMany({
+      const rows = await prisma.invite.findMany({
         where: { orgId },
+        include: inviteInvitedByInclude,
         orderBy: { createdAt: "desc" },
       });
+      return rows.map(toInviteRecord);
     },
 
     async createOrgWithInvite(input) {
@@ -164,13 +235,14 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
             invitedByUserId: input.invitedByUserId,
             status: "pending",
           },
+          include: inviteInvitedByInclude,
         });
-        return { org, invite };
+        return { org, invite: toInviteRecord(invite) };
       });
     },
 
     async createInvite(input) {
-      return prisma.invite.create({
+      const invite = await prisma.invite.create({
         data: {
           orgId: input.orgId,
           email: input.email,
@@ -180,7 +252,9 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
           invitedByUserId: input.invitedByUserId,
           status: "pending",
         },
+        include: inviteInvitedByInclude,
       });
+      return toInviteRecord(invite);
     },
 
     async acceptInvite(input) {

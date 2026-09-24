@@ -2,6 +2,16 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-09-24 — Team page secondary tabs: **Members** (default) | **Invites** |
+  **Invite** (not “Create Team”). Members: name/email search + admin|manager
+  CSV export of the current (org-scoped, search-filtered) list. Avatar-first
+  member rows via shared `UserAvatar`.
+- 2026-09-24 — Org member deactivate/reactivate: `org_members.disabled_at`
+  (org-scoped). Auth loads only active memberships; stale JWT org claims are
+  ignored when that membership is inactive so multi-org users keep other
+  orgs. `PATCH /orgs/:orgId/members/:userId` `{ disabled }` for admin|manager;
+  last-active-admin / self / manager-cannot-disable-admin guards; audit
+  `org_member.disabled` / `org_member.reactivated`. Team page Actions column.
 - 2026-09-23 — Completion column (`isDoneColumn`) singularity: only one stage per project may be the completion column. Create/PATCH with `isDoneColumn: true` runs in a transaction that clears the flag on every other stage in that project, then sets the target. Postgres partial unique index `stages_one_done_column_per_project` (`UNIQUE (project_id) WHERE is_done_column`) is the hard race guard. Seeded "Done" correctly loses the flag when another column is marked. Admin/manager UI: checkbox **Completion column** on create and edit (copy: tasks here count as done / not overdue; only one per project). Badge **Done** on the column header when set. Overdue-exclusion depends on this flag staying singular.
 - 2026-09-23 — Board column body scroll: prior `max-h-[calc(100vh-14rem)]` was taller than the real board chrome (top bar + project tabs + task view switcher), so tall columns grew the page and scrolled in `ProjectLayout`/`main` instead of inside the column. Fix: height chain `h-full min-h-0 overflow-hidden` from ProjectLayout → TasksLayout → BoardPage → board row; column section `h-full min-h-0`; task list `flex-1 min-h-0 overflow-y-auto` (no viewport calc).
 - 2026-09-23 — Stage delete + soft-deleted tasks: emptiness is project-wide live-task count (`deletedAt IS NULL`) across all Task Lists. Soft-deleted rows still hold `stage_id` / `task_list_id` FKs — delete previously threw Prisma FK → `INTERNAL_ERROR` / generic UI. Fix: reassign soft-deleted tasks to another stage/task-list in the same transaction, then delete. `STAGE_NOT_EMPTY` remains for live tasks (copy clarifies cross–task-list occupancy).

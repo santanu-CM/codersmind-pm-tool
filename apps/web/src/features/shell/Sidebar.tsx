@@ -1,4 +1,4 @@
-import { ChartColumn, FolderKanban, House, Layers } from "lucide-react";
+import { ChartColumn, FolderKanban, House, Layers, Users } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
@@ -34,6 +34,10 @@ export function Sidebar() {
       <NavLink to="/projects" className={navClass}>
         <FolderKanban {...iconProps} />
         {t("navProjects")}
+      </NavLink>
+      <NavLink to="/team" className={navClass}>
+        <Users {...iconProps} />
+        {t("navTeam")}
       </NavLink>
 
       <div>

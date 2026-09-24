@@ -15,6 +15,9 @@ export type InvitePublic = {
   role: OrgRole;
   status: string;
   expiresAt: Date;
+  createdAt: Date;
+  invitedByUserId: string;
+  invitedByName: string;
 };
 
 export class OrgService {
@@ -52,10 +55,85 @@ export class OrgService {
     return this.repo.listMembers(orgId);
   }
 
+  async setMemberDisabled(input: {
+    actorUserId: string;
+    actorRole: OrgRole;
+    orgId: string;
+    targetUserId: string;
+    disabled: boolean;
+  }) {
+    await this.requireActiveOrg(input.orgId);
+
+    const target = await this.repo.findMember(input.orgId, input.targetUserId);
+    if (!target) {
+      throw new AppError(ErrorCode.ORG_MEMBER_NOT_FOUND, "Organization member not found", 404);
+    }
+
+    if (input.actorRole === "manager" && target.role === "admin") {
+      throw new AppError(
+        ErrorCode.ORG_MEMBER_ROLE_NOT_ALLOWED,
+        "Managers cannot deactivate admins",
+        403,
+      );
+    }
+
+    const currentlyDisabled = target.disabledAt !== null;
+    if (input.disabled === currentlyDisabled) {
+      return {
+        orgId: target.orgId,
+        userId: target.userId,
+        role: target.role,
+        disabledAt: target.disabledAt,
+      };
+    }
+
+    if (input.disabled && target.role === "admin") {
+      const activeAdmins = await this.repo.countActiveAdmins(input.orgId);
+      if (activeAdmins <= 1) {
+        throw new AppError(
+          ErrorCode.ORG_MEMBER_LAST_ADMIN,
+          "Cannot deactivate the last active admin",
+          400,
+        );
+      }
+    }
+
+    if (input.targetUserId === input.actorUserId) {
+      throw new AppError(
+        ErrorCode.ORG_MEMBER_SELF_DISABLE,
+        "You cannot deactivate your own membership",
+        400,
+      );
+    }
+
+    const now = this.clock.now();
+    const updated = await this.repo.setMemberDisabledAt(
+      input.orgId,
+      input.targetUserId,
+      input.disabled ? now : null,
+    );
+
+    await this.repo.writeAuditLog({
+      orgId: input.orgId,
+      actorUserId: input.actorUserId,
+      action: input.disabled ? "org_member.disabled" : "org_member.reactivated",
+      resourceType: "org_member",
+      resourceId: input.targetUserId,
+    });
+
+    return {
+      orgId: updated.orgId,
+      userId: updated.userId,
+      role: updated.role,
+      disabledAt: updated.disabledAt,
+    };
+  }
+
   async listInvites(orgId: string): Promise<InvitePublic[]> {
     await this.requireActiveOrg(orgId);
+    const now = this.clock.now();
     const rows = await this.repo.listInvites(orgId);
-    return rows.map(toInvitePublic);
+    return rows.map((row) => toInvitePublic(row, now));
   }
 
   async createOrgWithFirstAdmin(input: {
@@ -96,7 +174,7 @@ export class OrgService {
       occurredAt: now,
     });
 
-    return { organization: created.org, invite: toInvitePublic(created.invite) };
+    return { organization: created.org, invite: toInvitePublic(created.invite, now) };
   }
 
   async inviteUser(input: {
@@ -149,7 +227,7 @@ export class OrgService {
       occurredAt: now,
     });
 
-    return toInvitePublic(invite);
+    return toInvitePublic(invite, now);
   }
 
   async acceptInvite(input: {
@@ -237,13 +315,23 @@ export class OrgService {
   }
 }
 
-function toInvitePublic(invite: InviteRecord): InvitePublic {
+function effectiveInviteStatus(invite: InviteRecord, now: Date): string {
+  if (invite.status === "pending" && invite.expiresAt.getTime() <= now.getTime()) {
+    return "expired";
+  }
+  return invite.status;
+}
+
+function toInvitePublic(invite: InviteRecord, now: Date): InvitePublic {
   return {
     id: invite.id,
     orgId: invite.orgId,
     email: invite.email,
     role: invite.role,
-    status: invite.status,
+    status: effectiveInviteStatus(invite, now),
     expiresAt: invite.expiresAt,
+    createdAt: invite.createdAt,
+    invitedByUserId: invite.invitedByUserId,
+    invitedByName: invite.invitedByName,
   };
 }

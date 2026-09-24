@@ -287,8 +287,8 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
     },
 
     async findOrgMember(orgId, userId) {
-      const row = await prisma.orgMember.findUnique({
-        where: { orgId_userId: { orgId, userId } },
+      const row = await prisma.orgMember.findFirst({
+        where: { orgId, userId, disabledAt: null },
         select: { userId: true, role: true },
       });
       return row;

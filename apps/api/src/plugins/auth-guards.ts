@@ -106,7 +106,13 @@ export function createAuthGuards(input: {
 
     const fromParam = paramOrgId(request);
     const fromHeader = headerOrgId(request);
-    const orgId = fromParam ?? fromHeader ?? auth.jwtOrgId;
+    // Ignore a stale JWT org claim when that membership is no longer active
+    // (e.g. deactivated in that org) so multi-tenant users can still use others.
+    const jwtOrgStillValid =
+      auth.jwtOrgId !== null &&
+      auth.memberships.some((row) => row.orgId === auth.jwtOrgId);
+    const effectiveJwtOrgId = jwtOrgStillValid ? auth.jwtOrgId : null;
+    const orgId = fromParam ?? fromHeader ?? effectiveJwtOrgId;
     if (!orgId) {
       throw new AppError(ErrorCode.ORG_CONTEXT_REQUIRED, "Organization context is required", 400);
     }
@@ -114,10 +120,10 @@ export function createAuthGuards(input: {
     if (fromParam && fromHeader && fromParam !== fromHeader) {
       throw new AppError(ErrorCode.ORG_ID_MISMATCH, "Organization id does not match", 403);
     }
-    if (fromParam && auth.jwtOrgId && fromParam !== auth.jwtOrgId) {
+    if (fromParam && effectiveJwtOrgId && fromParam !== effectiveJwtOrgId) {
       throw new AppError(ErrorCode.ORG_ID_MISMATCH, "Organization id does not match", 403);
     }
-    if (fromHeader && auth.jwtOrgId && fromHeader !== auth.jwtOrgId) {
+    if (fromHeader && effectiveJwtOrgId && fromHeader !== effectiveJwtOrgId) {
       throw new AppError(ErrorCode.ORG_ID_MISMATCH, "Organization id does not match", 403);
     }
 

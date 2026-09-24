@@ -5,6 +5,7 @@ import {
   acceptInviteBodySchema,
   createOrgInviteBodySchema,
   createPlatformOrgBodySchema,
+  setMemberDisabledBodySchema,
 } from "./orgs.schemas.js";
 
 function ok(reply: FastifyReply, data: unknown) {
@@ -50,6 +51,24 @@ export function createOrgController(service: OrgService) {
       const org = requireOrg(request);
       const members = await service.listMembers(org.orgId);
       return ok(reply, { members });
+    },
+
+    async setMemberDisabled(request: FastifyRequest, reply: FastifyReply) {
+      const auth = requireAuth(request);
+      const org = requireOrg(request);
+      const params = request.params as { userId?: string };
+      if (typeof params.userId !== "string" || params.userId === "") {
+        throw new AppError(ErrorCode.VALIDATION_ERROR, "userId is required", 400);
+      }
+      const body = setMemberDisabledBodySchema.parse(request.body);
+      const member = await service.setMemberDisabled({
+        actorUserId: auth.userId,
+        actorRole: org.role,
+        orgId: org.orgId,
+        targetUserId: params.userId,
+        disabled: body.disabled,
+      });
+      return ok(reply, { member });
     },
 
     async listInvites(request: FastifyRequest, reply: FastifyReply) {

@@ -69,6 +69,7 @@ export type OrgMember = {
   role: string;
   email: string;
   name: string;
+  disabledAt?: string | null;
 };
 
 export function getBoard(

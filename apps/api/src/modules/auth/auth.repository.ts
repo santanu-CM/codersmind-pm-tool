@@ -85,9 +85,13 @@ function toAuthUser(user: {
   };
 }
 
+/** Active memberships only — disabled org_members are excluded from auth. */
 const userInclude = {
   platformSuperAdmin: true,
-  orgMembers: { select: { orgId: true, role: true } },
+  orgMembers: {
+    where: { disabledAt: null },
+    select: { orgId: true, role: true },
+  },
 } as const;
 
 export function createPrismaAuthRepository(prisma: PrismaClient): AuthRepository {

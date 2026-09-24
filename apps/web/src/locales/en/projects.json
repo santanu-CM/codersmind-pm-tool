@@ -1,0 +1,24 @@
+{
+  "overviewTitle": "Overview",
+  "overviewBody": "People who can access this project.",
+  "membersTitle": "Project members",
+  "membersEmpty": "No members on this project yet.",
+  "columns": {
+    "name": "Name",
+    "email": "Email",
+    "role": "Role",
+    "actions": "Actions"
+  },
+  "roles": {
+    "admin": "Admin",
+    "manager": "Manager",
+    "member": "Member",
+    "client": "Client"
+  },
+  "addMemberLabel": "Add org member",
+  "addMemberPlaceholder": "Select a person…",
+  "addMemberSubmit": "Add",
+  "addMemberNone": "Everyone in the organization is already on this project.",
+  "removeMember": "Remove",
+  "removeConfirm": "Remove {{name}} from this project?"
+}

@@ -7,6 +7,9 @@
 - [x] Schema designed & migrated (UTC timestamptz confirmed on all tables)
 - [ ] Field encryption/hashing inventory approved
 - [x] Org onboarding flow + invite system built (Section 3d)
+  — API + accept UI were done earlier; invite **send** UI + org Team
+  page (`/team`) and project members on Overview landed 2026-09-23
+  ([DECISIONS.md](DECISIONS.md))
 - [x] Tenant isolation test suite passing (Section 3d)
 - [ ] CSV import pipeline built (Section 3e)
 - [ ] Global search (Postgres full-text + pg_trgm) built (Section 3f)
@@ -67,7 +70,8 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- (none — completion-column singularity + board column scroll verified; awaiting commit)
+- (none) — Team polish + member deactivate implemented 2026-09-24;
+  awaiting commit.
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -75,6 +79,5 @@
 - Go-owned `job_runs` / `due_date_reminder_sends` live in job-service migrations, not Prisma. `notification_deliveries` is still not created.
 
 ### Next up
-- Commit Task List containers + JWT refresh + column rename + Board/Table polish + completion-column/scroll fixes after your go-ahead.
-- Follow-ups (queued): project Time thin-wire; Overview/Discussion/Calendar; project Files; Section 5 reports; Everything All Tasks/Time/Activities; Gantt list filter.
+- Follow-ups (queued): project Time thin-wire; Discussion/Calendar; project Files; Section 5 reports; Everything All Tasks/Time/Activities; Gantt list filter.
 - Proofing/annotation or remaining polish.

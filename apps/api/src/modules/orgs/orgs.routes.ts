@@ -39,6 +39,7 @@ const inviteRateLimit = {
  * JWT + org member + role admin|manager:
  *   GET  /api/v1/orgs/:orgId/invites
  *   POST /api/v1/orgs/:orgId/invites
+ *   PATCH /api/v1/orgs/:orgId/members/:userId
  *
  * Body orgId is never used to choose the tenant. Invite accept binds
  * OrgMember.orgId from the hashed invite row only.
@@ -74,6 +75,9 @@ export async function registerOrgRoutes(
   );
   app.post("/api/v1/orgs/:orgId/invites", { preHandler: adminOrManager, ...inviteRateLimit }, (request, reply) =>
     controller.createOrgInvite(request, reply),
+  );
+  app.patch("/api/v1/orgs/:orgId/members/:userId", { preHandler: adminOrManager }, (request, reply) =>
+    controller.setMemberDisabled(request, reply),
   );
 
   app.post(

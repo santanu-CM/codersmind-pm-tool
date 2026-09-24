@@ -47,13 +47,23 @@ class IsolationStore implements AuthRepository, OrgRepository {
   private userSeq = 200;
 
   async findUserByEmail(email: string): Promise<AuthUserRecord | null> {
-    return (
-      this.users.find((user) => user.email.toLowerCase() === email.toLowerCase()) ?? null
-    );
+    const user =
+      this.users.find((row) => row.email.toLowerCase() === email.toLowerCase()) ?? null;
+    return user ? this.withActiveOrgs(user) : null;
   }
 
   async findUserById(id: string): Promise<AuthUserRecord | null> {
-    return this.users.find((user) => user.id === id) ?? null;
+    const user = this.users.find((row) => row.id === id) ?? null;
+    return user ? this.withActiveOrgs(user) : null;
+  }
+
+  private withActiveOrgs(user: AuthUserRecord): AuthUserRecord {
+    return {
+      ...user,
+      orgs: this.members
+        .filter((member) => member.userId === user.id && member.disabledAt === null)
+        .map((member) => ({ orgId: member.orgId, role: member.role })),
+    };
   }
 
   async createRefreshToken(): Promise<void> {}
@@ -86,7 +96,24 @@ class IsolationStore implements AuthRepository, OrgRepository {
 
   async findMember(orgId: string, userId: string) {
     const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
-    return row ? { orgId: row.orgId, userId: row.userId, role: row.role } : null;
+    return row
+      ? { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt }
+      : null;
+  }
+
+  async countActiveAdmins(orgId: string) {
+    return this.members.filter(
+      (member) => member.orgId === orgId && member.role === "admin" && member.disabledAt === null,
+    ).length;
+  }
+
+  async setMemberDisabledAt(orgId: string, userId: string, disabledAt: Date | null) {
+    const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
+    if (!row) {
+      throw new Error("member not found");
+    }
+    row.disabledAt = disabledAt;
+    return { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt };
   }
 
   async findPendingInvite(orgId: string, email: string) {
@@ -150,6 +177,8 @@ class IsolationStore implements AuthRepository, OrgRepository {
       expiresAt: input.expiresAt,
       status: "pending",
       invitedByUserId: input.invitedByUserId,
+      invitedByName: this.users.find((user) => user.id === input.invitedByUserId)?.name ?? "Unknown",
+      createdAt: NOW,
     };
     this.invites.push(invite);
     return invite;
@@ -196,6 +225,7 @@ class IsolationStore implements AuthRepository, OrgRepository {
       role: input.role,
       email: input.email,
       name: existingUser?.name ?? input.name,
+      disabledAt: null,
     });
 
     const invite = this.invites.find((row) => row.id === input.inviteId);
@@ -284,8 +314,22 @@ async function createHarness() {
   });
   store.users.push(adminA, adminB, superAdmin);
   store.members.push(
-    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name },
-    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name },
+    {
+      orgId: ORG_A,
+      userId: ADMIN_A,
+      role: "admin",
+      email: adminA.email,
+      name: adminA.name,
+      disabledAt: null,
+    },
+    {
+      orgId: ORG_B,
+      userId: ADMIN_B,
+      role: "admin",
+      email: adminB.email,
+      name: adminB.name,
+      disabledAt: null,
+    },
   );
   store.invites.push({
     id: "00000000-0000-4000-8000-000000000041",
@@ -296,6 +340,8 @@ async function createHarness() {
     expiresAt: new Date("2026-09-13T12:00:00.000Z"),
     status: "pending",
     invitedByUserId: ADMIN_A,
+    invitedByName: adminA.name,
+    createdAt: NOW,
   });
 
   const jwt = createJwtSigner("isolation-secret", "15m");
@@ -338,6 +384,7 @@ async function createHarness() {
   return {
     app,
     store,
+    jwt,
     adminA,
     adminB,
     superAdmin,
@@ -398,6 +445,61 @@ describe("tenant isolation (Section 3d)", () => {
     });
     expect(res.statusCode).toBe(403);
     expect(harness.store.invites.filter((row) => row.orgId === ORG_B)).toHaveLength(0);
+  });
+
+  it("rejects Org A admin listing Org B invites", async () => {
+    harness = await createHarness();
+    const res = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_B}/invites`,
+      headers: { authorization: `Bearer ${harness.tokenA}` },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("lists org invites with status, invitedBy, and createdAt for admin", async () => {
+    harness = await createHarness();
+    const res = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/invites`,
+      headers: { authorization: `Bearer ${harness.tokenA}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      success: boolean;
+      data: {
+        invites: Array<{
+          email: string;
+          status: string;
+          invitedByName: string;
+          invitedByUserId: string;
+          createdAt: string;
+        }>;
+      };
+    };
+    expect(body.success).toBe(true);
+    expect(body.data.invites).toHaveLength(1);
+    expect(body.data.invites[0]).toMatchObject({
+      email: "new-member@acme.example",
+      status: "pending",
+      invitedByUserId: ADMIN_A,
+      invitedByName: "Acme Admin",
+    });
+    expect(body.data.invites[0].createdAt).toBeTruthy();
+  });
+
+  it("surfaces past-expiry pending invites as expired without mutating the row", async () => {
+    harness = await createHarness();
+    harness.store.invites[0].expiresAt = new Date("2026-09-01T00:00:00.000Z");
+    const res = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/invites`,
+      headers: { authorization: `Bearer ${harness.tokenA}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { data: { invites: Array<{ status: string }> } };
+    expect(body.data.invites[0].status).toBe("expired");
+    expect(harness.store.invites[0].status).toBe("pending");
   });
 
   it("rejects a regular org admin creating an organization", async () => {
@@ -462,6 +564,316 @@ describe("tenant isolation (Section 3d)", () => {
       (row) => row.email === "new-member@acme.example" && row.orgId === ORG_B,
     );
     expect(joinedB).toHaveLength(0);
+  });
+});
+
+const MEMBER_A = "00000000-0000-4000-8000-000000000021";
+const MANAGER_A = "00000000-0000-4000-8000-000000000022";
+const ADMIN_A2 = "00000000-0000-4000-8000-000000000023";
+
+describe("org member deactivate / reactivate", () => {
+  let harness: Awaited<ReturnType<typeof createHarness>>;
+
+  afterEach(async () => {
+    if (harness) {
+      await harness.app.close();
+    }
+  });
+
+  function seedExtraMembers(store: IsolationStore) {
+    const member = seedUser({
+      id: MEMBER_A,
+      email: "member-a@acme.example",
+      name: "Acme Member",
+      orgs: [{ orgId: ORG_A, role: "member" }],
+    });
+    const manager = seedUser({
+      id: MANAGER_A,
+      email: "manager-a@acme.example",
+      name: "Acme Manager",
+      orgs: [{ orgId: ORG_A, role: "manager" }],
+    });
+    const admin2 = seedUser({
+      id: ADMIN_A2,
+      email: "admin-a2@acme.example",
+      name: "Acme Admin Two",
+      orgs: [{ orgId: ORG_A, role: "admin" }],
+    });
+    store.users.push(member, manager, admin2);
+    store.members.push(
+      {
+        orgId: ORG_A,
+        userId: MEMBER_A,
+        role: "member",
+        email: member.email,
+        name: member.name,
+        disabledAt: null,
+      },
+      {
+        orgId: ORG_A,
+        userId: MANAGER_A,
+        role: "manager",
+        email: manager.email,
+        name: manager.name,
+        disabledAt: null,
+      },
+      {
+        orgId: ORG_A,
+        userId: ADMIN_A2,
+        role: "admin",
+        email: admin2.email,
+        name: admin2.name,
+        disabledAt: null,
+      },
+      // Same person also in Org B — deactivate in A must not touch B
+      {
+        orgId: ORG_B,
+        userId: MEMBER_A,
+        role: "member",
+        email: member.email,
+        name: member.name,
+        disabledAt: null,
+      },
+    );
+  }
+
+  it("rejects member role from deactivating anyone", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    const memberToken = await harness.jwt.signAccessToken({
+      sub: MEMBER_A,
+      orgId: ORG_A,
+      isPlatformSuperAdmin: false,
+    });
+    const res = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${MANAGER_A}`,
+      headers: {
+        authorization: `Bearer ${memberToken}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(errorCode(res.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
+  });
+
+  it("rejects manager deactivating an admin", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    const managerToken = await harness.jwt.signAccessToken({
+      sub: MANAGER_A,
+      orgId: ORG_A,
+      isPlatformSuperAdmin: false,
+    });
+    const res = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${ADMIN_A}`,
+      headers: {
+        authorization: `Bearer ${managerToken}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(errorCode(res.json())).toBe(ErrorCode.ORG_MEMBER_ROLE_NOT_ALLOWED);
+  });
+
+  it("rejects self-deactivation", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    const res = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${ADMIN_A}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(errorCode(res.json())).toBe(ErrorCode.ORG_MEMBER_SELF_DISABLE);
+  });
+
+  it("rejects deactivating the last active admin (sole admin self-deactivate)", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    // Leave only ADMIN_A as active admin
+    const disableA2 = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${ADMIN_A2}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(disableA2.statusCode).toBe(200);
+
+    const res = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${ADMIN_A}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(errorCode(res.json())).toBe(ErrorCode.ORG_MEMBER_LAST_ADMIN);
+  });
+
+  it("allows admin to deactivate a member and writes audit log", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    const res = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${MEMBER_A}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      data: { member: { userId: string; disabledAt: string | null } };
+    };
+    expect(body.data.member.userId).toBe(MEMBER_A);
+    expect(body.data.member.disabledAt).toBeTruthy();
+    expect(harness.store.audits.some((row) => row.action === "org_member.disabled")).toBe(true);
+  });
+
+  it("rejects Org A access after deactivate but preserves Org B membership", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${MEMBER_A}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+
+    const memberToken = await harness.jwt.signAccessToken({
+      sub: MEMBER_A,
+      orgId: null,
+      isPlatformSuperAdmin: false,
+    });
+
+    const deniedA = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/members`,
+      headers: { authorization: `Bearer ${memberToken}` },
+    });
+    expect(deniedA.statusCode).toBe(403);
+    expect(errorCode(deniedA.json())).toBe(ErrorCode.ORG_ACCESS_DENIED);
+
+    const allowedB = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_B}/members`,
+      headers: { authorization: `Bearer ${memberToken}` },
+    });
+    expect(allowedB.statusCode).toBe(200);
+
+    const bMembership = harness.store.members.find(
+      (row) => row.orgId === ORG_B && row.userId === MEMBER_A,
+    );
+    expect(bMembership?.disabledAt).toBeNull();
+  });
+
+  it("reactivates a deactivated member and restores Org A access", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${MEMBER_A}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    const res = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${MEMBER_A}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: false },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      data: { member: { disabledAt: string | null } };
+    };
+    expect(body.data.member.disabledAt).toBeNull();
+    expect(harness.store.audits.some((row) => row.action === "org_member.reactivated")).toBe(true);
+
+    const memberToken = await harness.jwt.signAccessToken({
+      sub: MEMBER_A,
+      orgId: ORG_A,
+      isPlatformSuperAdmin: false,
+    });
+    const access = await harness.app.inject({
+      method: "GET",
+      url: `/api/v1/orgs/${ORG_A}/members`,
+      headers: { authorization: `Bearer ${memberToken}` },
+    });
+    expect(access.statusCode).toBe(200);
+  });
+
+  it("allows manager to deactivate a member but not an admin", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    const managerToken = await harness.jwt.signAccessToken({
+      sub: MANAGER_A,
+      orgId: ORG_A,
+      isPlatformSuperAdmin: false,
+    });
+    const okMember = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${MEMBER_A}`,
+      headers: {
+        authorization: `Bearer ${managerToken}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(okMember.statusCode).toBe(200);
+
+    const denyAdmin = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_A}/members/${ADMIN_A}`,
+      headers: {
+        authorization: `Bearer ${managerToken}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(denyAdmin.statusCode).toBe(403);
+    expect(errorCode(denyAdmin.json())).toBe(ErrorCode.ORG_MEMBER_ROLE_NOT_ALLOWED);
+  });
+
+  it("rejects Org A admin deactivating a member of Org B", async () => {
+    harness = await createHarness();
+    seedExtraMembers(harness.store);
+    const res = await harness.app.inject({
+      method: "PATCH",
+      url: `/api/v1/orgs/${ORG_B}/members/${MEMBER_A}`,
+      headers: {
+        authorization: `Bearer ${harness.tokenA}`,
+        "content-type": "application/json",
+      },
+      payload: { disabled: true },
+    });
+    expect(res.statusCode).toBe(403);
+    const bMembership = harness.store.members.find(
+      (row) => row.orgId === ORG_B && row.userId === MEMBER_A,
+    );
+    expect(bMembership?.disabledAt).toBeNull();
   });
 });
 

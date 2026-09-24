@@ -8,12 +8,14 @@ import { BoardPage } from "./features/board/BoardPage";
 import { GanttPage } from "./features/gantt/GanttPage";
 import { LegacyProjectRedirect } from "./features/projects/LegacyProjectRedirect";
 import { ProjectLayout } from "./features/projects/ProjectLayout";
+import { ProjectOverviewPage } from "./features/projects/ProjectOverviewPage";
 import { ProjectsPage } from "./features/projects/ProjectsPage";
 import { TasksLayout } from "./features/projects/TasksLayout";
 import { AppShell } from "./features/shell/AppShell";
 import { ComingSoonPage } from "./features/shell/ComingSoonPage";
 import { HomePage } from "./features/shell/HomePage";
 import { TablePage } from "./features/table/TablePage";
+import { TeamPage } from "./features/team/TeamPage";
 
 export function App() {
   return (
@@ -28,6 +30,7 @@ export function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<HomePage />} />
           <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/team" element={<TeamPage />} />
           <Route path="/projects/:projectId" element={<ProjectLayout />}>
             <Route index element={<Navigate to="tasks/board" replace />} />
             <Route path="tasks" element={<TasksLayout />}>
@@ -36,7 +39,7 @@ export function App() {
               <Route path="table" element={<TablePage />} />
             </Route>
             <Route path="gantt" element={<GanttPage />} />
-            <Route path="overview" element={<ComingSoonPage featureKey="projectTabOverview" />} />
+            <Route path="overview" element={<ProjectOverviewPage />} />
             <Route
               path="discussion"
               element={<ComingSoonPage featureKey="projectTabDiscussion" />}
