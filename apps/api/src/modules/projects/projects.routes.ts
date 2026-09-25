@@ -15,12 +15,14 @@ const writeRateLimit = {
 };
 
 /**
- * Route + permission map (Section 3 module 3)
+ * Route + permission map (Section 3 module 3 + Project Settings)
  *
  * JWT + requireOrgContext:
  *   GET /api/v1/orgs/:orgId/projects
  *   GET /api/v1/orgs/:orgId/projects/:projectId
  *   GET /api/v1/orgs/:orgId/projects/:projectId/members
+ *   GET /api/v1/orgs/:orgId/project-categories
+ *   GET /api/v1/orgs/:orgId/project-statuses
  *   Visibility: admin/manager see all org projects; member/client see
  *   only projects they have a project_members row for. Missing access
  *   is PROJECT_NOT_FOUND (no existence leak).
@@ -30,6 +32,8 @@ const writeRateLimit = {
  *   PATCH  /api/v1/orgs/:orgId/projects/:projectId
  *   POST   /api/v1/orgs/:orgId/projects/:projectId/members
  *   DELETE /api/v1/orgs/:orgId/projects/:projectId/members/:userId
+ *   POST   /api/v1/orgs/:orgId/project-categories
+ *   POST   /api/v1/orgs/:orgId/project-statuses
  *
  * Body orgId is ignored. Lookups always filter by path/header/JWT orgId.
  */
@@ -73,5 +77,26 @@ export async function registerProjectRoutes(
     "/api/v1/orgs/:orgId/projects/:projectId/members/:userId",
     { preHandler: adminOrManager, ...writeRateLimit },
     (request, reply) => controller.removeMember(request, reply),
+  );
+
+  app.get(
+    "/api/v1/orgs/:orgId/project-categories",
+    { preHandler: member },
+    (request, reply) => controller.listCategories(request, reply),
+  );
+  app.post(
+    "/api/v1/orgs/:orgId/project-categories",
+    { preHandler: adminOrManager, ...writeRateLimit },
+    (request, reply) => controller.createCategory(request, reply),
+  );
+  app.get(
+    "/api/v1/orgs/:orgId/project-statuses",
+    { preHandler: member },
+    (request, reply) => controller.listStatuses(request, reply),
+  );
+  app.post(
+    "/api/v1/orgs/:orgId/project-statuses",
+    { preHandler: adminOrManager, ...writeRateLimit },
+    (request, reply) => controller.createStatus(request, reply),
   );
 }

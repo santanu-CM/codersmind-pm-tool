@@ -81,6 +81,8 @@ model Organization {
   members            OrgMember[]
   invites            Invite[]
   projects           Project[]
+  projectCategories  ProjectCategory[]
+  projectStatuses    ProjectStatus[]
   labels             Label[]
   importBatches      ImportBatch[]
   notifications      Notification[]
@@ -119,6 +121,7 @@ model User {
   passwordResets     PasswordResetToken[]
   invitesSent        Invite[]             @relation("InvitedBy")
   projectMemberships ProjectMember[]
+  managedProjects      Project[]       @relation("ProjectManager")
   createdTasks         Task[]          @relation("TaskCreator")
   taskAssignments      TaskAssignee[]  @relation("TaskAssigneeUser")
   taskAssignmentsMade  TaskAssignee[]  @relation("TaskAssigneeAssignedBy")
@@ -213,15 +216,23 @@ model PasswordResetToken {
 }
 
 model Project {
-  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  orgId       String    @map("org_id") @db.Uuid
-  name        String
-  description String    @default("")
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId          String    @map("org_id") @db.Uuid
+  name           String
+  description    String    @default("")
+  managerUserId  String?   @map("manager_user_id") @db.Uuid
+  categoryId     String?   @map("category_id") @db.Uuid
+  statusId       String?   @map("status_id") @db.Uuid
+  startDate      DateTime? @map("start_date") @db.Date
+  endDate        DateTime? @map("end_date") @db.Date
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  org             Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  org             Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  manager         User?            @relation("ProjectManager", fields: [managerUserId], references: [id], onDelete: SetNull)
+  category        ProjectCategory? @relation(fields: [categoryId, orgId], references: [id, orgId], onDelete: SetNull)
+  status          ProjectStatus?   @relation(fields: [statusId, orgId], references: [id, orgId], onDelete: SetNull)
   members         ProjectMember[]
   stages          Stage[]
   taskLists       TaskList[]
@@ -234,7 +245,47 @@ model Project {
 
   @@unique([id, orgId])
   @@index([orgId])
+  @@index([orgId, managerUserId])
+  @@index([orgId, categoryId])
+  @@index([orgId, statusId])
   @@map("projects")
+}
+
+/// Org-scoped project taxonomy (not task Labels). Shared across projects in a tenant.
+model ProjectCategory {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId     String   @map("org_id") @db.Uuid
+  name      String
+  color     String   @default("#185ae8")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org      Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  projects Project[]
+
+  @@unique([id, orgId])
+  @@unique([orgId, name])
+  @@index([orgId])
+  @@map("project_categories")
+}
+
+/// Org-scoped project lifecycle status (Active / On Hold / Completed).
+/// Distinct from Stage (task Kanban columns) — never conflate the two.
+model ProjectStatus {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId     String   @map("org_id") @db.Uuid
+  name      String
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org      Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  projects Project[]
+
+  @@unique([id, orgId])
+  @@unique([orgId, name])
+  @@index([orgId, position])
+  @@map("project_statuses")
 }
 
 model ProjectMember {

@@ -33,6 +33,22 @@ class ProjectIsolationStore implements AuthRepository, OrgRepository, ProjectsRe
   members: OrgMemberRecord[] = [];
   projects: ProjectRecord[] = [];
   projectMembers: ProjectMemberRecord[] = [];
+  categories: {
+    id: string;
+    orgId: string;
+    name: string;
+    color: string;
+    createdAt: Date;
+    updatedAt: Date;
+  }[] = [];
+  statuses: {
+    id: string;
+    orgId: string;
+    name: string;
+    position: number;
+    createdAt: Date;
+    updatedAt: Date;
+  }[] = [];
   private projectSeq = 50;
 
   async findUserByEmail(email: string) {
@@ -123,6 +139,14 @@ class ProjectIsolationStore implements AuthRepository, OrgRepository, ProjectsRe
       orgId: input.orgId,
       name: input.name,
       description: input.description,
+      managerUserId: null,
+      categoryId: null,
+      statusId: null,
+      startDate: null,
+      endDate: null,
+      manager: null,
+      category: null,
+      status: null,
       createdAt: NOW,
       updatedAt: NOW,
       deletedAt: null,
@@ -139,7 +163,17 @@ class ProjectIsolationStore implements AuthRepository, OrgRepository, ProjectsRe
     });
     return project;
   }
-  async updateProject(input: { orgId: string; projectId: string; name?: string; description?: string }) {
+  async updateProject(input: {
+    orgId: string;
+    projectId: string;
+    name?: string;
+    description?: string;
+    managerUserId?: string | null;
+    categoryId?: string | null;
+    statusId?: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
+  }) {
     const project = await this.findProject(input.orgId, input.projectId);
     if (!project) {
       return null;
@@ -149,6 +183,21 @@ class ProjectIsolationStore implements AuthRepository, OrgRepository, ProjectsRe
     }
     if (input.description !== undefined) {
       project.description = input.description;
+    }
+    if (input.managerUserId !== undefined) {
+      project.managerUserId = input.managerUserId;
+    }
+    if (input.categoryId !== undefined) {
+      project.categoryId = input.categoryId;
+    }
+    if (input.statusId !== undefined) {
+      project.statusId = input.statusId;
+    }
+    if (input.startDate !== undefined) {
+      project.startDate = input.startDate ? new Date(`${input.startDate}T00:00:00.000Z`) : null;
+    }
+    if (input.endDate !== undefined) {
+      project.endDate = input.endDate ? new Date(`${input.endDate}T00:00:00.000Z`) : null;
     }
     project.updatedAt = NOW;
     return project;
@@ -181,10 +230,59 @@ class ProjectIsolationStore implements AuthRepository, OrgRepository, ProjectsRe
       return false;
     }
     this.projectMembers.splice(index, 1);
+    const project = await this.findProject(orgId, projectId);
+    if (project?.managerUserId === userId) {
+      project.managerUserId = null;
+      project.manager = null;
+    }
     return true;
   }
   async findOrgMember(orgId: string, userId: string): Promise<OrgMemberRef | null> {
     return this.findMember(orgId, userId);
+  }
+  async listCategories(orgId: string) {
+    return this.categories.filter((row) => row.orgId === orgId);
+  }
+  async findCategory(orgId: string, categoryId: string) {
+    return this.categories.find((row) => row.orgId === orgId && row.id === categoryId) ?? null;
+  }
+  async findCategoryByName(orgId: string, name: string) {
+    return this.categories.find((row) => row.orgId === orgId && row.name === name) ?? null;
+  }
+  async createCategory(input: { orgId: string; name: string; color: string }) {
+    this.projectSeq += 1;
+    const row = {
+      id: `cat-${this.projectSeq}`,
+      orgId: input.orgId,
+      name: input.name,
+      color: input.color,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    this.categories.push(row);
+    return row;
+  }
+  async listStatuses(orgId: string) {
+    return this.statuses.filter((row) => row.orgId === orgId);
+  }
+  async findStatus(orgId: string, statusId: string) {
+    return this.statuses.find((row) => row.orgId === orgId && row.id === statusId) ?? null;
+  }
+  async findStatusByName(orgId: string, name: string) {
+    return this.statuses.find((row) => row.orgId === orgId && row.name === name) ?? null;
+  }
+  async createStatus(input: { orgId: string; name: string }) {
+    this.projectSeq += 1;
+    const row = {
+      id: `st-${this.projectSeq}`,
+      orgId: input.orgId,
+      name: input.name,
+      position: this.statuses.filter((s) => s.orgId === input.orgId).length,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    this.statuses.push(row);
+    return row;
   }
 }
 
@@ -212,6 +310,14 @@ function seedProject(id: string, orgId: string, name: string): ProjectRecord {
     orgId,
     name,
     description: "",
+    managerUserId: null,
+    categoryId: null,
+    statusId: null,
+    startDate: null,
+    endDate: null,
+    manager: null,
+    category: null,
+    status: null,
     createdAt: NOW,
     updatedAt: NOW,
     deletedAt: null,

@@ -1,9 +1,38 @@
 import type { OrgRole } from "@prisma/client";
 import { AppError, ErrorCode } from "../../errors.js";
-import type { ProjectMemberRecord, ProjectRecord, ProjectsRepository } from "./projects.repository.js";
+import { formatCalendarDate } from "../tasks/tasks.dates.js";
+import type {
+  ProjectCategoryRecord,
+  ProjectMemberRecord,
+  ProjectRecord,
+  ProjectStatusRecord,
+  ProjectsRepository,
+} from "./projects.repository.js";
 
 function canSeeAllProjects(role: OrgRole): boolean {
   return role === "admin" || role === "manager";
+}
+
+function toPublicCategory(row: ProjectCategoryRecord) {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    name: row.name,
+    color: row.color,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toPublicStatus(row: ProjectStatusRecord) {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    name: row.name,
+    position: row.position,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
 }
 
 function toPublicProject(project: ProjectRecord) {
@@ -12,6 +41,14 @@ function toPublicProject(project: ProjectRecord) {
     orgId: project.orgId,
     name: project.name,
     description: project.description,
+    managerUserId: project.managerUserId,
+    manager: project.manager,
+    categoryId: project.categoryId,
+    category: project.category,
+    statusId: project.statusId,
+    status: project.status,
+    startDate: formatCalendarDate(project.startDate),
+    endDate: formatCalendarDate(project.endDate),
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),
   };
@@ -56,14 +93,70 @@ export class ProjectsService {
     projectId: string;
     name?: string;
     description?: string;
+    managerUserId?: string | null;
+    categoryId?: string | null;
+    statusId?: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
     bodyOrgId?: string;
   }) {
     void input.bodyOrgId;
+    const existing = await this.repo.findProject(input.orgId, input.projectId);
+    if (!existing) {
+      throw new AppError(ErrorCode.PROJECT_NOT_FOUND, "Project not found", 404);
+    }
+
+    if (input.managerUserId !== undefined && input.managerUserId !== null) {
+      const membership = await this.repo.findProjectMember(
+        input.orgId,
+        input.projectId,
+        input.managerUserId,
+      );
+      if (!membership || membership.role === "client") {
+        throw new AppError(
+          ErrorCode.PROJECT_MANAGER_NOT_ALLOWED,
+          "Project manager must be a non-client project member",
+          400,
+        );
+      }
+    }
+
+    if (input.categoryId !== undefined && input.categoryId !== null) {
+      const category = await this.repo.findCategory(input.orgId, input.categoryId);
+      if (!category) {
+        throw new AppError(ErrorCode.PROJECT_CATEGORY_NOT_FOUND, "Project category not found", 404);
+      }
+    }
+
+    if (input.statusId !== undefined && input.statusId !== null) {
+      const status = await this.repo.findStatus(input.orgId, input.statusId);
+      if (!status) {
+        throw new AppError(ErrorCode.PROJECT_STATUS_NOT_FOUND, "Project status not found", 404);
+      }
+    }
+
+    const nextStart =
+      input.startDate !== undefined ? input.startDate : formatCalendarDate(existing.startDate);
+    const nextEnd =
+      input.endDate !== undefined ? input.endDate : formatCalendarDate(existing.endDate);
+    if (nextStart && nextEnd && nextEnd < nextStart) {
+      throw new AppError(
+        ErrorCode.PROJECT_DATE_RANGE_INVALID,
+        "End date must be on or after start date",
+        400,
+      );
+    }
+
     const updated = await this.repo.updateProject({
       orgId: input.orgId,
       projectId: input.projectId,
       name: input.name,
       description: input.description,
+      managerUserId: input.managerUserId,
+      categoryId: input.categoryId,
+      statusId: input.statusId,
+      startDate: input.startDate,
+      endDate: input.endDate,
     });
     if (!updated) {
       throw new AppError(ErrorCode.PROJECT_NOT_FOUND, "Project not found", 404);
@@ -120,6 +213,42 @@ export class ProjectsService {
       throw new AppError(ErrorCode.PROJECT_MEMBER_NOT_FOUND, "Project member not found", 404);
     }
     return { removed: true };
+  }
+
+  async listCategories(input: { orgId: string }) {
+    const rows = await this.repo.listCategories(input.orgId);
+    return rows.map(toPublicCategory);
+  }
+
+  async createCategory(input: { orgId: string; name: string; color?: string; bodyOrgId?: string }) {
+    void input.bodyOrgId;
+    const name = input.name.trim();
+    const existing = await this.repo.findCategoryByName(input.orgId, name);
+    if (existing) {
+      throw new AppError(ErrorCode.PROJECT_CATEGORY_EXISTS, "Project category already exists", 409);
+    }
+    const row = await this.repo.createCategory({
+      orgId: input.orgId,
+      name,
+      color: input.color ?? "#185ae8",
+    });
+    return toPublicCategory(row);
+  }
+
+  async listStatuses(input: { orgId: string }) {
+    const rows = await this.repo.listStatuses(input.orgId);
+    return rows.map(toPublicStatus);
+  }
+
+  async createStatus(input: { orgId: string; name: string; bodyOrgId?: string }) {
+    void input.bodyOrgId;
+    const name = input.name.trim();
+    const existing = await this.repo.findStatusByName(input.orgId, name);
+    if (existing) {
+      throw new AppError(ErrorCode.PROJECT_STATUS_EXISTS, "Project status already exists", 409);
+    }
+    const row = await this.repo.createStatus({ orgId: input.orgId, name });
+    return toPublicStatus(row);
   }
 
   private async requireVisibleProject(input: {

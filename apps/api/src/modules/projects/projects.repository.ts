@@ -1,13 +1,40 @@
 import type { OrgRole, PrismaClient } from "@prisma/client";
+import { parseCalendarDate } from "../tasks/tasks.dates.js";
+
+export type ProjectCategoryRecord = {
+  id: string;
+  orgId: string;
+  name: string;
+  color: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type ProjectStatusRecord = {
+  id: string;
+  orgId: string;
+  name: string;
+  position: number;
+  createdAt: Date;
+  updatedAt: Date;
+};
 
 export type ProjectRecord = {
   id: string;
   orgId: string;
   name: string;
   description: string;
+  managerUserId: string | null;
+  categoryId: string | null;
+  statusId: string | null;
+  startDate: Date | null;
+  endDate: Date | null;
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;
+  manager: { userId: string; name: string; email: string } | null;
+  category: { id: string; name: string; color: string } | null;
+  status: { id: string; name: string } | null;
 };
 
 export type ProjectMemberRecord = {
@@ -41,6 +68,11 @@ export type ProjectsRepository = {
     projectId: string;
     name?: string;
     description?: string;
+    managerUserId?: string | null;
+    categoryId?: string | null;
+    statusId?: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
   }) => Promise<ProjectRecord | null>;
   listProjectMembers: (orgId: string, projectId: string) => Promise<ProjectMemberRecord[]>;
   findProjectMember: (
@@ -56,41 +88,90 @@ export type ProjectsRepository = {
   }) => Promise<ProjectMemberRecord>;
   removeProjectMember: (orgId: string, projectId: string, userId: string) => Promise<boolean>;
   findOrgMember: (orgId: string, userId: string) => Promise<OrgMemberRef | null>;
+  listCategories: (orgId: string) => Promise<ProjectCategoryRecord[]>;
+  findCategory: (orgId: string, categoryId: string) => Promise<ProjectCategoryRecord | null>;
+  findCategoryByName: (orgId: string, name: string) => Promise<ProjectCategoryRecord | null>;
+  createCategory: (input: {
+    orgId: string;
+    name: string;
+    color: string;
+  }) => Promise<ProjectCategoryRecord>;
+  listStatuses: (orgId: string) => Promise<ProjectStatusRecord[]>;
+  findStatus: (orgId: string, statusId: string) => Promise<ProjectStatusRecord | null>;
+  findStatusByName: (orgId: string, name: string) => Promise<ProjectStatusRecord | null>;
+  createStatus: (input: { orgId: string; name: string }) => Promise<ProjectStatusRecord>;
 };
 
-const projectSelect = {
-  id: true,
-  orgId: true,
-  name: true,
-  description: true,
-  createdAt: true,
-  updatedAt: true,
-  deletedAt: true,
+const projectInclude = {
+  manager: { select: { id: true, name: true, email: true } },
+  category: { select: { id: true, name: true, color: true } },
+  status: { select: { id: true, name: true } },
 } as const;
+
+function mapProject(row: {
+  id: string;
+  orgId: string;
+  name: string;
+  description: string;
+  managerUserId: string | null;
+  categoryId: string | null;
+  statusId: string | null;
+  startDate: Date | null;
+  endDate: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  deletedAt: Date | null;
+  manager: { id: string; name: string; email: string } | null;
+  category: { id: string; name: string; color: string } | null;
+  status: { id: string; name: string } | null;
+}): ProjectRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    name: row.name,
+    description: row.description,
+    managerUserId: row.managerUserId,
+    categoryId: row.categoryId,
+    statusId: row.statusId,
+    startDate: row.startDate,
+    endDate: row.endDate,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    deletedAt: row.deletedAt,
+    manager: row.manager
+      ? { userId: row.manager.id, name: row.manager.name, email: row.manager.email }
+      : null,
+    category: row.category,
+    status: row.status,
+  };
+}
 
 export function createPrismaProjectsRepository(prisma: PrismaClient): ProjectsRepository {
   return {
     async listProjectsByOrg(orgId) {
-      return prisma.project.findMany({
+      const rows = await prisma.project.findMany({
         where: { orgId, deletedAt: null },
-        select: projectSelect,
+        include: projectInclude,
         orderBy: { name: "asc" },
       });
+      return rows.map(mapProject);
     },
 
     async listProjectsForUser(orgId, userId) {
-      return prisma.project.findMany({
+      const rows = await prisma.project.findMany({
         where: { orgId, deletedAt: null, members: { some: { userId } } },
-        select: projectSelect,
+        include: projectInclude,
         orderBy: { name: "asc" },
       });
+      return rows.map(mapProject);
     },
 
     async findProject(orgId, projectId) {
-      return prisma.project.findFirst({
+      const row = await prisma.project.findFirst({
         where: { id: projectId, orgId, deletedAt: null },
-        select: projectSelect,
+        include: projectInclude,
       });
+      return row ? mapProject(row) : null;
     },
 
     async createProject(input) {
@@ -101,7 +182,7 @@ export function createPrismaProjectsRepository(prisma: PrismaClient): ProjectsRe
             name: input.name,
             description: input.description,
           },
-          select: projectSelect,
+          include: projectInclude,
         });
         await tx.projectMember.create({
           data: {
@@ -142,7 +223,7 @@ export function createPrismaProjectsRepository(prisma: PrismaClient): ProjectsRe
             position: 0,
           },
         });
-        return project;
+        return mapProject(project);
       });
     },
 
@@ -154,14 +235,24 @@ export function createPrismaProjectsRepository(prisma: PrismaClient): ProjectsRe
       if (!existing) {
         return null;
       }
-      return prisma.project.update({
+      const row = await prisma.project.update({
         where: { id: existing.id },
         data: {
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.managerUserId !== undefined ? { managerUserId: input.managerUserId } : {}),
+          ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
+          ...(input.statusId !== undefined ? { statusId: input.statusId } : {}),
+          ...(input.startDate !== undefined
+            ? { startDate: input.startDate === null ? null : parseCalendarDate(input.startDate) }
+            : {}),
+          ...(input.endDate !== undefined
+            ? { endDate: input.endDate === null ? null : parseCalendarDate(input.endDate) }
+            : {}),
         },
-        select: projectSelect,
+        include: projectInclude,
       });
+      return mapProject(row);
     },
 
     async listProjectMembers(orgId, projectId) {
@@ -208,16 +299,88 @@ export function createPrismaProjectsRepository(prisma: PrismaClient): ProjectsRe
     },
 
     async removeProjectMember(orgId, projectId, userId) {
-      const result = await prisma.projectMember.deleteMany({
-        where: { orgId, projectId, userId },
+      return prisma.$transaction(async (tx) => {
+        const result = await tx.projectMember.deleteMany({
+          where: { orgId, projectId, userId },
+        });
+        if (result.count === 0) {
+          return false;
+        }
+        await tx.project.updateMany({
+          where: { id: projectId, orgId, managerUserId: userId },
+          data: { managerUserId: null },
+        });
+        return true;
       });
-      return result.count > 0;
     },
 
     async findOrgMember(orgId, userId) {
       return prisma.orgMember.findFirst({
         where: { orgId, userId, disabledAt: null },
         select: { orgId: true, userId: true, role: true },
+      });
+    },
+
+    async listCategories(orgId) {
+      return prisma.projectCategory.findMany({
+        where: { orgId },
+        orderBy: { name: "asc" },
+      });
+    },
+
+    async findCategory(orgId, categoryId) {
+      return prisma.projectCategory.findFirst({
+        where: { id: categoryId, orgId },
+      });
+    },
+
+    async findCategoryByName(orgId, name) {
+      return prisma.projectCategory.findFirst({
+        where: { orgId, name },
+      });
+    },
+
+    async createCategory(input) {
+      return prisma.projectCategory.create({
+        data: {
+          orgId: input.orgId,
+          name: input.name,
+          color: input.color,
+        },
+      });
+    },
+
+    async listStatuses(orgId) {
+      return prisma.projectStatus.findMany({
+        where: { orgId },
+        orderBy: [{ position: "asc" }, { name: "asc" }],
+      });
+    },
+
+    async findStatus(orgId, statusId) {
+      return prisma.projectStatus.findFirst({
+        where: { id: statusId, orgId },
+      });
+    },
+
+    async findStatusByName(orgId, name) {
+      return prisma.projectStatus.findFirst({
+        where: { orgId, name },
+      });
+    },
+
+    async createStatus(input) {
+      const max = await prisma.projectStatus.aggregate({
+        where: { orgId: input.orgId },
+        _max: { position: true },
+      });
+      const position = (max._max.position ?? -1) + 1;
+      return prisma.projectStatus.create({
+        data: {
+          orgId: input.orgId,
+          name: input.name,
+          position,
+        },
       });
     },
   };

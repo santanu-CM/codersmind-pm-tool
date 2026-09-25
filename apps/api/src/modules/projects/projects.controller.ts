@@ -4,6 +4,9 @@ import type { ProjectsService } from "./projects.service.js";
 import {
   addProjectMemberBodySchema,
   createProjectBodySchema,
+  createProjectCategoryBodySchema,
+  createProjectStatusBodySchema,
+  orgIdParamsSchema,
   patchProjectBodySchema,
   projectIdParamsSchema,
   projectMemberParamsSchema,
@@ -77,6 +80,11 @@ export function createProjectsController(service: ProjectsService) {
         projectId: params.projectId,
         name: body.name,
         description: body.description,
+        managerUserId: body.managerUserId,
+        categoryId: body.categoryId,
+        statusId: body.statusId,
+        startDate: body.startDate,
+        endDate: body.endDate,
         bodyOrgId: body.orgId,
       });
       return ok(reply, data);
@@ -117,6 +125,45 @@ export function createProjectsController(service: ProjectsService) {
         targetUserId: params.userId,
       });
       return ok(reply, data);
+    },
+
+    async listCategories(request: FastifyRequest, reply: FastifyReply) {
+      const org = requireOrg(request);
+      orgIdParamsSchema.parse(request.params);
+      const categories = await service.listCategories({ orgId: org.orgId });
+      return ok(reply, { categories });
+    },
+
+    async createCategory(request: FastifyRequest, reply: FastifyReply) {
+      const org = requireOrg(request);
+      orgIdParamsSchema.parse(request.params);
+      const body = createProjectCategoryBodySchema.parse(request.body);
+      const data = await service.createCategory({
+        orgId: org.orgId,
+        name: body.name,
+        color: body.color,
+        bodyOrgId: body.orgId,
+      });
+      return reply.status(201).send({ success: true, data, error: null });
+    },
+
+    async listStatuses(request: FastifyRequest, reply: FastifyReply) {
+      const org = requireOrg(request);
+      orgIdParamsSchema.parse(request.params);
+      const statuses = await service.listStatuses({ orgId: org.orgId });
+      return ok(reply, { statuses });
+    },
+
+    async createStatus(request: FastifyRequest, reply: FastifyReply) {
+      const org = requireOrg(request);
+      orgIdParamsSchema.parse(request.params);
+      const body = createProjectStatusBodySchema.parse(request.body);
+      const data = await service.createStatus({
+        orgId: org.orgId,
+        name: body.name,
+        bodyOrgId: body.orgId,
+      });
+      return reply.status(201).send({ success: true, data, error: null });
     },
   };
 }

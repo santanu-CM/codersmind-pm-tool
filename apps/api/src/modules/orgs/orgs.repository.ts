@@ -314,6 +314,13 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
           data: { name: input.name, slug: input.slug },
           select: { id: true, name: true, slug: true, deletedAt: true },
         });
+        await tx.projectStatus.createMany({
+          data: [
+            { orgId: org.id, name: "Active", position: 0 },
+            { orgId: org.id, name: "On Hold", position: 1 },
+            { orgId: org.id, name: "Completed", position: 2 },
+          ],
+        });
         const invite = await tx.invite.create({
           data: {
             orgId: org.id,

@@ -18,6 +18,11 @@ export type Project = {
   orgId: string;
   name: string;
   description: string;
+  managerUserId?: string | null;
+  categoryId?: string | null;
+  statusId?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
   createdAt: string;
   updatedAt: string;
 };
