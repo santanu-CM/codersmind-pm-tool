@@ -31,10 +31,12 @@ export function BoardColumn({
   renameError,
   deletePending,
   deleteError,
+  loadMorePending,
   onCreate,
   onRename,
   onDeleteList,
   onClearDeleteError,
+  onLoadMore,
   onOpenTask,
   onDeleteTask,
 }: {
@@ -54,10 +56,12 @@ export function BoardColumn({
   renameError?: string;
   deletePending: boolean;
   deleteError?: string;
+  loadMorePending?: boolean;
   onCreate: (title: string) => Promise<void> | void;
   onRename: (input: { name: string; isDoneColumn: boolean }) => Promise<void> | void;
   onDeleteList: () => Promise<void> | void;
   onClearDeleteError: () => void;
+  onLoadMore: () => void;
   onOpenTask: (taskId: string) => void;
   onDeleteTask: (task: BoardTask) => void;
 }) {
@@ -239,7 +243,7 @@ export function BoardColumn({
                 {list.name}
               </button>
               <span className="shrink-0 text-caption tabular-nums text-neutral-500">
-                ({list.tasks.length})
+                ({list.taskCount})
               </span>
               {list.isDoneColumn ? (
                 <span className="shrink-0 text-caption font-medium text-success">
@@ -338,13 +342,27 @@ export function BoardColumn({
                 parentTitle={task.parentTaskId ? titlesById.get(task.parentTaskId) : undefined}
                 role={role}
                 userId={userId}
-                sortable={canMutateTask(role, userId, task.createdByUserId)}
+                sortable={canDrag && canMutateTask(role, userId, task.createdByUserId)}
                 onOpen={onOpenTask}
                 onDelete={onDeleteTask}
               />
             ))
           )}
         </SortableContext>
+        {list.hasMore ? (
+          <button
+            type="button"
+            className="btn-quiet w-full py-2 text-caption"
+            disabled={loadMorePending}
+            onClick={() => onLoadMore()}
+          >
+            {loadMorePending
+              ? t("loadMorePending")
+              : t("loadMore", {
+                  remaining: Math.max(0, list.taskCount - list.tasks.length),
+                })}
+          </button>
+        ) : null}
         {canCreate ? (
           <AddTaskForm
             listId={list.id}

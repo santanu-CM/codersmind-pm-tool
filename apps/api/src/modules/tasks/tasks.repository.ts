@@ -1,7 +1,8 @@
 import type { OrgRole, Prisma, PrismaClient, TaskPriority } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
 import { listTaskHistory, writeAuditLog, type AuditLogRecord, type AuditWriteInput } from "../../lib/audit.js";
-import { compactMove } from "./tasks.order.js";
+import { compactMove, resolveMoveIndex, MoveAnchorError } from "./tasks.order.js";
+import { AppError, ErrorCode } from "../../errors.js";
 
 export type ProjectRef = {
   id: string;
@@ -106,9 +107,16 @@ export type MoveTaskInput = {
   projectId: string;
   taskId: string;
   destStageId: string;
-  index: number;
+  placement: import("./tasks.order.js").MovePlacement;
   now: Date;
   audit?: AuditWriteInput;
+};
+
+export type BoardColumnPageQuery = {
+  stageId: string;
+  taskListId?: string | null;
+  limit: number;
+  offset: number;
 };
 
 export type ListTasksPageQuery = {
@@ -180,6 +188,18 @@ export type TasksRepository = {
     projectId: string,
     query: ListTasksPageQuery,
   ) => Promise<{ rows: TaskRecord[]; total: number }>;
+  /** Prefix/page of live tasks in one stage (optional task-list filter). */
+  listBoardColumnTasks: (
+    orgId: string,
+    projectId: string,
+    query: BoardColumnPageQuery,
+  ) => Promise<{ rows: TaskRecord[]; total: number }>;
+  /** True live-task counts per stage (optional task-list filter). */
+  countTasksByStage: (
+    orgId: string,
+    projectId: string,
+    filterTaskListId?: string | null,
+  ) => Promise<Map<string, number>>;
   findTask: (orgId: string, projectId: string, taskId: string) => Promise<TaskRecord | null>;
   createTask: (input: CreateTaskInput) => Promise<TaskRecord>;
   updateTask: (input: UpdateTaskInput) => Promise<TaskRecord | null>;
@@ -644,6 +664,44 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
       return { rows: rows.map(toTaskRecord), total };
     },
 
+    async listBoardColumnTasks(orgId, projectId, query) {
+      const where: Prisma.TaskWhereInput = {
+        orgId,
+        projectId,
+        stageId: query.stageId,
+        deletedAt: null,
+        ...(query.taskListId ? { taskListId: query.taskListId } : {}),
+      };
+      const orderBy: Prisma.TaskOrderByWithRelationInput[] = query.taskListId
+        ? [{ position: "asc" }, { id: "asc" }]
+        : [{ taskList: { position: "asc" } }, { position: "asc" }, { id: "asc" }];
+      const [total, rows] = await Promise.all([
+        prisma.task.count({ where }),
+        prisma.task.findMany({
+          where,
+          include: taskInclude,
+          orderBy,
+          skip: query.offset,
+          take: query.limit,
+        }),
+      ]);
+      return { rows: rows.map(toTaskRecord), total };
+    },
+
+    async countTasksByStage(orgId, projectId, filterTaskListId) {
+      const rows = await prisma.task.groupBy({
+        by: ["stageId"],
+        where: {
+          orgId,
+          projectId,
+          deletedAt: null,
+          ...(filterTaskListId ? { taskListId: filterTaskListId } : {}),
+        },
+        _count: { _all: true },
+      });
+      return new Map(rows.map((row) => [row.stageId, row._count._all]));
+    },
+
     async findTask(orgId, projectId, taskId) {
       const row = await prisma.task.findFirst({
         where: { id: taskId, orgId, projectId, deletedAt: null },
@@ -897,10 +955,27 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
           select: { id: true },
           orderBy: [{ position: "asc" }, { id: "asc" }],
         });
+        let index: number;
+        try {
+          index = resolveMoveIndex(
+            destRows.map((row) => row.id),
+            task.id,
+            input.placement,
+          );
+        } catch (error) {
+          if (error instanceof MoveAnchorError) {
+            throw new AppError(
+              ErrorCode.TASK_MOVE_ANCHOR_INVALID,
+              "Move anchor is not in the destination column",
+              400,
+            );
+          }
+          throw error;
+        }
         const destIds = compactMove(
           destRows.map((row) => row.id),
           task.id,
-          input.index,
+          index,
         );
 
         if (task.stageId !== dest.id) {

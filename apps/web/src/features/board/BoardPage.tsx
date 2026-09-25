@@ -46,22 +46,30 @@ export function BoardPage() {
   const listParam = searchParams.get("list");
   const taskListFilter =
     listParam && listParam !== "all" ? listParam : null;
+  const columnLimitRaw = searchParams.get("columnLimit");
+  const columnLimitParsed = columnLimitRaw ? Number(columnLimitRaw) : NaN;
+  const limitPerColumn =
+    Number.isFinite(columnLimitParsed) && columnLimitParsed >= 1 && columnLimitParsed <= 100
+      ? columnLimitParsed
+      : undefined;
   const {
     boardQuery,
     membersQuery,
     moveMutation,
+    loadMoreMutation,
     createMutation,
     deleteMutation,
     createListMutation,
     renameListMutation,
     deleteListMutation,
     reorderListsMutation,
-  } = useBoard(accessToken, orgId, pathProjectId ?? null, taskListFilter);
+  } = useBoard(accessToken, orgId, pathProjectId ?? null, taskListFilter, limitPerColumn);
   const { listsQuery } = useTaskLists(accessToken, orgId, pathProjectId ?? null);
   const defaultTaskListId =
     taskListFilter ??
     listsQuery.data?.[0]?.id ??
     null;
+  const cardDragEnabled = Boolean(taskListFilter);
 
   useEffect(() => {
     if (!orgReady || !projectsResolved || !pathProjectId) {
@@ -104,8 +112,7 @@ export function BoardPage() {
   if (boardQuery.isError || !boardQuery.data) {
     return (
       <div className="px-8 py-10">
-        <h1 className="text-heading font-semibold text-neutral-900">{t("title")}</h1>
-        <p className="mt-2 text-body text-danger" role="alert">
+        <p className="text-body text-danger" role="alert">
           {boardQuery.error ? apiErrorMessage(tc, boardQuery.error) : t("loadError")}
         </p>
       </div>
@@ -117,9 +124,6 @@ export function BoardPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-3">
-        <h1 className="text-heading font-semibold text-neutral-900">{t("title")}</h1>
-      </div>
       {moveMutation.isError ? (
         <p className="px-6 pt-3 text-caption text-danger" role="alert">
           {moveErrorMessage(t, tc, moveMutation.error)}
@@ -143,6 +147,7 @@ export function BoardPage() {
           canWrite={canWrite}
           canCreate={canCreate && Boolean(defaultTaskListId)}
           canManageLists={canManageLists}
+          cardDragEnabled={cardDragEnabled}
           userId={user?.id}
           role={org?.role}
           createPending={createMutation.isPending}
@@ -169,6 +174,9 @@ export function BoardPage() {
               : undefined
           }
           deleteListTargetId={deleteListMutation.variables ?? null}
+          loadMorePendingStageId={
+            loadMoreMutation.isPending ? (loadMoreMutation.variables?.stageId ?? null) : null
+          }
           onCreate={async (stageId, title) => {
             if (!defaultTaskListId) {
               return;
@@ -196,6 +204,17 @@ export function BoardPage() {
           }}
           onMove={(move) => {
             moveMutation.mutate(move);
+          }}
+          onLoadMore={(stageId) => {
+            const column = boardQuery.data.lists.find((list) => list.id === stageId);
+            if (!column?.hasMore) {
+              return;
+            }
+            loadMoreMutation.mutate({
+              stageId,
+              offset: column.nextOffset,
+              limit: boardQuery.data.limitPerColumn,
+            });
           }}
           onOpenTask={(taskId) => {
             setSearchParams(

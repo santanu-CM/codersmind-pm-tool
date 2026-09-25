@@ -125,6 +125,7 @@
     "DEPENDENCY_SELF_NOT_ALLOWED": "A task cannot depend on itself.",
     "DEPENDENCY_CROSS_PROJECT": "Dependencies cannot link tasks across projects.",
     "DEPENDENCY_ALREADY_EXISTS": "That dependency already exists.",
+    "TASK_MOVE_ANCHOR_INVALID": "That drop position is no longer valid. Refresh the board and try again.",
     "VALIDATION_ERROR": "Check the form and try again.",
     "RATE_LIMITED": "Too many attempts. Wait a minute and try again.",
     "INTERNAL_ERROR": "Something went wrong. Try again."

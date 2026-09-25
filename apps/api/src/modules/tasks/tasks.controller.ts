@@ -1,6 +1,8 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { AppError, ErrorCode } from "../../errors.js";
 import {
+  boardColumnParamsSchema,
+  boardColumnTasksQuerySchema,
   boardQuerySchema,
   createLabelBodySchema,
   createTaskBodySchema,
@@ -139,7 +141,22 @@ export function createTasksController(service: TasksService) {
 
     async getBoard(request: FastifyRequest, reply: FastifyReply) {
       const query = boardQuerySchema.parse(request.query ?? {});
-      const data = await service.getBoard(actor(request), query.taskListId ?? null);
+      const data = await service.getBoard(actor(request), {
+        taskListId: query.taskListId ?? null,
+        limitPerColumn: query.limitPerColumn,
+      });
+      return ok(reply, data);
+    },
+
+    async listBoardColumnTasks(request: FastifyRequest, reply: FastifyReply) {
+      const params = boardColumnParamsSchema.parse(request.params);
+      const query = boardColumnTasksQuerySchema.parse(request.query ?? {});
+      const data = await service.listBoardColumnTasks(actor(request), {
+        stageId: params.stageId,
+        taskListId: query.taskListId ?? null,
+        limit: query.limit,
+        offset: query.offset,
+      });
       return ok(reply, data);
     },
 
@@ -216,9 +233,15 @@ export function createTasksController(service: TasksService) {
     async moveTask(request: FastifyRequest, reply: FastifyReply) {
       const params = taskParamsSchema.parse(request.params);
       const body = moveTaskBodySchema.parse(request.body);
+      const placement =
+        body.place === "end"
+          ? ({ place: "end" } as const)
+          : body.beforeTaskId !== undefined
+            ? ({ beforeTaskId: body.beforeTaskId } as const)
+            : ({ afterTaskId: body.afterTaskId ?? null } as const);
       const data = await service.moveTask(actor(request), params.taskId, {
         stageId: body.stageId,
-        index: body.index,
+        placement,
         bodyOrgId: body.orgId,
       });
       return ok(reply, data);

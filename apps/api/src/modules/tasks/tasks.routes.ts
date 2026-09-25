@@ -76,6 +76,9 @@ export async function registerTaskRoutes(
   );
 
   app.get(`${base}/board`, { preHandler: reader }, (request, reply) => controller.getBoard(request, reply));
+  app.get(`${base}/board/columns/:stageId/tasks`, { preHandler: reader }, (request, reply) =>
+    controller.listBoardColumnTasks(request, reply),
+  );
   app.get(`${base}/tasks`, { preHandler: reader }, (request, reply) => controller.listTasks(request, reply));
   app.post(`${base}/tasks`, { preHandler: taskCreator, ...writeRateLimit }, (request, reply) =>
     controller.createTask(request, reply),

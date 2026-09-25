@@ -56,11 +56,31 @@ export type BoardList = {
   createdAt: string;
   updatedAt: string;
   tasks: BoardTask[];
+  /** True live total for this column (not tasks.length of the loaded prefix). */
+  taskCount: number;
+  hasMore: boolean;
+  nextOffset: number;
 };
 
 export type BoardData = {
   lists: BoardList[];
   labels: BoardLabel[];
+  limitPerColumn?: number;
+};
+
+/** Server move contract — replaces raw index (DECISIONS.md Board B+C). */
+export type MovePlacement =
+  | { place: "end" }
+  | { afterTaskId: string | null }
+  | { beforeTaskId: string };
+
+export type BoardColumnPage = {
+  stageId: string;
+  tasks: BoardTask[];
+  taskCount: number;
+  hasMore: boolean;
+  nextOffset: number;
+  page: { limit: number; offset: number; total: number };
 };
 
 export type OrgMember = {
@@ -77,15 +97,41 @@ export function getBoard(
   orgId: string,
   projectId: string,
   taskListId?: string | null,
+  limitPerColumn?: number,
 ) {
-  const query =
-    taskListId && taskListId !== "all"
-      ? `?taskListId=${encodeURIComponent(taskListId)}`
-      : "";
+  const params = new URLSearchParams();
+  if (taskListId && taskListId !== "all") {
+    params.set("taskListId", taskListId);
+  }
+  if (limitPerColumn != null) {
+    params.set("limitPerColumn", String(limitPerColumn));
+  }
+  const query = params.toString() ? `?${params.toString()}` : "";
   return apiRequest<BoardData>(`/api/v1/orgs/${orgId}/projects/${projectId}/board${query}`, {
     accessToken,
     orgId,
   });
+}
+
+export function listBoardColumnTasks(
+  accessToken: string,
+  orgId: string,
+  projectId: string,
+  stageId: string,
+  opts: { taskListId?: string | null; limit?: number; offset: number },
+) {
+  const params = new URLSearchParams();
+  params.set("offset", String(opts.offset));
+  if (opts.limit != null) {
+    params.set("limit", String(opts.limit));
+  }
+  if (opts.taskListId && opts.taskListId !== "all") {
+    params.set("taskListId", opts.taskListId);
+  }
+  return apiRequest<BoardColumnPage>(
+    `/api/v1/orgs/${orgId}/projects/${projectId}/board/columns/${stageId}/tasks?${params.toString()}`,
+    { accessToken, orgId },
+  );
 }
 
 export function listTaskLists(accessToken: string, orgId: string, projectId: string) {
@@ -276,7 +322,7 @@ export function moveTask(
   orgId: string,
   projectId: string,
   taskId: string,
-  body: { stageId: string; index: number },
+  body: { stageId: string } & MovePlacement,
 ) {
   return apiRequest<BoardTask>(`/api/v1/orgs/${orgId}/projects/${projectId}/tasks/${taskId}/move`, {
     method: "POST",

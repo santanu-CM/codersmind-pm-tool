@@ -2,19 +2,26 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { ApiError } from "../../lib/api";
 import {
+  appendColumnTasks,
+  applyTaskMove,
+  mergeMovedTask,
+  type ComputedMove,
+} from "./order";
+import {
   createTask,
   createStage,
   deleteTask,
   deleteStage,
   getBoard,
+  listBoardColumnTasks,
   listOrgMembers,
   moveTask,
   patchStage,
   reorderStages,
   type BoardData,
   type BoardTask,
+  type MovePlacement,
 } from "./api";
-import { applyTaskMove, mergeMovedTask, type ComputedMove } from "./order";
 
 export function boardQueryKey(
   orgId: string,
@@ -104,19 +111,28 @@ function invalidateBoard(
   }
 }
 
+function moveBody(move: ComputedMove): { stageId: string } & MovePlacement {
+  return { stageId: move.stageId, ...move.placement };
+}
+
 export function useBoard(
   accessToken: string | null,
   orgId: string | null,
   projectId: string | null,
   taskListFilter: string | null = null,
+  limitPerColumn?: number,
 ) {
   const queryClient = useQueryClient();
   const enabled = Boolean(accessToken && orgId && projectId);
   const filterKey = taskListFilter && taskListFilter !== "all" ? taskListFilter : null;
+  const cacheKey =
+    orgId && projectId
+      ? ([...boardQueryKey(orgId, projectId, filterKey), limitPerColumn ?? "default"] as const)
+      : (["board", "idle"] as const);
 
   const boardQuery = useQuery({
-    queryKey: orgId && projectId ? boardQueryKey(orgId, projectId, filterKey) : ["board", "idle"],
-    queryFn: () => getBoard(accessToken!, orgId!, projectId!, filterKey),
+    queryKey: cacheKey,
+    queryFn: () => getBoard(accessToken!, orgId!, projectId!, filterKey, limitPerColumn),
     enabled,
   });
 
@@ -128,28 +144,44 @@ export function useBoard(
 
   const moveMutation = useMutation({
     mutationFn: (move: ComputedMove) =>
-      moveTask(accessToken!, orgId!, projectId!, move.taskId, {
-        stageId: move.stageId,
-        index: move.index,
-      }),
+      moveTask(accessToken!, orgId!, projectId!, move.taskId, moveBody(move)),
     onMutate: (move) => {
-      const key = boardQueryKey(orgId!, projectId!, filterKey);
-      const snapshot = queryClient.getQueryData<BoardData>(key);
+      const snapshot = queryClient.getQueryData<BoardData>(cacheKey);
       if (snapshot) {
-        queryClient.setQueryData(key, applyTaskMove(snapshot, move));
+        queryClient.setQueryData(cacheKey, applyTaskMove(snapshot, move));
       }
-      void queryClient.cancelQueries({ queryKey: key });
+      void queryClient.cancelQueries({ queryKey: cacheKey });
       return { snapshot };
     },
     onError: (_error, _move, context) => {
-      if (context?.snapshot && orgId && projectId) {
-        queryClient.setQueryData(boardQueryKey(orgId, projectId, filterKey), context.snapshot);
+      if (context?.snapshot) {
+        queryClient.setQueryData(cacheKey, context.snapshot);
       }
     },
     onSuccess: (moved: BoardTask) => {
-      const key = boardQueryKey(orgId!, projectId!, filterKey);
-      queryClient.setQueryData<BoardData>(key, (current) =>
+      queryClient.setQueryData<BoardData>(cacheKey, (current) =>
         current ? mergeMovedTask(current, moved) : current,
+      );
+    },
+  });
+
+  const loadMoreMutation = useMutation({
+    mutationFn: (input: { stageId: string; offset: number; limit?: number }) =>
+      listBoardColumnTasks(accessToken!, orgId!, projectId!, input.stageId, {
+        taskListId: filterKey,
+        offset: input.offset,
+        limit: input.limit,
+      }),
+    onSuccess: (page) => {
+      queryClient.setQueryData<BoardData>(cacheKey, (current) =>
+        current
+          ? appendColumnTasks(current, page.stageId, {
+              tasks: page.tasks,
+              taskCount: page.taskCount,
+              hasMore: page.hasMore,
+              nextOffset: page.nextOffset,
+            })
+          : current,
       );
     },
   });
@@ -199,23 +231,22 @@ export function useBoard(
     mutationFn: (orderedIds: string[]) =>
       reorderStages(accessToken!, orgId!, projectId!, { orderedIds }),
     onMutate: (orderedIds) => {
-      const key = boardQueryKey(orgId!, projectId!, filterKey);
-      const snapshot = queryClient.getQueryData<BoardData>(key);
+      const snapshot = queryClient.getQueryData<BoardData>(cacheKey);
       if (snapshot) {
         const byId = new Map(snapshot.lists.map((list) => [list.id, list]));
         const lists = orderedIds
           .map((id) => byId.get(id))
           .filter((list): list is BoardData["lists"][number] => Boolean(list));
         if (lists.length === snapshot.lists.length) {
-          queryClient.setQueryData(key, { ...snapshot, lists });
+          queryClient.setQueryData(cacheKey, { ...snapshot, lists });
         }
       }
-      void queryClient.cancelQueries({ queryKey: key });
+      void queryClient.cancelQueries({ queryKey: cacheKey });
       return { snapshot };
     },
     onError: (_error, _ids, context) => {
-      if (context?.snapshot && orgId && projectId) {
-        queryClient.setQueryData(boardQueryKey(orgId, projectId, filterKey), context.snapshot);
+      if (context?.snapshot) {
+        queryClient.setQueryData(cacheKey, context.snapshot);
       }
     },
     onSuccess: () => {
@@ -227,6 +258,7 @@ export function useBoard(
     boardQuery,
     membersQuery,
     moveMutation,
+    loadMoreMutation,
     createMutation,
     deleteMutation,
     createListMutation,

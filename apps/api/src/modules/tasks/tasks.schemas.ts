@@ -28,9 +28,36 @@ export const labelParamsSchema = projectParamsSchema.extend({
   labelId: z.string().uuid(),
 });
 
+/** Per-column Kanban window — locked in DECISIONS.md (Board/Table/Gantt scale). */
+export const DEFAULT_BOARD_COLUMN_LIMIT = 50;
+export const MAX_BOARD_COLUMN_LIMIT = 100;
+
 export const boardQuerySchema = z
   .object({
     taskListId: z.string().uuid().optional(),
+    limitPerColumn: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_BOARD_COLUMN_LIMIT)
+      .default(DEFAULT_BOARD_COLUMN_LIMIT),
+  })
+  .strict();
+
+export const boardColumnParamsSchema = projectParamsSchema.extend({
+  stageId: z.string().uuid(),
+});
+
+export const boardColumnTasksQuerySchema = z
+  .object({
+    taskListId: z.string().uuid().optional(),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_BOARD_COLUMN_LIMIT)
+      .default(DEFAULT_BOARD_COLUMN_LIMIT),
+    offset: z.coerce.number().int().min(0).default(0),
   })
   .strict();
 
@@ -159,10 +186,27 @@ export const patchTaskBodySchema = z
 export const moveTaskBodySchema = z
   .object({
     stageId: z.string().uuid(),
-    index: z.number().int().min(0),
+    /** Insert after this sibling; `null` = start of the (taskListId, stageId) set. */
+    afterTaskId: z.string().uuid().nullable().optional(),
+    beforeTaskId: z.string().uuid().optional(),
+    /** True end of the full sibling set (even when the column is only partially loaded). */
+    place: z.literal("end").optional(),
     orgId: z.string().uuid().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((body, ctx) => {
+    const hasAfter = body.afterTaskId !== undefined;
+    const hasBefore = body.beforeTaskId !== undefined;
+    const hasPlace = body.place === "end";
+    const modes = [hasAfter, hasBefore, hasPlace].filter(Boolean).length;
+    if (modes !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide exactly one of afterTaskId, beforeTaskId, or place:"end"',
+        path: ["place"],
+      });
+    }
+  });
 
 export const createLabelBodySchema = z
   .object({

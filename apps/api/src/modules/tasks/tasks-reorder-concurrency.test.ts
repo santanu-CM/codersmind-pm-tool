@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import { compactMove } from "./tasks.order.js";
+import { compactMove, resolveMoveIndex } from "./tasks.order.js";
 import { createPrismaTasksRepository } from "./tasks.repository.js";
 
 function loadDatabaseUrl(): string {
@@ -68,12 +68,12 @@ type Fixture = {
   taskIds: string[];
 };
 
-async function seedList(prisma: PrismaClient, label: string): Promise<Fixture> {
+async function seedList(prisma: PrismaClient, label: string, count = 4): Promise<Fixture> {
   const orgId = crypto.randomUUID();
   const projectId = crypto.randomUUID();
   const listId = crypto.randomUUID();
   const taskListId = crypto.randomUUID();
-  const taskIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const taskIds = Array.from({ length: count }, () => crypto.randomUUID());
   await prisma.organization.create({
     data: { id: orgId, name: `Lock ${label}`, slug: `lock-${label}-${orgId.slice(0, 8)}` },
   });
@@ -110,7 +110,7 @@ async function positions(prisma: PrismaClient, listId: string, taskListId: strin
   return rows;
 }
 
-describe("task reorder FOR UPDATE concurrency", () => {
+describe("task reorder FOR UPDATE concurrency (anchor move contract)", () => {
   let prisma: PrismaClient;
 
   beforeAll(() => {
@@ -147,7 +147,9 @@ describe("task reorder FOR UPDATE concurrency", () => {
               select: { id: true },
               orderBy: [{ position: "asc" }, { id: "asc" }],
             });
-            const destIds = compactMove(destRows.map((row) => row.id), fixture.taskIds[0], 3);
+            const ids = destRows.map((row) => row.id);
+            const index = resolveMoveIndex(ids, fixture.taskIds[0], { place: "end" });
+            const destIds = compactMove(ids, fixture.taskIds[0], index);
             await Promise.all(
               destIds.map((id, position) => tx.task.update({ where: { id }, data: { position } })),
             );
@@ -173,7 +175,9 @@ describe("task reorder FOR UPDATE concurrency", () => {
               select: { id: true },
               orderBy: [{ position: "asc" }, { id: "asc" }],
             });
-            const destIds = compactMove(destRows.map((row) => row.id), fixture.taskIds[3], 0);
+            const ids = destRows.map((row) => row.id);
+            const index = resolveMoveIndex(ids, fixture.taskIds[3], { afterTaskId: null });
+            const destIds = compactMove(ids, fixture.taskIds[3], index);
             await Promise.all(
               destIds.map((id, position) => tx.task.update({ where: { id }, data: { position } })),
             );
@@ -202,7 +206,7 @@ describe("task reorder FOR UPDATE concurrency", () => {
   );
 
   it(
-    "serializes two concurrent repository moveTask calls without corrupting compact positions",
+    "serializes two concurrent repository moveTask calls (anchor contract) without corrupting compact positions",
     async () => {
       const fixture = await seedList(prisma, "repo");
       try {
@@ -215,7 +219,7 @@ describe("task reorder FOR UPDATE concurrency", () => {
             projectId: fixture.projectId,
             taskId: fixture.taskIds[0],
             destStageId: fixture.listId,
-            index: 3,
+            placement: { place: "end" },
             now,
           }),
           repo.moveTask({
@@ -223,7 +227,7 @@ describe("task reorder FOR UPDATE concurrency", () => {
             projectId: fixture.projectId,
             taskId: fixture.taskIds[3],
             destStageId: fixture.listId,
-            index: 0,
+            placement: { afterTaskId: null },
             now,
           }),
         ]);
@@ -232,6 +236,120 @@ describe("task reorder FOR UPDATE concurrency", () => {
         expect(rows.map((row) => row.position)).toEqual([0, 1, 2, 3]);
         expect(new Set(rows.map((row) => row.id)).size).toBe(4);
         expect(rows.map((row) => row.id).sort()).toEqual([...fixture.taskIds].sort());
+      } finally {
+        await prisma.organization.delete({ where: { id: fixture.orgId } }).catch(() => undefined);
+      }
+    },
+    20_000,
+  );
+
+  it(
+    "concurrent moves from two users on a partially loaded column stay compact (anchor + place:end)",
+    async () => {
+      // 12 tasks: client would only load a prefix of 3; moves still resolve against the full set.
+      const fixture = await seedList(prisma, "partial", 12);
+      try {
+        const repo = createPrismaTasksRepository(prisma);
+        const now = new Date("2026-09-14T12:00:00.000Z");
+        const loadedPrefix = fixture.taskIds.slice(0, 3);
+
+        const prefixPage = await repo.listBoardColumnTasks(fixture.orgId, fixture.projectId, {
+          stageId: fixture.listId,
+          taskListId: fixture.taskListId,
+          limit: 3,
+          offset: 0,
+        });
+        expect(prefixPage.total).toBe(12);
+        expect(prefixPage.rows.map((row) => row.id)).toEqual(loadedPrefix);
+
+        await Promise.all([
+          // User A: reorder within the loaded prefix via afterTaskId of a loaded neighbor.
+          repo.moveTask({
+            orgId: fixture.orgId,
+            projectId: fixture.projectId,
+            taskId: loadedPrefix[2],
+            destStageId: fixture.listId,
+            placement: { afterTaskId: loadedPrefix[0] },
+            now,
+          }),
+          // User B: drop at true end while hasMore would be true on the client.
+          repo.moveTask({
+            orgId: fixture.orgId,
+            projectId: fixture.projectId,
+            taskId: loadedPrefix[1],
+            destStageId: fixture.listId,
+            placement: { place: "end" },
+            now,
+          }),
+        ]);
+
+        const rows = await positions(prisma, fixture.listId, fixture.taskListId);
+        expect(rows.map((row) => row.position)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        expect(new Set(rows.map((row) => row.id)).size).toBe(12);
+        expect(rows.map((row) => row.id).sort()).toEqual([...fixture.taskIds].sort());
+        // Whichever commit won the race for place:end, that task is at the true end.
+        expect([loadedPrefix[1], loadedPrefix[2]]).toContain(rows.at(-1)?.id);
+      } finally {
+        await prisma.organization.delete({ where: { id: fixture.orgId } }).catch(() => undefined);
+      }
+    },
+    20_000,
+  );
+
+  it(
+    "listBoardColumnTasks (load-more) during an in-flight FOR UPDATE move does not leave duplicate positions",
+    async () => {
+      const fixture = await seedList(prisma, "loadmore", 10);
+      try {
+        const repo = createPrismaTasksRepository(prisma);
+        const releaseMove = deferred();
+        const moveLocked = deferred();
+
+        const moveTx = prisma.$transaction(
+          async (tx) => {
+            await lockListTasks(tx, fixture.orgId, fixture.taskListId, fixture.listId);
+            moveLocked.resolve();
+            await releaseMove.promise;
+            const destRows = await tx.task.findMany({
+              where: {
+                orgId: fixture.orgId,
+                projectId: fixture.projectId,
+                taskListId: fixture.taskListId,
+                stageId: fixture.listId,
+                deletedAt: null,
+              },
+              select: { id: true },
+              orderBy: [{ position: "asc" }, { id: "asc" }],
+            });
+            const ids = destRows.map((row) => row.id);
+            const index = resolveMoveIndex(ids, fixture.taskIds[0], { place: "end" });
+            const destIds = compactMove(ids, fixture.taskIds[0], index);
+            await Promise.all(
+              destIds.map((id, position) => tx.task.update({ where: { id }, data: { position } })),
+            );
+          },
+          { timeout: 15_000 },
+        );
+
+        await moveLocked.promise;
+
+        // Load-more while the move still holds the row locks — must not corrupt; after commit, compact.
+        const midPage = await repo.listBoardColumnTasks(fixture.orgId, fixture.projectId, {
+          stageId: fixture.listId,
+          taskListId: fixture.taskListId,
+          limit: 3,
+          offset: 3,
+        });
+        expect(midPage.total).toBe(10);
+        expect(midPage.rows.length).toBe(3);
+
+        releaseMove.resolve();
+        await moveTx;
+
+        const rows = await positions(prisma, fixture.listId, fixture.taskListId);
+        expect(rows.map((row) => row.position)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        expect(rows.at(-1)?.id).toBe(fixture.taskIds[0]);
+        expect(new Set(rows.map((row) => row.id)).size).toBe(10);
       } finally {
         await prisma.organization.delete({ where: { id: fixture.orgId } }).catch(() => undefined);
       }

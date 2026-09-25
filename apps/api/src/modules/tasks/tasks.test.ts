@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { OrgRole, TaskPriority } from "@prisma/client";
-import { ErrorCode } from "../../errors.js";
+import { AppError, ErrorCode } from "../../errors.js";
 import { formatCalendarDate, parseCalendarDate } from "./tasks.dates.js";
 import { noopTaskEventPublisher, type TaskEventPublisher } from "./tasks.events.js";
-import { compactMove } from "./tasks.order.js";
+import { compactMove, resolveMoveIndex, MoveAnchorError } from "./tasks.order.js";
 import type {
+  BoardColumnPageQuery,
   CreateTaskInput,
   LabelRecord,
+  ListTasksPageQuery,
   MemberRef,
   MoveTaskInput,
   ProjectRef,
@@ -272,7 +274,7 @@ class FakeRepo implements TasksRepository {
   async listTasksPage(
     orgId: string,
     projectId: string,
-    query: import("./tasks.repository.js").ListTasksPageQuery,
+    query: ListTasksPageQuery,
   ) {
     const stageById = new Map(this.lists.map((row) => [row.id, row]));
     let all = this.tasks.filter(
@@ -332,6 +334,43 @@ class FakeRepo implements TasksRepository {
       return a.id.localeCompare(b.id);
     });
     return { rows: all.slice(query.offset, query.offset + query.limit), total: all.length };
+  }
+  async listBoardColumnTasks(orgId: string, projectId: string, query: BoardColumnPageQuery) {
+    const taskListPos = new Map(this.taskLists.map((row) => [row.id, row.position]));
+    let all = this.tasks.filter(
+      (row) =>
+        row.orgId === orgId &&
+        row.projectId === projectId &&
+        row.stageId === query.stageId &&
+        !row.deletedAt &&
+        (!query.taskListId || row.taskListId === query.taskListId),
+    );
+    all.sort((a, b) => {
+      if (!query.taskListId) {
+        const la = taskListPos.get(a.taskListId) ?? 0;
+        const lb = taskListPos.get(b.taskListId) ?? 0;
+        if (la !== lb) {
+          return la - lb;
+        }
+      }
+      return a.position - b.position || a.id.localeCompare(b.id);
+    });
+    return { rows: all.slice(query.offset, query.offset + query.limit), total: all.length };
+  }
+  async countTasksByStage(orgId: string, projectId: string, filterTaskListId?: string | null) {
+    const out = new Map<string, number>();
+    for (const task of this.tasks) {
+      if (
+        task.orgId !== orgId ||
+        task.projectId !== projectId ||
+        task.deletedAt ||
+        (filterTaskListId && task.taskListId !== filterTaskListId)
+      ) {
+        continue;
+      }
+      out.set(task.stageId, (out.get(task.stageId) ?? 0) + 1);
+    }
+    return out;
   }
   async findTask(orgId: string, projectId: string, taskId: string) {
     return (
@@ -460,20 +499,26 @@ class FakeRepo implements TasksRepository {
     if (!task || !dest) {
       return null;
     }
-    const destIds = compactMove(
-      this.tasks
-        .filter(
-          (row) =>
-            row.taskListId === task.taskListId &&
-            row.stageId === dest.id &&
-            row.projectId === input.projectId &&
-            !row.deletedAt,
-        )
-        .sort((a, b) => a.position - b.position)
-        .map((row) => row.id),
-      task.id,
-      input.index,
-    );
+    const destOrdered = this.tasks
+      .filter(
+        (row) =>
+          row.taskListId === task.taskListId &&
+          row.stageId === dest.id &&
+          row.projectId === input.projectId &&
+          !row.deletedAt,
+      )
+      .sort((a, b) => a.position - b.position)
+      .map((row) => row.id);
+    let index: number;
+    try {
+      index = resolveMoveIndex(destOrdered, task.id, input.placement);
+    } catch (error) {
+      if (error instanceof MoveAnchorError) {
+        throw new AppError(ErrorCode.TASK_MOVE_ANCHOR_INVALID, "Move anchor is not in the destination column", 400);
+      }
+      throw error;
+    }
+    const destIds = compactMove(destOrdered, task.id, index);
     if (task.stageId !== dest.id) {
       const source = this.tasks
         .filter(
@@ -856,7 +901,10 @@ describe("TasksService tasks", () => {
     expect(patched.priority).toBe("high");
     expect(patched.createdByUserId).toBe(CLIENT);
 
-    const moved = await svc.moveTask(client, created.id, { stageId: LIST_DONE, index: 0 });
+    const moved = await svc.moveTask(client, created.id, {
+      stageId: LIST_DONE,
+      placement: { afterTaskId: null },
+    });
     expect(moved.stageId).toBe(LIST_DONE);
 
     const child = await svc.createTask(client, {
@@ -879,7 +927,7 @@ describe("TasksService tasks", () => {
       statusCode: 403,
     });
     await expect(
-      svc.moveTask(client, others.id, { stageId: LIST_DONE, index: 0 }),
+      svc.moveTask(client, others.id, { stageId: LIST_DONE, placement: { afterTaskId: null } }),
     ).rejects.toMatchObject({
       code: ErrorCode.AUTH_FORBIDDEN,
       statusCode: 403,
@@ -926,10 +974,10 @@ describe("TasksService tasks", () => {
     await svc.patchTask(admin, created.id, { title: "Beta" });
     expect(repo.audits.rows.filter((row) => row.action === AuditAction.TASK_UPDATED)).toHaveLength(2);
 
-    await svc.moveTask(admin, created.id, { stageId: LIST_TODO, index: 0 });
+    await svc.moveTask(admin, created.id, { stageId: LIST_TODO, placement: { afterTaskId: null } });
     expect(repo.audits.rows.some((row) => row.action === AuditAction.TASK_MOVED)).toBe(false);
 
-    await svc.moveTask(admin, created.id, { stageId: LIST_DONE, index: 0 });
+    await svc.moveTask(admin, created.id, { stageId: LIST_DONE, placement: { place: "end" } });
     const moved = repo.audits.rows.find((row) => row.action === AuditAction.TASK_MOVED);
     expect(moved?.metadata).toMatchObject({
       fromStageId: LIST_TODO,
@@ -1119,7 +1167,7 @@ describe("TasksService tasks", () => {
     const events = new RecordingPublisher();
     const svc = service(repo, events);
     const task = await svc.createTask(admin, { title: "Do", stageId: LIST_TODO, taskListId: TASK_LIST_GENERAL });
-    const moved = await svc.moveTask(admin, task.id, { stageId: LIST_DONE, index: 0 });
+    const moved = await svc.moveTask(admin, task.id, { stageId: LIST_DONE, placement: { place: "end" } });
     expect(moved.stageId).toBe(LIST_DONE);
     expect(moved.completedAt).toBe(NOW.toISOString());
     expect(moved.position).toBe(0);
@@ -1277,6 +1325,238 @@ describe("TasksService tasks", () => {
       expect(page.tasks[0]?.id).toBe(first.id);
       expect(page.tasks[0]?.commentCount).toBe(7);
       expect(page.tasks[0]?.loggedSeconds).toBe(120);
+    });
+  });
+
+  describe("board prefix + anchor move contract", () => {
+    async function seedColumn(svc: ReturnType<typeof service>, count: number, stageId = LIST_TODO) {
+      const created = [];
+      for (let i = 0; i < count; i += 1) {
+        created.push(
+          await svc.createTask(admin, {
+            title: `C${String(i).padStart(2, "0")}`,
+            stageId,
+            taskListId: TASK_LIST_GENERAL,
+          }),
+        );
+      }
+      return created;
+    }
+
+    it("returns per-column prefix with true taskCount/hasMore/nextOffset", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      await seedColumn(svc, 12);
+      const board = await svc.getBoard(admin, { limitPerColumn: 5 });
+      const todo = board.lists.find((list) => list.id === LIST_TODO);
+      expect(todo?.tasks).toHaveLength(5);
+      expect(todo?.taskCount).toBe(12);
+      expect(todo?.hasMore).toBe(true);
+      expect(todo?.nextOffset).toBe(5);
+      expect(todo?.taskCount).not.toBe(todo?.tasks.length);
+
+      const page = await svc.listBoardColumnTasks(admin, {
+        stageId: LIST_TODO,
+        limit: 5,
+        offset: 5,
+      });
+      expect(page.tasks).toHaveLength(5);
+      expect(page.taskCount).toBe(12);
+      expect(page.hasMore).toBe(true);
+      expect(page.nextOffset).toBe(10);
+      expect(page.tasks.every((row) => !todo!.tasks.some((loaded) => loaded.id === row.id))).toBe(true);
+    });
+
+    it("reorder within a loaded prefix via afterTaskId lands at the absolute position", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      const created = await seedColumn(svc, 8);
+      const board = await svc.getBoard(admin, { limitPerColumn: 3 });
+      const loaded = board.lists.find((list) => list.id === LIST_TODO)!.tasks;
+      expect(loaded.map((row) => row.id)).toEqual(created.slice(0, 3).map((row) => row.id));
+
+      // Move the third loaded card after the first loaded neighbor.
+      const moved = await svc.moveTask(admin, loaded[2]!.id, {
+        stageId: LIST_TODO,
+        placement: { afterTaskId: loaded[0]!.id },
+      });
+      expect(moved.position).toBe(1);
+
+      const full = await svc.listBoardColumnTasks(admin, {
+        stageId: LIST_TODO,
+        limit: 100,
+        offset: 0,
+      });
+      expect(full.tasks.map((row) => row.id)).toEqual([
+        created[0]!.id,
+        created[2]!.id,
+        created[1]!.id,
+        created[3]!.id,
+        created[4]!.id,
+        created[5]!.id,
+        created[6]!.id,
+        created[7]!.id,
+      ]);
+    });
+
+    it('place:"end" on a column with hasMore=true lands at the TRUE end of the full column', async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      const created = await seedColumn(svc, 10);
+      const board = await svc.getBoard(admin, { limitPerColumn: 3 });
+      const todo = board.lists.find((list) => list.id === LIST_TODO)!;
+      expect(todo.hasMore).toBe(true);
+      expect(todo.tasks).toHaveLength(3);
+
+      // Client only "sees" the loaded window; place:end must still go past unloaded rows.
+      const moved = await svc.moveTask(admin, todo.tasks[0]!.id, {
+        stageId: LIST_TODO,
+        placement: { place: "end" },
+      });
+      expect(moved.position).toBe(9);
+
+      const full = await svc.listBoardColumnTasks(admin, {
+        stageId: LIST_TODO,
+        limit: 100,
+        offset: 0,
+      });
+      expect(full.tasks.at(-1)?.id).toBe(created[0]!.id);
+      expect(full.tasks.map((row) => row.position)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    });
+
+    it("load-more append while a move is in flight does not corrupt compact positions", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      const created = await seedColumn(svc, 10);
+      const board = await svc.getBoard(admin, { limitPerColumn: 3 });
+      const todo = board.lists.find((list) => list.id === LIST_TODO)!;
+
+      // Simulate FE: drag starts against prefix anchors, load-more races in parallel.
+      const [moved, more] = await Promise.all([
+        svc.moveTask(admin, todo.tasks[0]!.id, {
+          stageId: LIST_TODO,
+          placement: { afterTaskId: todo.tasks[1]!.id },
+        }),
+        svc.listBoardColumnTasks(admin, {
+          stageId: LIST_TODO,
+          limit: 3,
+          offset: todo.nextOffset,
+        }),
+      ]);
+
+      expect(moved.position).toBe(1);
+      expect(more.taskCount).toBe(10);
+      expect(more.tasks.length).toBeGreaterThan(0);
+
+      const full = await svc.listBoardColumnTasks(admin, {
+        stageId: LIST_TODO,
+        limit: 100,
+        offset: 0,
+      });
+      expect(full.tasks.map((row) => row.position)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(new Set(full.tasks.map((row) => row.id)).size).toBe(10);
+      expect(full.tasks.map((row) => row.id).sort()).toEqual(created.map((row) => row.id).sort());
+    });
+
+    it("cross-column move works when only a subset is loaded on source and destination", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      const todos = await seedColumn(svc, 8, LIST_TODO);
+      const dones = await seedColumn(svc, 6, LIST_DONE);
+
+      const board = await svc.getBoard(admin, { limitPerColumn: 2 });
+      const todoCol = board.lists.find((list) => list.id === LIST_TODO)!;
+      const doneCol = board.lists.find((list) => list.id === LIST_DONE)!;
+      expect(todoCol.tasks).toHaveLength(2);
+      expect(todoCol.taskCount).toBe(8);
+      expect(doneCol.tasks).toHaveLength(2);
+      expect(doneCol.taskCount).toBe(6);
+
+      const moving = todoCol.tasks[0]!;
+      const destAnchor = doneCol.tasks[0]!;
+      const moved = await svc.moveTask(admin, moving.id, {
+        stageId: LIST_DONE,
+        placement: { afterTaskId: destAnchor.id },
+      });
+      expect(moved.stageId).toBe(LIST_DONE);
+      expect(moved.position).toBe(1);
+
+      const after = await svc.getBoard(admin, { limitPerColumn: 100 });
+      const todoAfter = after.lists.find((list) => list.id === LIST_TODO)!;
+      const doneAfter = after.lists.find((list) => list.id === LIST_DONE)!;
+      expect(todoAfter.taskCount).toBe(7);
+      expect(doneAfter.taskCount).toBe(7);
+      expect(todoAfter.tasks.map((row) => row.id)).not.toContain(moving.id);
+      expect(doneAfter.tasks.map((row) => row.id)).toEqual([
+        dones[0]!.id,
+        todos[0]!.id,
+        dones[1]!.id,
+        dones[2]!.id,
+        dones[3]!.id,
+        dones[4]!.id,
+        dones[5]!.id,
+      ]);
+    });
+
+    it("rejects an afterTaskId that is not in the destination column sibling set", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      const [todoTask] = await seedColumn(svc, 1, LIST_TODO);
+      const [doneTask] = await seedColumn(svc, 1, LIST_DONE);
+      await expect(
+        svc.moveTask(admin, todoTask!.id, {
+          stageId: LIST_TODO,
+          placement: { afterTaskId: doneTask!.id },
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.TASK_MOVE_ANCHOR_INVALID, statusCode: 400 });
+    });
+
+    it("taskCount stays correct after add, move in, move out, and delete", async () => {
+      const repo = new FakeRepo();
+      seedLists(repo);
+      const svc = service(repo);
+      const todos = await seedColumn(svc, 4, LIST_TODO);
+      await seedColumn(svc, 2, LIST_DONE);
+
+      let board = await svc.getBoard(admin, { limitPerColumn: 2 });
+      expect(board.lists.find((list) => list.id === LIST_TODO)?.taskCount).toBe(4);
+      expect(board.lists.find((list) => list.id === LIST_DONE)?.taskCount).toBe(2);
+      // Header must never report the loaded-window length as the total.
+      expect(board.lists.find((list) => list.id === LIST_TODO)?.tasks.length).toBe(2);
+
+      const added = await svc.createTask(admin, {
+        title: "New",
+        stageId: LIST_TODO,
+        taskListId: TASK_LIST_GENERAL,
+      });
+      board = await svc.getBoard(admin, { limitPerColumn: 2 });
+      expect(board.lists.find((list) => list.id === LIST_TODO)?.taskCount).toBe(5);
+
+      // Move into Done (out of Todo).
+      await svc.moveTask(admin, added.id, { stageId: LIST_DONE, placement: { place: "end" } });
+      board = await svc.getBoard(admin, { limitPerColumn: 2 });
+      expect(board.lists.find((list) => list.id === LIST_TODO)?.taskCount).toBe(4);
+      expect(board.lists.find((list) => list.id === LIST_DONE)?.taskCount).toBe(3);
+
+      // Move back out of Done into Todo.
+      await svc.moveTask(admin, added.id, { stageId: LIST_TODO, placement: { place: "end" } });
+      board = await svc.getBoard(admin, { limitPerColumn: 2 });
+      expect(board.lists.find((list) => list.id === LIST_TODO)?.taskCount).toBe(5);
+      expect(board.lists.find((list) => list.id === LIST_DONE)?.taskCount).toBe(2);
+
+      await svc.deleteTask(admin, todos[0]!.id);
+      board = await svc.getBoard(admin, { limitPerColumn: 2 });
+      expect(board.lists.find((list) => list.id === LIST_TODO)?.taskCount).toBe(4);
+      expect(board.lists.find((list) => list.id === LIST_DONE)?.taskCount).toBe(2);
+      expect(board.lists.find((list) => list.id === LIST_TODO)?.taskCount).not.toBe(
+        board.lists.find((list) => list.id === LIST_TODO)?.tasks.length,
+      );
     });
   });
 });

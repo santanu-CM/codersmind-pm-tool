@@ -1,5 +1,4 @@
 {
-  "title": "Board",
   "loading": "Loading the board…",
   "loadError": "The board could not be loaded.",
   "noProjectTitle": "No project selected",
@@ -7,6 +6,8 @@
   "noListsTitle": "No columns yet",
   "noListsBody": "This project does not have any board columns yet.",
   "emptyColumn": "No tasks in this column.",
+  "loadMore": "Load more ({{remaining}} remaining)",
+  "loadMorePending": "Loading…",
   "addTask": "Add task",
   "addTaskPlaceholder": "Task title",
   "addTaskSubmit": "Add",
@@ -98,7 +99,6 @@
     "deleteConfirmAction": "Delete"
   },
   "table": {
-    "title": "Table",
     "loading": "Loading the table…",
     "loadError": "The table could not be loaded.",
     "empty": "No tasks in this project yet.",

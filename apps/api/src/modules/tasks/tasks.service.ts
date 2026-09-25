@@ -7,6 +7,8 @@ import type { NotificationsService } from "../notifications/notifications.servic
 import { formatCalendarDate, parseCalendarDate } from "./tasks.dates.js";
 import type { TaskEventPublisher } from "./tasks.events.js";
 import { isPermutation } from "./tasks.order.js";
+import type { MovePlacement } from "./tasks.order.js";
+import { DEFAULT_BOARD_COLUMN_LIMIT } from "./tasks.schemas.js";
 import { isTaskNestingDbError, type LabelRecord, type StageRecord, type TaskListRecord, type TaskRecord, type TasksRepository } from "./tasks.repository.js";
 
 const MAX_ASSIGNEES = 25;
@@ -320,57 +322,113 @@ export class TasksService {
     return rows.map(toPublicTaskList);
   }
 
-  async getBoard(actor: Actor, filterTaskListId?: string | null) {
+  async getBoard(
+    actor: Actor,
+    input: { taskListId?: string | null; limitPerColumn?: number } = {},
+  ) {
     await this.requireVisibleProject(actor);
+    const filterTaskListId = input.taskListId ?? null;
+    const limitPerColumn = input.limitPerColumn ?? DEFAULT_BOARD_COLUMN_LIMIT;
     if (filterTaskListId) {
       const taskList = await this.repo.findTaskList(actor.orgId, actor.projectId, filterTaskListId);
       if (!taskList) {
         throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
       }
     }
-    const [lists, taskLists, tasks, labels, commentCounts, loggedSeconds] = await Promise.all([
+    const [lists, labels, countsByStage] = await Promise.all([
       this.repo.listStages(actor.orgId, actor.projectId),
-      this.repo.listTaskLists(actor.orgId, actor.projectId),
-      this.repo.listTasks(actor.orgId, actor.projectId, filterTaskListId ?? null),
       this.repo.listLabels(actor.orgId, actor.projectId),
-      this.repo.countCommentsByTask(actor.orgId, actor.projectId),
-      this.repo.sumLoggedSecondsByTask(actor.orgId, actor.projectId),
+      this.repo.countTasksByStage(actor.orgId, actor.projectId, filterTaskListId),
     ]);
-    const taskListPosition = new Map(taskLists.map((row) => [row.id, row.position]));
-    const sortedTasks = [...tasks].sort((a, b) => {
-      if (!filterTaskListId) {
-        const listPosA = taskListPosition.get(a.taskListId) ?? 0;
-        const listPosB = taskListPosition.get(b.taskListId) ?? 0;
-        if (listPosA !== listPosB) {
-          return listPosA - listPosB;
-        }
-      }
-      if (a.position !== b.position) {
-        return a.position - b.position;
-      }
-      return a.id.localeCompare(b.id);
-    });
-    const byList = new Map<string, ReturnType<typeof toPublicTask>[]>();
-    for (const list of lists) {
-      byList.set(list.id, []);
-    }
-    for (const task of sortedTasks) {
-      const bucket = byList.get(task.stageId);
-      if (bucket) {
-        bucket.push(
+
+    const columns = await Promise.all(
+      lists.map(async (list) => {
+        const page = await this.repo.listBoardColumnTasks(actor.orgId, actor.projectId, {
+          stageId: list.id,
+          taskListId: filterTaskListId,
+          limit: limitPerColumn,
+          offset: 0,
+        });
+        const taskCount = countsByStage.get(list.id) ?? page.total;
+        const loaded = page.rows.length;
+        return {
+          stage: list,
+          rows: page.rows,
+          taskCount,
+          hasMore: loaded < taskCount,
+          nextOffset: loaded,
+        };
+      }),
+    );
+
+    const loadedIds = columns.flatMap((column) => column.rows.map((row) => row.id));
+    const [commentCounts, loggedSeconds] = await Promise.all([
+      this.repo.countCommentsForTaskIds(actor.orgId, actor.projectId, loadedIds),
+      this.repo.sumLoggedSecondsForTaskIds(actor.orgId, actor.projectId, loadedIds),
+    ]);
+
+    return {
+      lists: columns.map((column) => ({
+        ...toPublicStage(column.stage),
+        tasks: column.rows.map((task) =>
           toPublicTask(task, {
             commentCount: commentCounts.get(task.id) ?? 0,
             loggedSeconds: loggedSeconds.get(task.id) ?? 0,
           }),
-        );
-      }
-    }
-    return {
-      lists: lists.map((list) => ({
-        ...toPublicStage(list),
-        tasks: byList.get(list.id) ?? [],
+        ),
+        taskCount: column.taskCount,
+        hasMore: column.hasMore,
+        nextOffset: column.nextOffset,
       })),
       labels: labels.map(toPublicLabel),
+      limitPerColumn,
+    };
+  }
+
+  async listBoardColumnTasks(
+    actor: Actor,
+    input: {
+      stageId: string;
+      taskListId?: string | null;
+      limit: number;
+      offset: number;
+    },
+  ) {
+    await this.requireVisibleProject(actor);
+    const stage = await this.repo.findStage(actor.orgId, actor.projectId, input.stageId);
+    if (!stage) {
+      throw new AppError(ErrorCode.STAGE_NOT_FOUND, "Stage not found", 404);
+    }
+    if (input.taskListId) {
+      const taskList = await this.repo.findTaskList(actor.orgId, actor.projectId, input.taskListId);
+      if (!taskList) {
+        throw new AppError(ErrorCode.TASK_LIST_NOT_FOUND, "Task list not found", 404);
+      }
+    }
+    const page = await this.repo.listBoardColumnTasks(actor.orgId, actor.projectId, {
+      stageId: input.stageId,
+      taskListId: input.taskListId ?? null,
+      limit: input.limit,
+      offset: input.offset,
+    });
+    const taskIds = page.rows.map((row) => row.id);
+    const [commentCounts, loggedSeconds] = await Promise.all([
+      this.repo.countCommentsForTaskIds(actor.orgId, actor.projectId, taskIds),
+      this.repo.sumLoggedSecondsForTaskIds(actor.orgId, actor.projectId, taskIds),
+    ]);
+    const loadedEnd = input.offset + page.rows.length;
+    return {
+      stageId: input.stageId,
+      tasks: page.rows.map((task) =>
+        toPublicTask(task, {
+          commentCount: commentCounts.get(task.id) ?? 0,
+          loggedSeconds: loggedSeconds.get(task.id) ?? 0,
+        }),
+      ),
+      taskCount: page.total,
+      hasMore: loadedEnd < page.total,
+      nextOffset: loadedEnd,
+      page: { limit: input.limit, offset: input.offset, total: page.total },
     };
   }
 
@@ -679,7 +737,11 @@ export class TasksService {
     return { deleted: true };
   }
 
-  async moveTask(actor: Actor, taskId: string, input: { stageId: string; index: number; bodyOrgId?: string }) {
+  async moveTask(
+    actor: Actor,
+    taskId: string,
+    input: { stageId: string; placement: MovePlacement; bodyOrgId?: string },
+  ) {
     void input.bodyOrgId;
     await this.requireVisibleProject(actor);
     const existing = await this.repo.findTask(actor.orgId, actor.projectId, taskId);
@@ -695,32 +757,40 @@ export class TasksService {
     const source = listChanged
       ? await this.repo.findStage(actor.orgId, actor.projectId, existing.stageId)
       : null;
-    const moved = await this.repo.moveTask({
-      orgId: actor.orgId,
-      projectId: actor.projectId,
-      taskId,
-      destStageId: input.stageId,
-      index: input.index,
-      now: this.clock.now(),
-      ...(listChanged
-        ? {
-            audit: {
-              orgId: actor.orgId,
-              actorUserId: actor.userId,
-              action: AuditAction.TASK_MOVED,
-              resourceType: "task",
-              resourceId: taskId,
-              taskId,
-              metadata: {
-                fromStageId: existing.stageId,
-                fromName: source?.name ?? existing.stageId,
-                toStageId: dest.id,
-                toName: dest.name,
+    let moved: TaskRecord | null;
+    try {
+      moved = await this.repo.moveTask({
+        orgId: actor.orgId,
+        projectId: actor.projectId,
+        taskId,
+        destStageId: input.stageId,
+        placement: input.placement,
+        now: this.clock.now(),
+        ...(listChanged
+          ? {
+              audit: {
+                orgId: actor.orgId,
+                actorUserId: actor.userId,
+                action: AuditAction.TASK_MOVED,
+                resourceType: "task",
+                resourceId: taskId,
+                taskId,
+                metadata: {
+                  fromStageId: existing.stageId,
+                  fromName: source?.name ?? existing.stageId,
+                  toStageId: dest.id,
+                  toName: dest.name,
+                },
               },
-            },
-          }
-        : {}),
-    });
+            }
+          : {}),
+      });
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw error;
+      }
+      throw error;
+    }
     if (!moved) {
       throw new AppError(ErrorCode.TASK_NOT_FOUND, "Task not found", 404);
     }

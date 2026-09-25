@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import type { OrgRole } from "@prisma/client";
-import { ErrorCode } from "../../errors.js";
+import { AppError, ErrorCode } from "../../errors.js";
 import type { AuthRepository, AuthUserRecord } from "../auth/auth.repository.js";
 import { createJwtSigner } from "../auth/auth.jwt.js";
 import { createAuthGuards } from "../../plugins/auth-guards.js";
@@ -11,8 +11,10 @@ import { noopTaskEventPublisher } from "./tasks.events.js";
 import { registerTaskRoutes } from "./tasks.routes.js";
 import { TasksService } from "./tasks.service.js";
 import type {
+  BoardColumnPageQuery,
   CreateTaskInput,
   LabelRecord,
+  ListTasksPageQuery,
   MemberRef,
   MoveTaskInput,
   ProjectRef,
@@ -22,7 +24,7 @@ import type {
   TasksRepository,
   UpdateTaskInput,
 } from "./tasks.repository.js";
-import { compactMove } from "./tasks.order.js";
+import { compactMove, resolveMoveIndex, MoveAnchorError } from "./tasks.order.js";
 import { createMemoryAudits, type AuditWriteInput } from "../../lib/audit.js";
 
 const ORG_A = "00000000-0000-4000-8000-000000000011";
@@ -321,11 +323,7 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
         (!filterTaskListId || row.taskListId === filterTaskListId),
     );
   }
-  async listTasksPage(
-    orgId: string,
-    projectId: string,
-    query: import("./tasks.repository.js").ListTasksPageQuery,
-  ) {
+  async listTasksPage(orgId: string, projectId: string, query: ListTasksPageQuery) {
     const stageById = new Map(this.lists.map((row) => [row.id, row]));
     let all = this.tasks.filter(
       (row) => row.orgId === orgId && row.projectId === projectId && !row.deletedAt,
@@ -364,6 +362,33 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     }
     all.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
     return { rows: all.slice(query.offset, query.offset + query.limit), total: all.length };
+  }
+  async listBoardColumnTasks(orgId: string, projectId: string, query: BoardColumnPageQuery) {
+    let all = this.tasks.filter(
+      (row) =>
+        row.orgId === orgId &&
+        row.projectId === projectId &&
+        row.stageId === query.stageId &&
+        !row.deletedAt &&
+        (!query.taskListId || row.taskListId === query.taskListId),
+    );
+    all.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+    return { rows: all.slice(query.offset, query.offset + query.limit), total: all.length };
+  }
+  async countTasksByStage(orgId: string, projectId: string, filterTaskListId?: string | null) {
+    const out = new Map<string, number>();
+    for (const task of this.tasks) {
+      if (
+        task.orgId !== orgId ||
+        task.projectId !== projectId ||
+        task.deletedAt ||
+        (filterTaskListId && task.taskListId !== filterTaskListId)
+      ) {
+        continue;
+      }
+      out.set(task.stageId, (out.get(task.stageId) ?? 0) + 1);
+    }
+    return out;
   }
   async findTask(orgId: string, projectId: string, taskId: string) {
     return (
@@ -460,14 +485,20 @@ class Store implements AuthRepository, OrgRepository, TasksRepository {
     if (!task || !dest) {
       return null;
     }
-    const destIds = compactMove(
-      this.tasks
-        .filter((row) => row.taskListId === task.taskListId && row.stageId === dest.id && !row.deletedAt)
-        .sort((a, b) => a.position - b.position)
-        .map((row) => row.id),
-      task.id,
-      input.index,
-    );
+    const destOrdered = this.tasks
+      .filter((row) => row.taskListId === task.taskListId && row.stageId === dest.id && !row.deletedAt)
+      .sort((a, b) => a.position - b.position)
+      .map((row) => row.id);
+    let index: number;
+    try {
+      index = resolveMoveIndex(destOrdered, task.id, input.placement);
+    } catch (error) {
+      if (error instanceof MoveAnchorError) {
+        throw new AppError(ErrorCode.TASK_MOVE_ANCHOR_INVALID, "Move anchor is not in the destination column", 400);
+      }
+      throw error;
+    }
+    const destIds = compactMove(destOrdered, task.id, index);
     destIds.forEach((id, position) => {
       const row = this.tasks.find((item) => item.id === id);
       if (row) {
@@ -912,7 +943,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${task.id}/move`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { stageId: LIST_A_DONE, index: 0 },
+      payload: { stageId: LIST_A_DONE, place: "end" },
     });
     expect(moved.statusCode).toBe(200);
     expect((moved.json() as { data: { stageId: string } }).data.stageId).toBe(LIST_A_DONE);
@@ -946,7 +977,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${TASK_A}/move`,
       headers: { authorization: `Bearer ${harness.tokenClient}`, "content-type": "application/json" },
-      payload: { stageId: LIST_A_DONE, index: 0 },
+      payload: { stageId: LIST_A_DONE, place: "end" },
     });
     expect(foreignMove.statusCode).toBe(403);
     expect(errorCode(foreignMove.json())).toBe(ErrorCode.AUTH_FORBIDDEN);
@@ -1037,7 +1068,7 @@ describe("task tenant isolation", () => {
       method: "POST",
       url: `/api/v1/orgs/${ORG_A}/projects/${PROJECT_A1}/tasks/${taskId}/move`,
       headers: { authorization: `Bearer ${harness.tokenA}`, "content-type": "application/json" },
-      payload: { stageId: LIST_A_DONE, index: 0 },
+      payload: { stageId: LIST_A_DONE, place: "end" },
     });
     expect(moved.statusCode).toBe(200);
     expect((moved.json() as { data: { stageId: string; completedAt: string | null } }).data.stageId).toBe(

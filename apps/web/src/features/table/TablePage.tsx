@@ -182,10 +182,16 @@ export function TablePage() {
     }
     const labels = labelsQuery.data ?? [];
     return {
-      lists: stages.map((stage) => ({
-        ...stage,
-        tasks: [...byId.values()].filter((task) => task.stageId === stage.id),
-      })),
+      lists: stages.map((stage) => {
+        const tasks = [...byId.values()].filter((task) => task.stageId === stage.id);
+        return {
+          ...stage,
+          tasks,
+          taskCount: tasks.length,
+          hasMore: false,
+          nextOffset: tasks.length,
+        };
+      }),
       labels,
     };
   }, [tasksQuery.data, childrenQuery.data, labelsQuery.data]);
@@ -223,8 +229,7 @@ export function TablePage() {
   if (tasksQuery.isError || !tasksQuery.data) {
     return (
       <div className="px-8 py-10">
-        <h1 className="text-heading font-semibold text-neutral-900">{t("table.title")}</h1>
-        <p className="mt-2 text-body text-danger" role="alert">
+        <p className="text-body text-danger" role="alert">
           {tasksQuery.error ? apiErrorMessage(tc, tasksQuery.error) : t("table.loadError")}
         </p>
       </div>
@@ -235,9 +240,6 @@ export function TablePage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-3">
-        <h1 className="text-heading font-semibold text-neutral-900">{t("table.title")}</h1>
-      </div>
       {deleteMutation.isError ? (
         <p className="px-6 pt-3 text-caption text-danger" role="alert">
           {deleteErrorMessage(t, tc, deleteMutation.error)}

@@ -29,6 +29,7 @@ import {
   columnSortId,
   columnsFromBoard,
   computedMoveFromColumns,
+  mergeBoardIdsIntoColumns,
   moveItemInColumns,
   parseColumnSortId,
   parseListDropId,
@@ -87,6 +88,7 @@ export function BoardView({
   canWrite,
   canCreate,
   canManageLists,
+  cardDragEnabled,
   userId,
   role,
   createPending,
@@ -99,6 +101,7 @@ export function BoardView({
   deleteListPending,
   deleteListError,
   deleteListTargetId,
+  loadMorePendingStageId,
   onCreate,
   onCreateList,
   onRenameList,
@@ -106,6 +109,7 @@ export function BoardView({
   onClearDeleteListError,
   onReorderLists,
   onMove,
+  onLoadMore,
   onOpenTask,
   onDeleteTask,
 }: {
@@ -115,6 +119,8 @@ export function BoardView({
   canWrite: boolean;
   canCreate: boolean;
   canManageLists: boolean;
+  /** False on "All lists" — card DnD disabled per DECISIONS.md. */
+  cardDragEnabled: boolean;
   userId: string | undefined;
   role: string | undefined;
   createPending: boolean;
@@ -127,6 +133,7 @@ export function BoardView({
   deleteListPending: boolean;
   deleteListError?: string;
   deleteListTargetId?: string | null;
+  loadMorePendingStageId?: string | null;
   onCreate: (stageId: string, title: string) => Promise<void> | void;
   onCreateList: (name: string, isDoneColumn: boolean) => Promise<void> | void;
   onRenameList: (
@@ -137,6 +144,7 @@ export function BoardView({
   onClearDeleteListError: () => void;
   onReorderLists: (orderedIds: string[]) => void;
   onMove: (move: ComputedMove) => void;
+  onLoadMore: (stageId: string) => void;
   onOpenTask: (taskId: string) => void;
   onDeleteTask: (task: BoardTask) => void;
 }) {
@@ -177,6 +185,30 @@ export function BoardView({
     // writeColumnOrder is stable enough for this sync; boardListKey drives the effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boardListKey]);
+
+  // Load-more (or any prefix growth) while a card drag is active: fold new ids
+  // into draft + origin so the window stays coherent and the in-flight drop
+  // still resolves against the loaded prefix.
+  const boardTaskKey = board.lists.map((list) => `${list.id}:${list.tasks.map((t) => t.id).join(",")}`).join("|");
+  useEffect(() => {
+    const draftNow = draftRef.current;
+    if (!draftNow) {
+      return;
+    }
+    const mergedDraft = mergeBoardIdsIntoColumns(draftNow, board);
+    if (mergedDraft !== draftNow) {
+      writeDraft(mergedDraft);
+    }
+    const originNow = originRef.current;
+    if (originNow) {
+      const mergedOrigin = mergeBoardIdsIntoColumns(originNow, board);
+      if (mergedOrigin !== originNow) {
+        originRef.current = mergedOrigin;
+      }
+    }
+    // boardTaskKey is the intentional dependency (prefix growth).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardTaskKey]);
 
   const membersById = useMemo(
     () => new Map(members.map((member) => [member.userId, member])),
@@ -229,6 +261,7 @@ export function BoardView({
 
   const columnSortIds = orderedListIds.map((id) => columnSortId(id));
   const listCount = board.lists.length;
+  const canDragCards = cardDragEnabled && (canWrite || canCreate);
 
   const columns = lists.map((list) => (
     <BoardColumn
@@ -238,7 +271,7 @@ export function BoardView({
       titlesById={titlesById}
       timeZone={timeZone}
       canCreate={canCreate}
-      canDrag={canWrite || canCreate}
+      canDrag={canDragCards}
       canManageLists={canManageLists}
       listCount={listCount}
       userId={userId}
@@ -249,10 +282,12 @@ export function BoardView({
       renameError={renameListTargetId === list.id ? renameListError : undefined}
       deletePending={deleteListPending && deleteListTargetId === list.id}
       deleteError={deleteListTargetId === list.id ? deleteListError : undefined}
+      loadMorePending={loadMorePendingStageId === list.id}
       onCreate={(title) => onCreate(list.id, title)}
       onRename={(input) => onRenameList(list.id, input)}
       onDeleteList={() => onDeleteList(list.id)}
       onClearDeleteError={onClearDeleteListError}
+      onLoadMore={() => onLoadMore(list.id)}
       onOpenTask={openTask}
       onDeleteTask={onDeleteTask}
     />
@@ -277,7 +312,6 @@ export function BoardView({
     </div>
   );
 
-  const canDragCards = canWrite || canCreate;
   const needsDnd = canDragCards || canManageLists;
 
   if (board.lists.length === 0 && !canManageLists) {
@@ -322,6 +356,10 @@ export function BoardView({
       writeColumnOrder(order);
       setActiveDragType("column");
       setActiveId(String(event.active.id));
+      return;
+    }
+    if (!canDragCards) {
+      skipClickRef.current = false;
       return;
     }
     const origin = columnsFromBoard(board);
@@ -384,7 +422,10 @@ export function BoardView({
     if (overId) {
       next = moveItemInColumns(next, String(event.active.id), overId) ?? next;
     }
-    const move = computedMoveFromColumns(origin, next, String(event.active.id));
+    const move = computedMoveFromColumns(origin, next, String(event.active.id), {
+      overId,
+      hasMoreByStage: Object.fromEntries(board.lists.map((list) => [list.id, list.hasMore])),
+    });
     if (move) {
       onMove(move);
     }
