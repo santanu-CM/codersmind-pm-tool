@@ -83,6 +83,7 @@ func main() {
 	if _, err := c.AddFunc(cfg.CronSpec, func() {
 		jobs.DueDateReminders(ctx)
 		jobs.FileCleanup(ctx)
+		jobs.ProjectDailyStats(ctx)
 	}); err != nil {
 		slog.Error("cron_invalid", "err", err.Error())
 		os.Exit(1)
@@ -93,6 +94,7 @@ func main() {
 	if cfg.RunOnStart {
 		jobs.DueDateReminders(ctx)
 		jobs.FileCleanup(ctx)
+		jobs.ProjectDailyStats(ctx)
 	}
 
 	<-ctx.Done()

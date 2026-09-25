@@ -18,6 +18,9 @@
 - [ ] Scale architecture note + load test plan approved
 - [x] Auth module (backend + frontend)
 - [x] Projects module
+- [x] Project Overview Summary + Activities (burnup snapshots Option B,
+  due donut, time logged, timesheets My/All, paginated activities, People
+  tab; `recharts`; job-service daily upsert — [DECISIONS.md](DECISIONS.md))
 - [x] App shell nav IA — sidebar Home/Projects/Everything/Reports; no
   top-bar project switcher; `/projects` list+search+create (admin|manager);
   per-project tabs; Task at `/tasks/board`|/table with legacy redirects;
@@ -70,8 +73,7 @@
 - [ ] Testing/QA pass complete
 
 ### In progress
-- (none) — members/invites pagination + export implemented 2026-09-24;
-  awaiting review before commit.
+- (none)
 
 ### Blocked / open questions
 - Node API framework locked: Fastify. ORM locked: Prisma.
@@ -80,6 +82,7 @@
 - Pagination growth-risk standing note in DECISIONS.md — Tasks/Board next.
 
 ### Next up
-- After pagination confirm: Section 3e slice 2 (enqueue + Go consumer + invites).
+- Smoke Overview Summary/Activities in the browser (need ≥2 snapshot days for burnup chart).
 - Follow-ups (queued): project Time thin-wire; Discussion/Calendar; project Files; Section 5 reports; Everything All Tasks/Time/Activities; Gantt list filter.
 - Proofing/annotation or remaining polish.
+- After pagination confirm: Section 3e slice 2 (enqueue + Go consumer + invites).

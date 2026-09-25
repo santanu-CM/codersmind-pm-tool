@@ -2,6 +2,15 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-09-25 — Overview Summary + Activities: burnup is **Option B only** —
+  forward-looking `project_daily_stats` (nightly job-service upsert +
+  idempotent today upsert on Summary GET). No audit/task-field backfill.
+  UI shows an honest empty state until ≥2 snapshot days. Time widget is
+  **logged-only** (no `estimatedMinutes`). Timesheets are Billable /
+  Non-billable only (no Void/None); My vs All (clients get My only).
+  Charts use `recharts`. Activities are cursor-paginated project audit
+  joins (`task_id` → project tasks); membership/settings edits not audited
+  yet. Overview sub-tabs: Summary | Activities | People.
 - 2026-09-24 — Tasks/Board/Table/Gantt scale design (growth-risk follow-through):
   **Problem:** `GET .../board` and `GET .../gantt` return the full live task
   set (board optional `taskListId` only). Table reuses `/board` and filters/

@@ -101,6 +101,7 @@ model Organization {
   importBatchRows    ImportBatchRow[]
   taskLabels         TaskLabel[]
   taskAssignees      TaskAssignee[]
+  projectDailyStats  ProjectDailyStat[]
 
   @@map("organizations")
 }
@@ -242,6 +243,7 @@ model Project {
   timeEntries     TimeEntry[]
   taskAttachments TaskAttachment[]
   importBatches   ImportBatch[]
+  dailyStats      ProjectDailyStat[]
 
   @@unique([id, orgId])
   @@index([orgId])
@@ -249,6 +251,25 @@ model Project {
   @@index([orgId, categoryId])
   @@index([orgId, statusId])
   @@map("projects")
+}
+
+/// Daily burnup snapshot (Option B — forward-looking only; no audit backfill).
+model ProjectDailyStat {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  statDate       DateTime @map("stat_date") @db.Date
+  totalTasks     Int      @map("total_tasks")
+  completedTasks Int      @map("completed_tasks")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org     Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project Project      @relation(fields: [projectId, orgId], references: [id, orgId], onDelete: Cascade)
+
+  @@unique([projectId, statDate])
+  @@index([orgId, projectId, statDate])
+  @@map("project_daily_stats")
 }
 
 /// Org-scoped project taxonomy (not task Labels). Shared across projects in a tenant.

@@ -14,6 +14,9 @@ import { createPrismaOrgRepository } from "./modules/orgs/orgs.repository.js";
 import { registerOrgRoutes } from "./modules/orgs/orgs.routes.js";
 import { registerRealtimeRoutes } from "./modules/realtime/realtime.routes.js";
 import { OrgService } from "./modules/orgs/orgs.service.js";
+import { createPrismaOverviewRepository } from "./modules/overview/overview.repository.js";
+import { registerOverviewRoutes } from "./modules/overview/overview.routes.js";
+import { OverviewService } from "./modules/overview/overview.service.js";
 import { createPrismaProjectsRepository } from "./modules/projects/projects.repository.js";
 import { registerProjectRoutes } from "./modules/projects/projects.routes.js";
 import { ProjectsService } from "./modules/projects/projects.service.js";
@@ -88,6 +91,10 @@ export async function buildApp(config: AppConfig) {
     config,
   );
   const projectsService = new ProjectsService(projectsRepo);
+  const overviewService = new OverviewService(
+    createPrismaOverviewRepository(prisma),
+    projectsRepo,
+  );
   const notificationsService = new NotificationsService(
     createPrismaNotificationsRepository(prisma),
     systemClock,
@@ -128,6 +135,7 @@ export async function buildApp(config: AppConfig) {
   await registerAuthRoutes(app, authService);
   await registerOrgRoutes(app, orgService, guards);
   await registerProjectRoutes(app, projectsService, guards);
+  await registerOverviewRoutes(app, overviewService, guards);
   await registerTaskRoutes(app, tasksService, guards);
   await registerDependencyRoutes(app, dependenciesService, guards);
   await registerCommentRoutes(app, commentsService, guards);

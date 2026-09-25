@@ -1,30 +1,67 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "../auth/formErrors";
 import { useAuth } from "../auth/AuthContext";
-import { listOrgMembers } from "../board/api";
+import { todayCalendarDate } from "../board/dates";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
-import {
-  addProjectMember,
-  listProjectMembers,
-  removeProjectMember,
-} from "./projectMembersApi";
-import { canManageProjectMembers } from "./permissions";
+import { OverviewActivitiesPanel } from "./OverviewActivitiesPanel";
+import { OverviewSummaryPanel } from "./OverviewSummaryPanel";
+import { fetchOverviewSummary, fetchProjectActivities } from "./overviewApi";
 
+type OverviewTab = "summary" | "activities";
+
+const SEARCH_DEBOUNCE_MS = 300;
+
+function parseTab(value: string | null): OverviewTab {
+  if (value === "activities") {
+    return "activities";
+  }
+  return "summary";
+}
+
+function railTabClass(active: boolean): string {
+  return `block w-full px-3 py-2 text-left text-caption font-medium ${
+    active
+      ? "bg-brand-50 text-brand-500"
+      : "text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900"
+  }`;
+}
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const handle = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(handle);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/**
+ * ProjectLayout outlet is `min-h-0 flex-1 overflow-hidden`. Overview owns
+ * the scroll surface (content pane) the same way Team does.
+ */
 export function ProjectOverviewPage() {
   const { t } = useTranslation("common");
   const { t: tp } = useTranslation("projects");
   const { projectId: pathProjectId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { accessToken } = useAuth();
-  const { orgId, current: org, ready: orgReady } = useOrg();
+  const { accessToken, user } = useAuth();
+  const { orgId, ready: orgReady } = useOrg();
   const { projectsResolved, projects, projectId, setProjectId } = useProject();
-  const queryClient = useQueryClient();
-  const canManage = canManageProjectMembers(org?.role);
-  const [addUserId, setAddUserId] = useState("");
+  const timeZone = user?.timezone ?? "UTC";
+  const today = todayCalendarDate(timeZone);
+  const tab = parseTab(searchParams.get("tab"));
+  const [timesheetScope, setTimesheetScope] = useState<"my" | "all">("my");
+  const [activitySearch, setActivitySearch] = useState("");
+  const [activityFrom, setActivityFrom] = useState("");
+  const [activityTo, setActivityTo] = useState("");
+  const debouncedSearch = useDebouncedValue(activitySearch, SEARCH_DEBOUNCE_MS);
+  const dateRangeValid =
+    !activityFrom || !activityTo || activityFrom <= activityTo;
 
   useEffect(() => {
     if (!orgReady || !projectsResolved || !pathProjectId) {
@@ -52,168 +89,125 @@ export function ProjectOverviewPage() {
     navigate,
   ]);
 
-  const membersQuery = useQuery({
-    queryKey: ["project-members", orgId, pathProjectId],
-    queryFn: () => listProjectMembers(accessToken!, orgId!, pathProjectId!),
-    enabled: Boolean(accessToken && orgId && pathProjectId),
+  const summaryQuery = useQuery({
+    queryKey: ["overview-summary", orgId, pathProjectId, today],
+    queryFn: () => fetchOverviewSummary(accessToken!, orgId!, pathProjectId!, today),
+    enabled: Boolean(accessToken && orgId && pathProjectId && tab === "summary"),
   });
 
-  const orgMembersQuery = useQuery({
-    queryKey: ["org-members", orgId],
-    queryFn: () => listOrgMembers(accessToken!, orgId!),
-    enabled: Boolean(accessToken && orgId && canManage),
+  const activitiesQuery = useInfiniteQuery({
+    queryKey: [
+      "project-activities",
+      orgId,
+      pathProjectId,
+      {
+        q: debouncedSearch.trim(),
+        from: dateRangeValid ? activityFrom : "",
+        to: dateRangeValid ? activityTo : "",
+      },
+    ],
+    queryFn: ({ pageParam }: { pageParam?: string }) =>
+      fetchProjectActivities(accessToken!, orgId!, pathProjectId!, {
+        limit: 10,
+        cursor: pageParam,
+        q: debouncedSearch.trim() || undefined,
+        from: dateRangeValid && activityFrom ? activityFrom : undefined,
+        to: dateRangeValid && activityTo ? activityTo : undefined,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    enabled: Boolean(accessToken && orgId && pathProjectId && tab === "activities"),
   });
 
-  const addMutation = useMutation({
-    mutationFn: (userId: string) =>
-      addProjectMember(accessToken!, orgId!, pathProjectId!, userId),
-    onSuccess: async () => {
-      setAddUserId("");
-      await queryClient.invalidateQueries({
-        queryKey: ["project-members", orgId, pathProjectId],
-      });
-    },
-  });
-
-  const removeMutation = useMutation({
-    mutationFn: (userId: string) =>
-      removeProjectMember(accessToken!, orgId!, pathProjectId!, userId),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ["project-members", orgId, pathProjectId],
-      });
-    },
-  });
-
-  const candidates = useMemo(() => {
-    const onProject = new Set((membersQuery.data ?? []).map((row) => row.userId));
-    return (orgMembersQuery.data ?? []).filter(
-      (member) => !onProject.has(member.userId) && !member.disabledAt,
-    );
-  }, [membersQuery.data, orgMembersQuery.data]);
+  const setTab = (next: OverviewTab) => {
+    setSearchParams(next === "summary" ? {} : { tab: next }, { replace: true });
+  };
 
   if (!pathProjectId || !orgReady || !projectsResolved) {
     return (
-      <div className="px-8 py-10">
+      <div className="flex h-full min-h-0 items-start overflow-y-auto px-8 py-6">
         <p className="text-body text-neutral-700">{t("loading")}</p>
       </div>
     );
   }
 
+  const activityEntries = activitiesQuery.data?.pages.flatMap((page) => page.activities) ?? [];
+  const nextCursor =
+    activitiesQuery.data?.pages[activitiesQuery.data.pages.length - 1]?.nextCursor ?? null;
+
   return (
-    <div className="mx-auto max-w-3xl px-8 py-10">
-      <h2 className="text-heading font-semibold text-neutral-900">{tp("overviewTitle")}</h2>
-      <p className="mt-2 text-body text-neutral-700">{tp("overviewBody")}</p>
-
-      <section className="mt-8">
-        <h3 className="text-subtitle font-medium text-neutral-900">{tp("membersTitle")}</h3>
-
-        {canManage ? (
-          <form
-            className="mt-4 flex flex-wrap items-end gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!addUserId || addMutation.isPending) {
-                return;
-              }
-              addMutation.mutate(addUserId);
-            }}
-          >
-            <label className="min-w-[14rem] flex-1">
-              <span className="text-caption text-neutral-600">{tp("addMemberLabel")}</span>
-              <select
-                value={addUserId}
-                onChange={(event) => setAddUserId(event.target.value)}
-                className="field mt-1 w-full"
+    <div className="flex h-full min-h-0">
+      <nav
+        className="w-48 shrink-0 border-r border-neutral-200 bg-white py-3"
+        aria-label={tp("tabsNavLabel")}
+      >
+        <ul className="flex flex-col gap-0.5 px-2">
+          {(
+            [
+              ["summary", "tabs.summary"],
+              ["activities", "tabs.activities"],
+            ] as const
+          ).map(([id, labelKey]) => (
+            <li key={id}>
+              <button
+                type="button"
+                className={railTabClass(tab === id)}
+                aria-current={tab === id ? "page" : undefined}
+                onClick={() => setTab(id)}
               >
-                <option value="">{tp("addMemberPlaceholder")}</option>
-                {candidates.map((member) => (
-                  <option key={member.userId} value={member.userId}>
-                    {member.name} ({member.email})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="submit"
-              disabled={!addUserId || addMutation.isPending || candidates.length === 0}
-              className="btn-primary px-3 py-1.5 text-caption"
-            >
-              {tp("addMemberSubmit")}
-            </button>
-            {candidates.length === 0 && orgMembersQuery.isSuccess ? (
-              <p className="w-full text-caption text-neutral-600">{tp("addMemberNone")}</p>
-            ) : null}
-            {addMutation.isError ? (
-              <p className="w-full text-caption text-danger" role="alert">
-                {apiErrorMessage(t, addMutation.error)}
-              </p>
-            ) : null}
-          </form>
+                {tp(labelKey)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6">
+        {tab === "summary" ? (
+          summaryQuery.isPending ? (
+            <p className="text-body text-neutral-700">{t("loading")}</p>
+          ) : summaryQuery.isError ? (
+            <p className="text-body text-danger" role="alert">
+              {apiErrorMessage(t, summaryQuery.error)}
+            </p>
+          ) : summaryQuery.data ? (
+            <OverviewSummaryPanel
+              data={summaryQuery.data}
+              timesheetScope={
+                summaryQuery.data.timesheets.canViewAll ? timesheetScope : "my"
+              }
+              onTimesheetScopeChange={setTimesheetScope}
+            />
+          ) : null
         ) : null}
 
-        {membersQuery.isPending ? (
-          <p className="mt-4 text-body text-neutral-700">{t("loading")}</p>
-        ) : membersQuery.isError ? (
-          <p className="mt-4 text-body text-danger" role="alert">
-            {apiErrorMessage(t, membersQuery.error)}
-          </p>
-        ) : (membersQuery.data?.length ?? 0) === 0 ? (
-          <p className="mt-4 text-body text-neutral-700">{tp("membersEmpty")}</p>
-        ) : (
-          <div className="mt-4 overflow-x-auto border border-neutral-200">
-            <table className="w-full min-w-[28rem] text-left text-body">
-              <thead className="border-b border-neutral-200 bg-neutral-50 text-caption text-neutral-600">
-                <tr>
-                  <th className="px-3 py-2 font-medium">{tp("columns.name")}</th>
-                  <th className="px-3 py-2 font-medium">{tp("columns.email")}</th>
-                  <th className="px-3 py-2 font-medium">{tp("columns.role")}</th>
-                  {canManage ? (
-                    <th className="px-3 py-2 font-medium">{tp("columns.actions")}</th>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody>
-                {membersQuery.data!.map((member) => (
-                  <tr key={member.userId} className="border-b border-neutral-200 last:border-b-0">
-                    <td className="px-3 py-2 text-neutral-900">{member.name}</td>
-                    <td className="px-3 py-2 text-neutral-700">{member.email}</td>
-                    <td className="px-3 py-2 text-neutral-700">
-                      {tp(`roles.${member.role}`, { defaultValue: member.role })}
-                    </td>
-                    {canManage ? (
-                      <td className="px-3 py-2">
-                        <button
-                          type="button"
-                          className="text-caption font-medium text-danger hover:underline disabled:opacity-50"
-                          disabled={removeMutation.isPending}
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                tp("removeConfirm", { name: member.name }),
-                              )
-                            ) {
-                              return;
-                            }
-                            removeMutation.mutate(member.userId);
-                          }}
-                        >
-                          {tp("removeMember")}
-                        </button>
-                      </td>
-                    ) : null}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {removeMutation.isError ? (
-          <p className="mt-2 text-caption text-danger" role="alert">
-            {apiErrorMessage(t, removeMutation.error)}
-          </p>
+        {tab === "activities" ? (
+          <OverviewActivitiesPanel
+            entries={activityEntries}
+            timeZone={timeZone}
+            todayYmd={today}
+            search={activitySearch}
+            from={activityFrom}
+            to={activityTo}
+            dateRangeInvalid={!dateRangeValid}
+            filterKey={`${debouncedSearch.trim()}|${dateRangeValid ? activityFrom : ""}|${dateRangeValid ? activityTo : ""}`}
+            onSearchChange={setActivitySearch}
+            onFromChange={setActivityFrom}
+            onToChange={setActivityTo}
+            pending={activitiesQuery.isPending}
+            error={
+              activitiesQuery.isError
+                ? apiErrorMessage(t, activitiesQuery.error)
+                : undefined
+            }
+            nextCursor={nextCursor}
+            loadingMore={activitiesQuery.isFetchingNextPage}
+            onLoadMore={() => {
+              void activitiesQuery.fetchNextPage();
+            }}
+          />
         ) : null}
-      </section>
+      </div>
     </div>
   );
 }
