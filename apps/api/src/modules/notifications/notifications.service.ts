@@ -90,4 +90,62 @@ export class NotificationsService {
       },
     });
   }
+
+  /** Slice C1 — Discussion mention in-app row. */
+  async createDiscussionMention(input: {
+    orgId: string;
+    userId: string;
+    projectId: string;
+    projectName: string;
+    discussionId: string;
+    discussionTitle: string;
+    messageId: string;
+    authorUserId: string;
+    authorName: string;
+  }) {
+    return this.repo.create({
+      orgId: input.orgId,
+      userId: input.userId,
+      type: "mention",
+      payload: {
+        projectId: input.projectId,
+        projectName: input.projectName,
+        discussionId: input.discussionId,
+        discussionTitle: input.discussionTitle,
+        messageId: input.messageId,
+        authorUserId: input.authorUserId,
+        authorName: input.authorName,
+        reason: "mention",
+      },
+    });
+  }
+
+  /** Slice C2 — Discussion subscription in-app row. */
+  async createDiscussionSubscription(input: {
+    orgId: string;
+    userId: string;
+    projectId: string;
+    projectName: string;
+    discussionId: string;
+    discussionTitle: string;
+    messageId: string;
+    authorUserId: string;
+    authorName: string;
+  }) {
+    return this.repo.create({
+      orgId: input.orgId,
+      userId: input.userId,
+      type: "discussion_message",
+      payload: {
+        projectId: input.projectId,
+        projectName: input.projectName,
+        discussionId: input.discussionId,
+        discussionTitle: input.discussionTitle,
+        messageId: input.messageId,
+        authorUserId: input.authorUserId,
+        authorName: input.authorName,
+        reason: "subscription",
+      },
+    });
+  }
 }

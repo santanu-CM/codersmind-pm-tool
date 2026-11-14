@@ -6,7 +6,7 @@ import { registerErrorHandler } from "../../plugins/error-handler.js";
 import { createAuthGuards } from "../../plugins/auth-guards.js";
 import type { AuthRepository, AuthUserRecord } from "../auth/auth.repository.js";
 import { createJwtSigner } from "../auth/auth.jwt.js";
-import type { OrgRecord, OrgRepository } from "../orgs/orgs.repository.js";
+import type { OrgMemberRecord, OrgRecord, OrgRepository } from "../orgs/orgs.repository.js";
 import { registerRealtimeRoutes } from "./realtime.routes.js";
 
 const ORG_A = "00000000-0000-4000-8000-000000000011";
@@ -17,6 +17,7 @@ const SUPER = "00000000-0000-4000-8000-000000000001";
 class Store implements AuthRepository, OrgRepository {
   users: AuthUserRecord[] = [];
   orgs: OrgRecord[] = [];
+  members: OrgMemberRecord[] = [];
 
   async findUserByEmail() {
     return null;
@@ -54,6 +55,14 @@ class Store implements AuthRepository, OrgRepository {
   }
   async findMember() {
     return null;
+  }
+  async countActiveAdmins(orgId: string) {
+    return this.members.filter(
+      (member) => member.orgId === orgId && member.role === "admin" && member.disabledAt === null,
+    ).length;
+  }
+  async setMemberDisabledAt(): Promise<never> {
+    throw new Error("not used in this test");
   }
   async findPendingInvite() {
     return null;

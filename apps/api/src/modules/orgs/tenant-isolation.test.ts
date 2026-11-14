@@ -550,6 +550,30 @@ describe("tenant isolation (Section 3d)", () => {
     expect(harness.store.invites[0].status).toBe("pending");
   });
 
+  it("blocks re-inviting while a pending invite is still valid, allows it once expired", async () => {
+    harness = await createHarness();
+    const existing = harness.store.invites[0];
+    const send = () =>
+      harness.app.inject({
+        method: "POST",
+        url: `/api/v1/orgs/${existing.orgId}/invites`,
+        headers: {
+          authorization: `Bearer ${existing.orgId === ORG_A ? harness.tokenA : harness.tokenB}`,
+          "content-type": "application/json",
+        },
+        payload: { email: existing.email, role: "member" },
+      });
+
+    existing.expiresAt = new Date("2099-01-01T00:00:00.000Z");
+    const blocked = await send();
+    expect(blocked.statusCode).toBe(409);
+    expect(errorCode(blocked.json())).toBe(ErrorCode.INVITE_ALREADY_PENDING);
+
+    existing.expiresAt = new Date("2026-09-01T00:00:00.000Z");
+    const allowed = await send();
+    expect(allowed.statusCode).toBe(201);
+  });
+
   it("rejects a regular org admin creating an organization", async () => {
     harness = await createHarness();
     const res = await harness.app.inject({

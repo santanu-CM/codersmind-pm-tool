@@ -70,12 +70,29 @@ type dueDateReminderPayload struct {
 	Timezone       string `json:"timezone"`
 }
 
+type discussionNotifyPayload struct {
+	OrgID            string `json:"orgId"`
+	ProjectID        string `json:"projectId"`
+	ProjectName      string `json:"projectName"`
+	DiscussionID     string `json:"discussionId"`
+	DiscussionTitle  string `json:"discussionTitle"`
+	MessageID        string `json:"messageId"`
+	AuthorUserID     string `json:"authorUserId"`
+	AuthorName       string `json:"authorName"`
+	RecipientUserID  string `json:"recipientUserId"`
+	Email            string `json:"email"`
+	Reason           string `json:"reason"`
+}
+
 type Handler struct {
 	Mailer       Sender
 	Templates    *template.Template
 	AppPublicURL string
 	Metrics      *metrics.Counters
 	Limiter      ratelimit.DailyLimiter
+	// AuthReserve is how many account emails (password reset, invite) may
+	// still be sent after the daily soft limit is reached.
+	AuthReserve int64
 	Now          func() time.Time
 	Sleep        func(time.Duration)
 }
@@ -99,6 +116,8 @@ func (h Handler) Handle(raw []byte) error {
 		return h.handleTaskAssigned(env.Payload)
 	case "due_date_reminder":
 		return h.handleDueDateReminder(env.Payload)
+	case "discussion_notify":
+		return h.handleDiscussionNotify(env.Payload)
 	default:
 		h.Metrics.Skipped.Add(1)
 		slog.Info("event_skipped", "name", env.Name)
@@ -125,7 +144,7 @@ func (h Handler) handlePasswordReset(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, true); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -159,7 +178,7 @@ func (h Handler) handleInviteCreated(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, true); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -192,7 +211,7 @@ func (h Handler) handleTaskAssigned(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, false); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -227,7 +246,7 @@ func (h Handler) handleDueDateReminder(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, false); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -237,6 +256,41 @@ func (h Handler) handleDueDateReminder(raw json.RawMessage) error {
 	}
 	h.Metrics.Sent.Add(1)
 	slog.Info("due_date_reminder_email_sent", "taskId", payload.TaskID, "assigneeUserId", payload.AssigneeUserID, "kind", payload.Kind, "occurredAt", h.now().UTC().Format(time.RFC3339))
+	return nil
+}
+
+func (h Handler) handleDiscussionNotify(raw json.RawMessage) error {
+	var payload discussionNotifyPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		h.Metrics.Failed.Add(1)
+		slog.Error("event_dropped", "name", "discussion_notify", "reason", "malformed_payload", "err", err.Error())
+		return nil
+	}
+	if strings.TrimSpace(payload.Email) == "" {
+		h.Metrics.Failed.Add(1)
+		slog.Error("event_dropped", "name", "discussion_notify", "reason", "missing_email", "messageId", payload.MessageID, "recipientUserId", payload.RecipientUserID)
+		return nil
+	}
+	rendered, err := templates.RenderDiscussionNotify(h.Templates, templates.DiscussionNotifyData{
+		AuthorName:      payload.AuthorName,
+		DiscussionTitle: payload.DiscussionTitle,
+		ProjectName:     payload.ProjectName,
+		DiscussionURL:   h.discussionURL(payload.ProjectID, payload.DiscussionID),
+		Reason:          payload.Reason,
+	})
+	if err != nil {
+		return err
+	}
+	if err := h.sendGuarded(payload.Email, rendered, false); err != nil {
+		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
+			return nil
+		}
+		h.Metrics.Failed.Add(1)
+		slog.Error("discussion_notify_email_failed", "messageId", payload.MessageID, "recipientUserId", payload.RecipientUserID, "reason", payload.Reason, "occurredAt", h.now().UTC().Format(time.RFC3339))
+		return err
+	}
+	h.Metrics.Sent.Add(1)
+	slog.Info("discussion_notify_email_sent", "messageId", payload.MessageID, "recipientUserId", payload.RecipientUserID, "reason", payload.Reason, "occurredAt", h.now().UTC().Format(time.RFC3339))
 	return nil
 }
 
@@ -252,13 +306,27 @@ func dueDateCopy(kind, title, projectName string) (subject, body string) {
 }
 
 // sendGuarded enforces the UTC daily SMTP soft limit, then retries SMTP.
-func (h Handler) sendGuarded(to string, rendered templates.Rendered) error {
+//
+// critical marks account emails (password reset, invite): the user cannot get
+// in without them and there is no in-app copy, so they are still sent after
+// the soft limit, up to Limit()+AuthReserve. The soft limit leaves headroom
+// under the provider's real cap for exactly this. Everything else has an
+// in-app notification and is dropped at the soft limit as before.
+func (h Handler) sendGuarded(to string, rendered templates.Rendered, critical bool) error {
 	ctx := context.Background()
 	if h.Limiter != nil {
 		count, err := h.Limiter.SentToday(ctx)
 		if err != nil {
 			slog.Error("smtp_daily_count_failed", "err", err.Error())
 			// Fail open on Redis read errors so auth emails are not blocked by a cache blip.
+		} else if critical && count >= h.Limiter.Limit() && count < h.Limiter.Limit()+h.AuthReserve {
+			h.Metrics.LimitBypassed.Add(1)
+			slog.Warn("smtp_daily_limit_bypassed_for_account_email",
+				"count", count,
+				"limit", h.Limiter.Limit(),
+				"ceiling", h.Limiter.Limit()+h.AuthReserve,
+				"date", h.now().UTC().Format("2006-01-02"),
+			)
 		} else if count >= h.Limiter.Limit() {
 			h.Metrics.Deferred.Add(1)
 			slog.Error("smtp_daily_limit_reached",
@@ -310,6 +378,11 @@ func (h Handler) link(path, token string) string {
 func (h Handler) taskURL(projectID, taskID string) string {
 	base := strings.TrimRight(h.AppPublicURL, "/")
 	return base + "/projects/" + projectID + "/board?task=" + url.QueryEscape(taskID)
+}
+
+func (h Handler) discussionURL(projectID, discussionID string) string {
+	base := strings.TrimRight(h.AppPublicURL, "/")
+	return base + "/projects/" + projectID + "/discussion/" + url.PathEscape(discussionID)
 }
 
 func (h Handler) now() time.Time {

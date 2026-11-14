@@ -77,7 +77,8 @@ services:
       TZ: UTC
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-pmtool}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-pmtoolminio}
-      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-http://localhost:5173}
+      # Comma-separated dev app origins (GET/HEAD presigned URLs from the browser).
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
     command: ["server", "/data", "--console-address", ":9001"]
     ports:
       - "${MINIO_API_PORT:-9000}:9000"
@@ -111,6 +112,11 @@ services:
       - |
         mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
         mc mb --ignore-existing "local/$$R2_BUCKET"
+        # Bucket CORS via XML (mc cors set) — optional; see infra/local/minio-cors.xml.
+        # MinIO RELEASE.2025-04 server CORS uses MINIO_API_CORS_ALLOW_ORIGIN above.
+        mc cors set "local/$$R2_BUCKET" /cors/minio-cors.xml 2>/dev/null || echo "note: bucket cors skipped (server-level CORS active)"
+    volumes:
+      - ./infra/local/minio-cors.xml:/cors/minio-cors.xml:ro
     networks:
       - pm-tool
 
@@ -149,8 +155,16 @@ services:
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
       SMTP_FROM: ${SMTP_FROM:-noreply@localhost}
+      # Real SMTP (e.g. Google Workspace): set SMTP_HOST/PORT, SMTP_TLS=starttls
+      # (587) or implicit (465), and SMTP_USERNAME/SMTP_PASSWORD. Mailpit needs none.
+      SMTP_TLS: ${SMTP_TLS:-none}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:5173}
       SMTP_DAILY_LIMIT: ${SMTP_DAILY_LIMIT:-1800}
+      # Password-reset and invite emails may still be sent this many times after
+      # the soft limit. Keep limit + reserve under the provider's daily cap.
+      SMTP_DAILY_AUTH_RESERVE: ${SMTP_DAILY_AUTH_RESERVE:-150}
       NOTIFICATION_METRICS_PORT: 8081
     ports:
       - "${NOTIFICATION_METRICS_PORT:-8081}:8081"
@@ -203,12 +217,19 @@ services:
       EVENT_STREAM: pm.events
       REALTIME_GROUP: realtime-service
       JWT_SECRET: ${JWT_SECRET:-replace-me-before-running-api}
+      # Read-only: project membership checks for project-scoped event delivery.
+      DATABASE_URL: postgres://${POSTGRES_USER:-pmtool}:${POSTGRES_PASSWORD:-pmtool}@postgres:5432/${POSTGRES_DB:-pmtool}
+      REALTIME_MEMBERSHIP_TTL: ${REALTIME_MEMBERSHIP_TTL:-30s}
+      # Set APP_ENV=production on the VPS: the placeholder secret is then rejected.
+      APP_ENV: ${APP_ENV:-development}
       NEVER_BROADCAST_FILE: /app/never-broadcast.json
       REALTIME_METRICS_PORT: "8083"
     ports:
       - "${REALTIME_METRICS_PORT:-8083}:8083"
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     networks:
       - pm-tool

@@ -280,10 +280,12 @@ const labelSelect = {
 const taskInclude = {
   labels: { include: { label: { select: labelSelect } } },
   assignees: {
-    orderBy: [{ assignedAt: "asc" as const }, { userId: "asc" as const }],
+    orderBy: [{ assignedAt: "asc" }, { userId: "asc" }],
     select: { userId: true },
   },
-} as const;
+  // `satisfies` (not `as const`): a readonly orderBy tuple is not assignable to
+  // Prisma's mutable array type, which broke type-checking of every query using it.
+} satisfies Prisma.TaskInclude;
 
 type TaskRow = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
 
@@ -903,6 +905,12 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
           where: { id: existing.id },
           data: { deletedAt },
           include: taskInclude,
+        });
+        // Subtasks go with their parent; otherwise they stay live on the
+        // board/table/Gantt pointing at a deleted task. Nesting is one level.
+        await tx.task.updateMany({
+          where: { parentTaskId: existing.id, orgId, projectId, deletedAt: null },
+          data: { deletedAt },
         });
         if (audit) {
           await writeAuditLog(tx, audit);

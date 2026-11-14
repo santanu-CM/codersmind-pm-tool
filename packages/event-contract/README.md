@@ -52,6 +52,24 @@ Published by the Node API after a task comment is persisted. Payload has no
 tokens. Allow-listed for realtime-service SSE. notification-service does not
 email this type yet (SSE-only for module 5).
 
+## proof_annotation_changed (v1)
+
+Published by the Node API after a proof annotation is created, edited,
+resolved, reopened, or deleted. Payload: `orgId`, `projectId`, `taskId`,
+`attachmentId`, `annotationId`, `change`, `actorUserId` — IDs only, never the
+annotation body. Allow-listed for realtime-service SSE, delivered org-wide;
+clients refetch through the API (project/task visibility enforced there).
+No notification-service handling.
+
+## proof_file_uploaded (v1)
+
+Published by the Node API when a Files-section upload completes with
+`purpose: "files"` (and, from Proofing P0c, when a new proof version is
+uploaded). Payload: `orgId`, `projectId`, `taskId`, `attachmentId`,
+`proofRootId`, `version`, `contentType`, `uploadedByUserId` — no filename, no
+storage key. Allow-listed for realtime-service SSE, delivered org-wide. No
+notification-service handling.
+
 ## invite_created (v1)
 
 Published by the Node API after an invite token is persisted (platform first-admin

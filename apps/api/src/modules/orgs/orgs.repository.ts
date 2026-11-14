@@ -103,6 +103,8 @@ export type OrgRepository = {
     role: OrgRole;
     email: string;
     name: string;
+    /** Used only when a new user row is created; existing users keep theirs. */
+    timezone?: string;
     passwordHash: string | null;
     existingUserId: string | null;
     acceptedAt: Date;
@@ -264,6 +266,9 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
     async findPendingInvite(orgId, email) {
       const row = await prisma.invite.findFirst({
         where: { orgId, email, status: "pending" },
+        // Latest-expiring first: the service ignores an expired row, so it must
+        // see a still-valid invite if one exists alongside older expired ones.
+        orderBy: { expiresAt: "desc" },
         include: inviteInvitedByInclude,
       });
       return row ? toInviteRecord(row) : null;
@@ -361,6 +366,7 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
             data: {
               email: input.email,
               name: input.name,
+              timezone: input.timezone ?? undefined,
               passwordHash: input.passwordHash ?? undefined,
             },
           });

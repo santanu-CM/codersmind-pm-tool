@@ -13,6 +13,7 @@ import (
 	"github.com/codersmind/realtime-service/internal/consumer"
 	"github.com/codersmind/realtime-service/internal/fanout"
 	"github.com/codersmind/realtime-service/internal/hub"
+	"github.com/codersmind/realtime-service/internal/membership"
 	"github.com/codersmind/realtime-service/internal/metrics"
 	"github.com/codersmind/realtime-service/internal/policy"
 	"github.com/codersmind/realtime-service/internal/sse"
@@ -53,8 +54,17 @@ func main() {
 	}
 	defer rdb.Close()
 
-	h := hub.New()
-	counters := &metrics.Counters{}
+	pool, err := membership.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		slog.Error("postgres_connect_failed", "err", err.Error())
+		os.Exit(1)
+	}
+	defer pool.Close()
+	access := membership.NewCache(membership.PostgresLookup(pool), cfg.MembershipTTL)
+	slog.Info("project_scoping_enabled", "membershipTtl", cfg.MembershipTTL.String())
+
+	h := hub.New(hub.WithProjectAccess(access))
+	counters := &metrics.Counters{ScopeDropped: h.ScopeDropped}
 	proc := fanout.Processor{
 		Redis:   rdb,
 		Hub:     h,

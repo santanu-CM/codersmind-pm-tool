@@ -34,6 +34,7 @@ func main() {
 		"templates/invite_created.txt",
 		"templates/task_assigned.txt",
 		"templates/due_date_reminder.txt",
+		"templates/discussion_notify.txt",
 	)
 	if err != nil {
 		slog.Error("templates_load_failed", "err", err.Error())
@@ -76,23 +77,28 @@ func main() {
 		}
 	}()
 
-	slog.Info("smtp_daily_limit_configured", "limit", cfg.SMTPDailyLimit, "warnAt", limiter.WarnAt())
+	slog.Info("smtp_configured", "host", cfg.SMTPHost, "port", cfg.SMTPPort, "tls", cfg.SMTPTLS, "auth", cfg.SMTPUsername != "")
+	slog.Info("smtp_daily_limit_configured", "limit", cfg.SMTPDailyLimit, "warnAt", limiter.WarnAt(), "authReserve", cfg.SMTPDailyAuthReserve)
 
-	c := consumer.Consumer{
+	c := &consumer.Consumer{
 		Redis:  rdb,
 		Stream: cfg.StreamKey,
 		Group:  cfg.GroupName,
 		Name:   cfg.ConsumerName,
 		Handler: handler.Handler{
 			Mailer: mailer.Mailer{
-				Host: cfg.SMTPHost,
-				Port: cfg.SMTPPort,
-				From: cfg.SMTPFrom,
+				Host:     cfg.SMTPHost,
+				Port:     cfg.SMTPPort,
+				From:     cfg.SMTPFrom,
+				Username: cfg.SMTPUsername,
+				Password: cfg.SMTPPassword,
+				TLSMode:  cfg.SMTPTLS,
 			},
 			Templates:    tmpl,
 			AppPublicURL: cfg.AppPublicURL,
 			Metrics:      counters,
 			Limiter:      limiter,
+			AuthReserve:  cfg.SMTPDailyAuthReserve,
 		},
 	}
 

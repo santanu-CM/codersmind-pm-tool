@@ -7,6 +7,7 @@ import (
 
 	"github.com/codersmind/job-service/internal/jobs/cleanup"
 	"github.com/codersmind/job-service/internal/jobs/duedate"
+	"github.com/codersmind/job-service/internal/jobs/projectstats"
 	"github.com/codersmind/job-service/internal/metrics"
 	"github.com/codersmind/job-service/internal/store"
 )
@@ -46,6 +47,17 @@ func (r Runner) DueDateReminders(ctx context.Context) {
 func (r Runner) FileCleanup(ctx context.Context) {
 	r.withRun(ctx, "file_cleanup", func(ctx context.Context) error {
 		cleanup.Run(ctx, r.Metrics)
+		return nil
+	})
+}
+
+func (r Runner) ProjectDailyStats(ctx context.Context) {
+	r.withRun(ctx, "project_daily_stats", func(ctx context.Context) error {
+		n, err := projectstats.Run(ctx, r.now(), r.Store)
+		if err != nil {
+			return err
+		}
+		slog.Info("project_daily_stats_done", "rows", n)
 		return nil
 	})
 }

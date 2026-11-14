@@ -29,7 +29,11 @@ export function useGantt(
         startDate: input.startDate,
         dueDate: input.dueDate,
       }),
-    onSuccess: () => invalidate(),
+    onSuccess: (_updated, input) => {
+      // Keep an open task panel (and its history) in step with the new dates.
+      void queryClient.invalidateQueries({ queryKey: ["task", orgId, projectId, input.taskId] });
+      return invalidate();
+    },
   });
 
   const createDepMutation = useMutation({

@@ -12,6 +12,8 @@ type Counters struct {
 	Failed    atomic.Int64
 	Skipped   atomic.Int64
 	Deferred  atomic.Int64
+	// LimitBypassed counts account emails sent above the daily soft limit.
+	LimitBypassed atomic.Int64
 
 	DailyLimit int64
 	// SentToday is optional; when set, /metrics includes the UTC-day gauge.
@@ -36,6 +38,9 @@ func (c *Counters) Handler() http.Handler {
 		fmt.Fprintf(w, "# HELP notification_emails_deferred_limit_total Emails skipped because the UTC daily SMTP soft limit was reached.\n")
 		fmt.Fprintf(w, "# TYPE notification_emails_deferred_limit_total counter\n")
 		fmt.Fprintf(w, "notification_emails_deferred_limit_total %d\n", c.Deferred.Load())
+		fmt.Fprintf(w, "# HELP notification_emails_limit_bypassed_total Account emails (password reset, invite) sent above the daily soft limit.\n")
+		fmt.Fprintf(w, "# TYPE notification_emails_limit_bypassed_total counter\n")
+		fmt.Fprintf(w, "notification_emails_limit_bypassed_total %d\n", c.LimitBypassed.Load())
 		fmt.Fprintf(w, "# HELP notification_smtp_daily_limit Soft daily outbound email limit (UTC).\n")
 		fmt.Fprintf(w, "# TYPE notification_smtp_daily_limit gauge\n")
 		fmt.Fprintf(w, "notification_smtp_daily_limit %d\n", c.DailyLimit)

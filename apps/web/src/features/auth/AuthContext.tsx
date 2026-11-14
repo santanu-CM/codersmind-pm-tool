@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { bindAuthSession } from "../../lib/authSession";
+import { useQueryClient } from "@tanstack/react-query";
+import { bindAuthSession, refreshAccessTokenSingleFlight } from "../../lib/authSession";
 import type { SessionUser } from "../../lib/sessionStorage";
 import {
   clearSession,
@@ -17,7 +18,7 @@ import {
   writeRefreshToken,
   writeSessionUser,
 } from "../../lib/sessionStorage";
-import { loginRequest, logoutRequest, refreshRequest, toSessionUser, type LoginResponse } from "./api";
+import { loginRequest, logoutRequest, toSessionUser, type LoginResponse } from "./api";
 
 type AuthContextValue = {
   ready: boolean;
@@ -25,6 +26,8 @@ type AuthContextValue = {
   user: SessionUser | null;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Merge profile changes (e.g. time zone) into the session user. */
+  updateUser: (changes: Partial<Pick<SessionUser, "name" | "timezone">>) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -34,6 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
   const accessTokenRef = useRef<string | null>(null);
+  const queryClient = useQueryClient();
 
   const setAccessTokenBoth = useCallback((token: string | null) => {
     accessTokenRef.current = token;
@@ -45,7 +49,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     accessTokenRef.current = null;
     setAccessToken(null);
     setUser(null);
-  }, []);
+    // Cached queries are keyed by org, not by user. Without this the next
+    // person to sign in on this tab briefly sees the previous user's data.
+    queryClient.clear();
+  }, [queryClient]);
 
   useEffect(() => {
     bindAuthSession({
@@ -55,22 +62,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         accessTokenRef.current = null;
         setAccessToken(null);
         setUser(null);
+        queryClient.clear();
       },
     });
     return () => {
       bindAuthSession(null);
     };
-  }, [setAccessTokenBoth]);
+  }, [queryClient, setAccessTokenBoth]);
 
   const applyLogin = useCallback(
     (data: LoginResponse) => {
       const nextUser = toSessionUser(data);
+      queryClient.clear();
       writeRefreshToken(data.refreshToken);
       writeSessionUser(nextUser);
       setAccessTokenBoth(data.accessToken);
       setUser(nextUser);
     },
-    [setAccessTokenBoth],
+    [queryClient, setAccessTokenBoth],
   );
 
   useEffect(() => {
@@ -83,13 +92,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     let cancelled = false;
-    void refreshRequest(refreshToken)
-      .then((tokens) => {
+    // Single-flight: refresh tokens rotate server-side, so a second parallel
+    // refresh (StrictMode double effect, or a 401 retry racing bootstrap) would
+    // present an already-revoked token and log the user out.
+    void refreshAccessTokenSingleFlight()
+      .then((nextAccessToken) => {
         if (cancelled) {
           return;
         }
-        writeRefreshToken(tokens.refreshToken);
-        setAccessTokenBoth(tokens.accessToken);
+        setAccessTokenBoth(nextAccessToken);
         setUser(storedUser);
       })
       .catch(() => {
@@ -128,9 +139,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearAuthState();
   }, [clearAuthState]);
 
+  const updateUser = useCallback(
+    (changes: Partial<Pick<SessionUser, "name" | "timezone">>) => {
+      setUser((current) => {
+        if (!current) {
+          return current;
+        }
+        const next = { ...current, ...changes };
+        writeSessionUser(next);
+        return next;
+      });
+    },
+    [],
+  );
+
   const value = useMemo(
-    () => ({ ready, accessToken, user, signIn, signOut }),
-    [ready, accessToken, user, signIn, signOut],
+    () => ({ ready, accessToken, user, signIn, signOut, updateUser }),
+    [ready, accessToken, user, signIn, signOut, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

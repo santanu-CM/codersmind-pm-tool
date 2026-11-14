@@ -71,7 +71,9 @@ export function buildTaskUpdatedEvent(input: TaskUpdatedInput): TaskUpdatedV1 {
       projectId: input.projectId,
       taskId: input.taskId,
       stageId: input.stageId,
-      title: input.title,
+      // No title: this event is broadcast to every SSE connection in the org,
+      // including members/clients who are not on this project. Clients refetch
+      // by id through the API, which enforces project visibility.
       actorUserId: input.actorUserId,
       change: input.change,
     },

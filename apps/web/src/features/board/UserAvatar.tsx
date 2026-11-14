@@ -14,10 +14,15 @@ export function UserAvatar({
   className,
 }: {
   person: AvatarPerson;
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
   className?: string;
 }) {
-  const dim = size === "md" ? "h-7 w-7 text-caption" : "h-6 w-6 text-[10px] leading-none";
+  const dim =
+    size === "lg"
+      ? "h-9 w-9 text-caption"
+      : size === "md"
+        ? "h-7 w-7 text-caption"
+        : "h-6 w-6 text-[10px] leading-none";
   const label = person.name.trim() || person.userId.slice(0, 8);
   const glyph = person.name.trim()
     ? initials(person.name)

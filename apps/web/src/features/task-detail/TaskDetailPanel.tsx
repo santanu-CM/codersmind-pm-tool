@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../../lib/api";
 import {
   createLabel,
@@ -14,7 +15,8 @@ import {
   type TaskPriority,
 } from "../board/api";
 import { boardQueryPrefix } from "../board/useBoard";
-import { tableTasksQueryPrefix } from "../table/api";
+import { ganttQueryKey } from "../gantt/useGantt";
+import { listProjectTasks, tableTasksQueryPrefix } from "../table/api";
 import { mergeMovedTask } from "../board/order";
 import { useDismiss } from "../shell/useDismiss";
 import {
@@ -52,6 +54,15 @@ import {
 import { SubtaskList } from "./SubtaskList";
 import { TaskFields } from "./TaskFields";
 import { TimeSection, totalLoggedSeconds, useElapsedSeconds } from "./TimeSection";
+
+const FOCUS_HIGHLIGHT_MS = 2000;
+
+function parseFocusTab(value: string | null): "comments" | "history" | null {
+  if (value === "comments" || value === "history") {
+    return value;
+  }
+  return null;
+}
 
 function commentsKey(orgId: string, projectId: string, taskId: string) {
   return ["comments", orgId, projectId, taskId] as const;
@@ -116,7 +127,15 @@ export function TaskDetailPanel({
   const { t } = useTranslation("task");
   const { t: tc } = useTranslation("common");
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [activityTab, setActivityTab] = useState<"comments" | "history">("comments");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const focusTabParam = parseFocusTab(searchParams.get("focusTab"));
+  const focusIdParam = searchParams.get("focusId");
+  const [activityTab, setActivityTab] = useState<"comments" | "history">(
+    () => focusTabParam ?? "comments",
+  );
+  const focusAppliedRef = useRef<string | null>(null);
   const queryClient = useQueryClient();
 
   const cached = findTaskOnBoard(board, taskId);
@@ -130,8 +149,17 @@ export function TaskDetailPanel({
   useDismiss(true, onClose, panelRef);
 
   useEffect(() => {
-    setActivityTab("comments");
+    setActivityTab(focusTabParam ?? "comments");
+    focusAppliedRef.current = null;
   }, [taskId]);
+
+  useEffect(() => {
+    if (!focusTabParam) {
+      return;
+    }
+    setActivityTab(focusTabParam);
+    focusAppliedRef.current = null;
+  }, [focusTabParam, focusIdParam]);
 
   const commentsQuery = useQuery({
     queryKey: commentsKey(orgId, projectId, taskId),
@@ -141,8 +169,111 @@ export function TaskDetailPanel({
   const historyQuery = useQuery({
     queryKey: historyKey(orgId, projectId, taskId),
     queryFn: () => listTaskHistory(accessToken, orgId, projectId, taskId),
-    enabled: Boolean(task && activityTab === "history"),
+    enabled: Boolean(task && (activityTab === "history" || focusTabParam === "history")),
   });
+
+  const clearFocusParams = useCallback(() => {
+    setSearchParams(
+      (current) => {
+        if (!current.has("focusTab") && !current.has("focusId")) {
+          return current;
+        }
+        const next = new URLSearchParams(current);
+        next.delete("focusTab");
+        next.delete("focusId");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  useEffect(() => {
+    if (!focusIdParam || !task) {
+      return;
+    }
+    const applyKey = `${taskId}:${focusTabParam ?? activityTab}:${focusIdParam}`;
+    if (focusAppliedRef.current === applyKey) {
+      return;
+    }
+
+    const tryScroll = (id: string) => {
+      const node = panelRef.current?.querySelector(
+        `[data-focus-id="${CSS.escape(id)}"]`,
+      ) as HTMLElement | null;
+      if (!node) {
+        return false;
+      }
+      node.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      node.classList.add("ring-2", "ring-brand-500", "bg-brand-50");
+      window.setTimeout(() => {
+        node.classList.remove("ring-2", "ring-brand-500", "bg-brand-50");
+      }, FOCUS_HIGHLIGHT_MS);
+      focusAppliedRef.current = applyKey;
+      clearFocusParams();
+      return true;
+    };
+
+    if (activityTab === "comments") {
+      if (commentsQuery.isLoading || commentsQuery.isFetching) {
+        return;
+      }
+      const comments = commentsQuery.data ?? [];
+      const found = comments.some((row) => row.id === focusIdParam);
+      if (found) {
+        // Wait a frame so the comment list is painted.
+        requestAnimationFrame(() => {
+          if (!tryScroll(focusIdParam)) {
+            clearFocusParams();
+          }
+        });
+        return;
+      }
+      // Comment gone — fall back to history row matching metadata.commentId or audit id.
+      setActivityTab("history");
+      return;
+    }
+
+    if (activityTab === "history") {
+      if (historyQuery.isLoading || historyQuery.isFetching) {
+        return;
+      }
+      const history = historyQuery.data ?? [];
+      const match =
+        history.find((row) => row.id === focusIdParam) ??
+        history.find((row) => {
+          const meta = row.metadata;
+          return (
+            meta &&
+            typeof meta === "object" &&
+            !Array.isArray(meta) &&
+            (meta as { commentId?: unknown }).commentId === focusIdParam
+          );
+        });
+      if (match) {
+        requestAnimationFrame(() => {
+          if (!tryScroll(match.id)) {
+            clearFocusParams();
+          }
+        });
+        return;
+      }
+      clearFocusParams();
+    }
+  }, [
+    activityTab,
+    clearFocusParams,
+    commentsQuery.data,
+    commentsQuery.isFetching,
+    commentsQuery.isLoading,
+    focusIdParam,
+    focusTabParam,
+    historyQuery.data,
+    historyQuery.isFetching,
+    historyQuery.isLoading,
+    task,
+    taskId,
+  ]);
+
   const attachmentsQuery = useQuery({
     queryKey: attachmentsKey(orgId, projectId, taskId),
     queryFn: () => listAttachments(accessToken, orgId, projectId, taskId),
@@ -189,7 +320,21 @@ export function TaskDetailPanel({
   const invalidateTaskLists = () => {
     void queryClient.invalidateQueries({ queryKey: boardQueryPrefix(orgId, projectId) });
     void queryClient.invalidateQueries({ queryKey: tableTasksQueryPrefix(orgId, projectId) });
+    void queryClient.invalidateQueries({
+      queryKey: ["project-task-children", orgId, projectId, taskId],
+    });
   };
+
+  const childrenQuery = useQuery({
+    queryKey: ["project-task-children", orgId, projectId, taskId],
+    queryFn: () =>
+      listProjectTasks(accessToken, orgId, projectId, {
+        parentTaskId: taskId,
+        limit: 100,
+        offset: 0,
+      }),
+    enabled: Boolean(accessToken && orgId && projectId && taskId && !board),
+  });
 
   const patchMutation = useMutation({
     mutationFn: (body: {
@@ -204,6 +349,10 @@ export function TaskDetailPanel({
     }) => patchTask(accessToken, orgId, projectId, taskId, body),
     onSuccess: (updated, variables) => {
       mergeBoard(updated);
+      // The panel sits on top of the Table or Gantt page; refresh whichever is
+      // mounted so its rows/bars show the edit (title, dates, priority, assignees).
+      void queryClient.invalidateQueries({ queryKey: tableTasksQueryPrefix(orgId, projectId) });
+      void queryClient.invalidateQueries({ queryKey: ganttQueryKey(orgId, projectId) });
       if (variables.taskListId) {
         invalidateTaskLists();
       }
@@ -308,7 +457,7 @@ export function TaskDetailPanel({
   });
 
   const uploadMutation = useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async ({ file, purpose }: { file: File; purpose?: "files" }) => {
       const contentType = declaredContentType(file);
       if (!contentType) {
         throw new ApiError("ATTACHMENT_INVALID_TYPE", 400);
@@ -327,6 +476,7 @@ export function TaskDetailPanel({
         filename: file.name,
         contentType,
         byteSize: file.size,
+        ...(purpose ? { purpose } : {}),
       });
     },
     onSuccess: () => {
@@ -335,13 +485,13 @@ export function TaskDetailPanel({
   });
 
   const uploadForFiles = async (file: File) => {
-    const attachment = await uploadMutation.mutateAsync(file);
+    const attachment = await uploadMutation.mutateAsync({ file, purpose: "files" });
     void queryClient.invalidateQueries({ queryKey: attachmentsKey(orgId, projectId, taskId) });
     return attachment;
   };
 
   /** Comment drafts stay commentId-null until linked — skip Files list refresh. */
-  const uploadForComment = async (file: File) => uploadMutation.mutateAsync(file);
+  const uploadForComment = async (file: File) => uploadMutation.mutateAsync({ file });
 
   const downloadMutation = useMutation({
     mutationFn: async (attachment: TaskAttachment) => {
@@ -394,10 +544,12 @@ export function TaskDetailPanel({
     },
   });
 
-  const subtasks = useMemo(
-    () => (board ? board.lists.flatMap((list) => list.tasks).filter((row) => row.parentTaskId === taskId) : []),
-    [board, taskId],
-  );
+  const subtasks = useMemo(() => {
+    if (board) {
+      return board.lists.flatMap((list) => list.tasks).filter((row) => row.parentTaskId === taskId);
+    }
+    return childrenQuery.data?.tasks ?? [];
+  }, [board, taskId, childrenQuery.data]);
 
   const sectionError = (error: unknown, fallback: string) => {
     if (error instanceof ApiError && error.code === "TIME_TIMER_ALREADY_RUNNING") {
@@ -441,6 +593,11 @@ export function TaskDetailPanel({
           await deleteAttachmentMutation.mutateAsync(attachment.id);
         }}
         onPreviewUrl={previewAttachmentUrl}
+        onOpenProof={(attachment) => {
+          navigate(`/projects/${projectId}/proof/${taskId}/${attachment.id}`, {
+            state: { from: `${location.pathname}${location.search}` },
+          });
+        }}
       />
     ) : null;
 

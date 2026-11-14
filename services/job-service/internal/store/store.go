@@ -119,6 +119,51 @@ func (s Store) ListDueCandidates(ctx context.Context, nowUTC time.Time) ([]dueda
 	return out, rows.Err()
 }
 
+// UpsertAllProjectDailyStats writes one burnup snapshot per live project for statDate (UTC calendar day).
+func (s Store) UpsertAllProjectDailyStats(ctx context.Context, statDate time.Time) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		INSERT INTO project_daily_stats (
+			org_id, project_id, stat_date, total_tasks, completed_tasks, updated_at
+		)
+		SELECT
+			p.org_id,
+			p.id,
+			$1::date,
+			COALESCE(counts.total_tasks, 0),
+			COALESCE(counts.completed_tasks, 0),
+			now()
+		FROM projects p
+		LEFT JOIN LATERAL (
+			SELECT
+				COUNT(*) FILTER (WHERE t.deleted_at IS NULL)::int AS total_tasks,
+				COUNT(*) FILTER (
+					WHERE t.deleted_at IS NULL
+					  AND (
+						t.completed_at IS NOT NULL
+						OR EXISTS (
+							SELECT 1 FROM stages s
+							WHERE s.id = t.stage_id
+							  AND s.org_id = t.org_id
+							  AND s.is_done_column = true
+						)
+					  )
+				)::int AS completed_tasks
+			FROM tasks t
+			WHERE t.project_id = p.id
+			  AND t.org_id = p.org_id
+		) counts ON true
+		WHERE p.deleted_at IS NULL
+		ON CONFLICT (project_id, stat_date) DO UPDATE SET
+			total_tasks = EXCLUDED.total_tasks,
+			completed_tasks = EXCLUDED.completed_tasks,
+			updated_at = now()
+	`, statDate.UTC().Format("2006-01-02"))
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {

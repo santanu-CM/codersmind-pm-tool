@@ -1,3 +1,5 @@
+import { parseAllowedOrigins } from "./plugins/cors.js";
+
 const DURATION_MS: Record<string, number> = {
   ms: 1,
   s: 1000,
@@ -16,8 +18,18 @@ export function parseDurationToMs(input: string): number {
   return amount * DURATION_MS[unit];
 }
 
+/** Values shipped in .env.example / code defaults — never valid in production. */
+const PLACEHOLDER_JWT_SECRETS = new Set(["dev-only-change-me", "replace-me-before-running-api"]);
+const MIN_PRODUCTION_JWT_SECRET_LENGTH = 32;
+
 export type AppConfig = {
   nodeEnv: string;
+  /** True only when the API sits behind our own reverse proxy (Nginx). */
+  trustProxy: boolean;
+  /** Approximate cap for the pm.events Redis stream (XADD MAXLEN ~). */
+  eventStreamMaxLen: number;
+  /** Exact origins allowed to call the API cross-origin. Empty = none. */
+  corsAllowedOrigins: string[];
   apiPort: number;
   databaseUrl: string;
   jwtSecret: string;
@@ -41,12 +53,27 @@ export type AppConfig = {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const nodeEnv = env.NODE_ENV ?? "development";
   const jwtSecret = env.JWT_SECRET ?? "dev-only-change-me";
-  if (nodeEnv === "production" && (!env.JWT_SECRET || jwtSecret === "dev-only-change-me")) {
-    throw new Error("JWT_SECRET is required in production");
+  if (nodeEnv === "production") {
+    if (!env.JWT_SECRET || PLACEHOLDER_JWT_SECRETS.has(jwtSecret)) {
+      throw new Error("JWT_SECRET is required in production");
+    }
+    if (jwtSecret.length < MIN_PRODUCTION_JWT_SECRET_LENGTH) {
+      throw new Error(
+        `JWT_SECRET must be at least ${MIN_PRODUCTION_JWT_SECRET_LENGTH} characters in production`,
+      );
+    }
+  }
+
+  const eventStreamMaxLen = Number(env.EVENT_STREAM_MAXLEN ?? 100_000);
+  if (!Number.isInteger(eventStreamMaxLen) || eventStreamMaxLen < 1000) {
+    throw new Error("EVENT_STREAM_MAXLEN must be an integer of at least 1000");
   }
 
   return {
     nodeEnv,
+    trustProxy: env.TRUST_PROXY === "true",
+    eventStreamMaxLen,
+    corsAllowedOrigins: parseAllowedOrigins(env.CORS_ALLOWED_ORIGINS),
     apiPort: Number(env.API_PORT ?? 3000),
     databaseUrl: env.DATABASE_URL ?? "",
     jwtSecret,

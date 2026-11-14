@@ -175,9 +175,9 @@ export function ProjectSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-settings-title"
-        className="w-full max-w-lg border border-neutral-200 bg-white shadow-sm"
+        className="w-full max-w-3xl border border-neutral-200 bg-white shadow-sm"
       >
-        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3">
+        <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-3">
           <h2 id="project-settings-title" className="text-subtitle font-semibold text-neutral-900">
             {t("settings.title")}
           </h2>
@@ -191,7 +191,7 @@ export function ProjectSettingsModal({
           </button>
         </div>
 
-        <div className="space-y-5 px-5 py-4">
+        <div className="space-y-5 px-6 py-5">
           {!canEdit ? (
             <p className="text-caption text-neutral-600">{t("settings.readonlyHint")}</p>
           ) : null}
@@ -231,149 +231,162 @@ export function ProjectSettingsModal({
                 />
               </label>
 
-              <div>
-                <p className="text-caption text-neutral-600">{t("settings.assigneesLabel")}</p>
-                <p className="mb-1.5 text-caption text-neutral-500">{t("settings.assigneesHint")}</p>
-                <MemberMultiPicker
-                  selectedUserIds={assigneeIds}
-                  candidates={toOrgMemberShape(internalCandidates, projectMembers)}
-                  canWrite={canEdit}
-                  pending={false}
-                  label={t("settings.assigneesLabel")}
-                  onApply={async (ids) => {
-                    await syncMembers(ids, projectMembers, "internal");
-                  }}
-                />
-              </div>
-
-              <div>
-                <p className="text-caption text-neutral-600">{t("settings.clientsLabel")}</p>
-                <p className="mb-1.5 text-caption text-neutral-500">{t("settings.clientsHint")}</p>
-                <MemberMultiPicker
-                  selectedUserIds={clientIds}
-                  candidates={toOrgMemberShape(clientCandidates, projectMembers)}
-                  canWrite={canEdit}
-                  pending={false}
-                  label={t("settings.clientsLabel")}
-                  onApply={async (ids) => {
-                    await syncMembers(ids, projectMembers, "client");
-                  }}
-                />
-              </div>
-
-              <label className="block">
-                <span className="text-caption text-neutral-600">{t("settings.managerLabel")}</span>
-                <select
-                  className="field mt-1 w-full"
-                  disabled={!canEdit || patchMutation.isPending || managerCandidates.length === 0}
-                  value={project.managerUserId ?? ""}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    patchMutation.mutate({ managerUserId: value === "" ? null : value });
-                  }}
-                >
-                  <option value="">{t("settings.managerNone")}</option>
-                  {managerCandidates.map((m) => (
-                    <option key={m.userId} value={m.userId}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-                {managerCandidates.length === 0 ? (
-                  <p className="mt-1 text-caption text-neutral-500">{t("settings.managerEmpty")}</p>
-                ) : null}
-              </label>
-
-              <div>
-                <p className="mb-1.5 text-caption text-neutral-600">{t("settings.categoryLabel")}</p>
-                <TaxonomySinglePicker
-                  selected={
-                    project.category
-                      ? {
-                          id: project.category.id,
-                          name: project.category.name,
-                          color: project.category.color,
-                        }
-                      : null
-                  }
-                  options={(categoriesQuery.data ?? []).map((c) => ({
-                    id: c.id,
-                    name: c.name,
-                    color: c.color,
-                  }))}
-                  canWrite={canEdit}
-                  canCreate={canEdit}
-                  pending={patchMutation.isPending}
-                  noneLabel={t("settings.categoryNone")}
-                  searchPlaceholder={t("settings.categorySearch")}
-                  emptyLabel={t("settings.categoryEmpty")}
-                  createLabel={(name) => t("settings.categoryCreate", { name })}
-                  showColor
-                  onSelect={async (id) => {
-                    await patchMutation.mutateAsync({ categoryId: id });
-                  }}
-                  onCreate={async ({ name, color }) => {
-                    const created = await createProjectCategory(accessToken, orgId, { name, color });
-                    await queryClient.invalidateQueries({ queryKey: ["project-categories", orgId] });
-                    return { id: created.id, name: created.name, color: created.color };
-                  }}
-                />
-              </div>
-
-              <div>
-                <p className="mb-1.5 text-caption text-neutral-600">{t("settings.statusLabel")}</p>
-                <TaxonomySinglePicker
-                  selected={
-                    project.status
-                      ? { id: project.status.id, name: project.status.name }
-                      : null
-                  }
-                  options={(statusesQuery.data ?? []).map((s) => ({
-                    id: s.id,
-                    name: s.name,
-                  }))}
-                  canWrite={canEdit}
-                  canCreate={canEdit}
-                  pending={patchMutation.isPending}
-                  noneLabel={t("settings.statusNone")}
-                  searchPlaceholder={t("settings.statusSearch")}
-                  emptyLabel={t("settings.statusEmpty")}
-                  createLabel={(name) => t("settings.statusCreate", { name })}
-                  showColor={false}
-                  onSelect={async (id) => {
-                    await patchMutation.mutateAsync({ statusId: id });
-                  }}
-                  onCreate={async ({ name }) => {
-                    const created = await createProjectStatus(accessToken, orgId, { name });
-                    await queryClient.invalidateQueries({ queryKey: ["project-statuses", orgId] });
-                    return { id: created.id, name: created.name };
-                  }}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="text-caption text-neutral-600">{t("settings.startDateLabel")}</span>
-                  <input
-                    type="date"
-                    value={startDate}
-                    disabled={!canEdit || patchMutation.isPending}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    onBlur={saveBasics}
-                    className="field mt-1 w-full"
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div>
+                  <p className="text-caption text-neutral-600">{t("settings.assigneesLabel")}</p>
+                  <p className="mb-1.5 text-caption text-neutral-500">{t("settings.assigneesHint")}</p>
+                  <MemberMultiPicker
+                    selectedUserIds={assigneeIds}
+                    candidates={toOrgMemberShape(internalCandidates, projectMembers)}
+                    canWrite={canEdit}
+                    pending={false}
+                    label={t("settings.assigneesLabel")}
+                    onApply={async (ids) => {
+                      await syncMembers(ids, projectMembers, "internal");
+                    }}
                   />
-                </label>
-                <label className="block">
-                  <span className="text-caption text-neutral-600">{t("settings.endDateLabel")}</span>
-                  <input
-                    type="date"
-                    value={endDate}
-                    disabled={!canEdit || patchMutation.isPending}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    onBlur={saveBasics}
-                    className="field mt-1 w-full"
+                </div>
+
+                <div>
+                  <p className="text-caption text-neutral-600">{t("settings.clientsLabel")}</p>
+                  <p className="mb-1.5 text-caption text-neutral-500">{t("settings.clientsHint")}</p>
+                  <MemberMultiPicker
+                    selectedUserIds={clientIds}
+                    candidates={toOrgMemberShape(clientCandidates, projectMembers)}
+                    canWrite={canEdit}
+                    pending={false}
+                    label={t("settings.clientsLabel")}
+                    onApply={async (ids) => {
+                      await syncMembers(ids, projectMembers, "client");
+                    }}
                   />
+                </div>
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <label className="block">
+                  <span className="text-caption text-neutral-600">{t("settings.managerLabel")}</span>
+                  <select
+                    className="field mt-1 w-full"
+                    disabled={!canEdit || patchMutation.isPending || managerCandidates.length === 0}
+                    value={project.managerUserId ?? ""}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      patchMutation.mutate({ managerUserId: value === "" ? null : value });
+                    }}
+                  >
+                    <option value="">{t("settings.managerNone")}</option>
+                    {managerCandidates.map((m) => (
+                      <option key={m.userId} value={m.userId}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                  {managerCandidates.length === 0 ? (
+                    <p className="mt-1 text-caption text-neutral-500">{t("settings.managerEmpty")}</p>
+                  ) : null}
                 </label>
+
+                <div>
+                  <p className="mb-1.5 text-caption text-neutral-600">{t("settings.categoryLabel")}</p>
+                  <TaxonomySinglePicker
+                    selected={
+                      project.category
+                        ? {
+                            id: project.category.id,
+                            name: project.category.name,
+                            color: project.category.color,
+                          }
+                        : null
+                    }
+                    options={(categoriesQuery.data ?? []).map((c) => ({
+                      id: c.id,
+                      name: c.name,
+                      color: c.color,
+                    }))}
+                    canWrite={canEdit}
+                    canCreate={canEdit}
+                    pending={patchMutation.isPending}
+                    noneLabel={t("settings.categoryNone")}
+                    searchPlaceholder={t("settings.categorySearch")}
+                    emptyLabel={t("settings.categoryEmpty")}
+                    createLabel={(name) => t("settings.categoryCreate", { name })}
+                    showColor
+                    onSelect={async (id) => {
+                      await patchMutation.mutateAsync({ categoryId: id });
+                    }}
+                    onCreate={async ({ name, color }) => {
+                      const created = await createProjectCategory(accessToken, orgId, {
+                        name,
+                        color,
+                      });
+                      await queryClient.invalidateQueries({
+                        queryKey: ["project-categories", orgId],
+                      });
+                      return { id: created.id, name: created.name, color: created.color };
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div>
+                  <p className="mb-1.5 text-caption text-neutral-600">{t("settings.statusLabel")}</p>
+                  <TaxonomySinglePicker
+                    selected={
+                      project.status
+                        ? { id: project.status.id, name: project.status.name }
+                        : null
+                    }
+                    options={(statusesQuery.data ?? []).map((s) => ({
+                      id: s.id,
+                      name: s.name,
+                    }))}
+                    canWrite={canEdit}
+                    canCreate={canEdit}
+                    pending={patchMutation.isPending}
+                    noneLabel={t("settings.statusNone")}
+                    searchPlaceholder={t("settings.statusSearch")}
+                    emptyLabel={t("settings.statusEmpty")}
+                    createLabel={(name) => t("settings.statusCreate", { name })}
+                    showColor={false}
+                    onSelect={async (id) => {
+                      await patchMutation.mutateAsync({ statusId: id });
+                    }}
+                    onCreate={async ({ name }) => {
+                      const created = await createProjectStatus(accessToken, orgId, { name });
+                      await queryClient.invalidateQueries({
+                        queryKey: ["project-statuses", orgId],
+                      });
+                      return { id: created.id, name: created.name };
+                    }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-caption text-neutral-600">{t("settings.startDateLabel")}</span>
+                    <input
+                      type="date"
+                      value={startDate}
+                      disabled={!canEdit || patchMutation.isPending}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      onBlur={saveBasics}
+                      className="field mt-1 w-full"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-caption text-neutral-600">{t("settings.endDateLabel")}</span>
+                    <input
+                      type="date"
+                      value={endDate}
+                      disabled={!canEdit || patchMutation.isPending}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      onBlur={saveBasics}
+                      className="field mt-1 w-full"
+                    />
+                  </label>
+                </div>
               </div>
 
               {patchMutation.isError ? (
@@ -385,7 +398,7 @@ export function ProjectSettingsModal({
           )}
         </div>
 
-        <div className="flex justify-end border-t border-neutral-200 px-5 py-3">
+        <div className="flex justify-end border-t border-neutral-200 px-6 py-3">
           <button
             type="button"
             className="px-3 py-1.5 text-caption text-neutral-700 hover:text-neutral-900"

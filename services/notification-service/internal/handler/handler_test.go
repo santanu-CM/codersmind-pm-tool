@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -44,6 +45,7 @@ func testHandler(t *testing.T, sender Sender) Handler {
 		"../../templates/invite_created.txt",
 		"../../templates/task_assigned.txt",
 		"../../templates/due_date_reminder.txt",
+		"../../templates/discussion_notify.txt",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +277,7 @@ func TestDailyLimitHardStopDefersSend(t *testing.T) {
 	h.Limiter = lim
 	h.Metrics.DailyLimit = 5
 
-	raw := `{"name":"password_reset_requested","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"userId":"user-1","email":"a@example.com","resetToken":"tok","expiresAt":"2026-09-10T13:00:00Z"}}`
+	raw := `{"name":"task_assigned","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"o","projectId":"p","projectName":"P","taskId":"t","title":"T","assigneeUserId":"u","email":"a@example.com","assignedByUserId":"b","dueDate":null}}`
 	if err := h.Handle([]byte(raw)); err != nil {
 		t.Fatal(err)
 	}
@@ -329,3 +331,176 @@ func TestDailyLimitWarnOnceThenSends(t *testing.T) {
 	}
 }
 
+func TestDiscussionNotifyMentionEmail(t *testing.T) {
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	raw := `{"name":"discussion_notify","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"org-1","projectId":"proj-1","projectName":"Acme","discussionId":"d1","discussionTitle":"Kickoff","messageId":"m1","authorUserId":"a1","authorName":"Ada","recipientUserId":"u2","email":"bob@example.com","reason":"mention"}}`
+	if err := h.Handle([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 1 {
+		t.Fatalf("calls=%d", sender.calls)
+	}
+	if sender.last.to != "bob@example.com" {
+		t.Fatalf("to=%s", sender.last.to)
+	}
+	if !strings.Contains(sender.last.subject, "mentioned you") {
+		t.Fatalf("subject=%s", sender.last.subject)
+	}
+	if !strings.Contains(sender.last.body, "mentioned you") {
+		t.Fatalf("body=%s", sender.last.body)
+	}
+	if !strings.Contains(sender.last.body, "/projects/proj-1/discussion/d1") {
+		t.Fatalf("missing discussion URL in body=%s", sender.last.body)
+	}
+}
+
+func TestDiscussionNotifySubscriptionEmail(t *testing.T) {
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	raw := `{"name":"discussion_notify","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"org-1","projectId":"proj-1","projectName":"Acme","discussionId":"d1","discussionTitle":"Kickoff","messageId":"m2","authorUserId":"a1","authorName":"Ada","recipientUserId":"u3","email":"cara@example.com","reason":"subscription"}}`
+	if err := h.Handle([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 1 {
+		t.Fatalf("calls=%d", sender.calls)
+	}
+	if !strings.Contains(sender.last.subject, "posted in") {
+		t.Fatalf("subject=%s", sender.last.subject)
+	}
+	if !strings.Contains(sender.last.body, "posted in") {
+		t.Fatalf("body=%s", sender.last.body)
+	}
+}
+
+func TestDiscussionNotifyMissingEmail(t *testing.T) {
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	raw := `{"name":"discussion_notify","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"org-1","projectId":"proj-1","projectName":"Acme","discussionId":"d1","discussionTitle":"Kickoff","messageId":"m3","authorUserId":"a1","authorName":"Ada","recipientUserId":"u4","email":"","reason":"mention"}}`
+	if err := h.Handle([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 0 {
+		t.Fatalf("calls=%d", sender.calls)
+	}
+	if !strings.Contains(buf.String(), `"reason":"missing_email"`) {
+		t.Fatalf("logs=%s", buf.String())
+	}
+}
+
+
+const (
+	limitResetEvent  = `{"name":"password_reset_requested","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"userId":"user-1","email":"a@example.com","resetToken":"tok","expiresAt":"2026-09-10T13:00:00Z"}}`
+	limitInviteEvent = `{"name":"invite_created","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"inviteId":"i","orgId":"o","orgName":"Acme","email":"new@example.com","inviteeName":"","role":"member","inviteToken":"tok","expiresAt":"2026-09-13T12:00:00Z","invitedByUserId":"u"}}`
+	limitTaskEvent   = `{"name":"task_assigned","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"o","projectId":"p","projectName":"P","taskId":"t","title":"T","assigneeUserId":"u","email":"a@example.com","assignedByUserId":"b","dueDate":null}}`
+	limitDueEvent    = `{"name":"due_date_reminder","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"o","projectId":"p","projectName":"P","taskId":"t","title":"T","assigneeUserId":"u","email":"a@example.com","kind":"due_today","dueDate":"2026-09-10"}}`
+	limitDiscEvent   = `{"name":"discussion_notify","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"o","projectId":"p","projectName":"P","discussionId":"d","discussionTitle":"D","messageId":"m","authorUserId":"a","authorName":"Ann","recipientUserId":"u","email":"a@example.com","reason":"mention"}}`
+)
+
+// limitHandler returns a handler whose limiter already counts `sent` emails
+// today, with a soft limit of 5 and the given account-email reserve.
+func limitHandler(t *testing.T, sender Sender, sent, reserve int64) Handler {
+	t.Helper()
+	h := testHandler(t, sender)
+	lim := ratelimit.NewMemoryDaily(5)
+	lim.Now = func() time.Time { return time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC) }
+	lim.Seed(sent)
+	h.Limiter = lim
+	h.Metrics.DailyLimit = 5
+	h.AuthReserve = reserve
+	return h
+}
+
+func TestAccountEmailsStillSendAtDailyLimit(t *testing.T) {
+	for name, event := range map[string]string{"password reset": limitResetEvent, "invite": limitInviteEvent} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+			sender := &fakeSender{}
+			h := limitHandler(t, sender, 5, 3)
+
+			if err := h.Handle([]byte(event)); err != nil {
+				t.Fatal(err)
+			}
+			if sender.calls != 1 {
+				t.Fatalf("account email must be sent at the soft limit, calls=%d", sender.calls)
+			}
+			if h.Metrics.Sent.Load() != 1 || h.Metrics.LimitBypassed.Load() != 1 || h.Metrics.Deferred.Load() != 0 {
+				t.Fatalf("sent=%d bypassed=%d deferred=%d", h.Metrics.Sent.Load(), h.Metrics.LimitBypassed.Load(), h.Metrics.Deferred.Load())
+			}
+			if !strings.Contains(buf.String(), `"msg":"smtp_daily_limit_bypassed_for_account_email"`) {
+				t.Fatalf("expected a bypass WARN, got %s", buf.String())
+			}
+			// The bypassed send still counts toward today's total.
+			if n, _ := h.Limiter.SentToday(context.Background()); n != 6 {
+				t.Fatalf("sentToday=%d want 6", n)
+			}
+		})
+	}
+}
+
+func TestAccountEmailsStopAtReserveCeiling(t *testing.T) {
+	sender := &fakeSender{}
+	h := limitHandler(t, sender, 5, 2) // ceiling = 7
+
+	for i := 0; i < 2; i++ {
+		if err := h.Handle([]byte(limitResetEvent)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sender.calls != 2 {
+		t.Fatalf("both reserve slots should be used, calls=%d", sender.calls)
+	}
+	// Reserve exhausted: the next account email is dropped like any other.
+	if err := h.Handle([]byte(limitResetEvent)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 2 {
+		t.Fatalf("no send beyond limit+reserve, calls=%d", sender.calls)
+	}
+	if h.Metrics.Deferred.Load() != 1 || h.Metrics.LimitBypassed.Load() != 2 {
+		t.Fatalf("deferred=%d bypassed=%d", h.Metrics.Deferred.Load(), h.Metrics.LimitBypassed.Load())
+	}
+}
+
+func TestOrdinaryNotificationsNeverUseTheReserve(t *testing.T) {
+	for name, event := range map[string]string{"task assigned": limitTaskEvent, "due date": limitDueEvent, "discussion": limitDiscEvent} {
+		t.Run(name, func(t *testing.T) {
+			sender := &fakeSender{}
+			h := limitHandler(t, sender, 5, 100)
+			if err := h.Handle([]byte(event)); err != nil {
+				t.Fatal(err)
+			}
+			if sender.calls != 0 {
+				t.Fatalf("ordinary notification must stay blocked at the soft limit, calls=%d", sender.calls)
+			}
+			if h.Metrics.Deferred.Load() != 1 || h.Metrics.LimitBypassed.Load() != 0 {
+				t.Fatalf("deferred=%d bypassed=%d", h.Metrics.Deferred.Load(), h.Metrics.LimitBypassed.Load())
+			}
+		})
+	}
+}
+
+func TestZeroReserveKeepsTheOldHardStop(t *testing.T) {
+	sender := &fakeSender{}
+	h := limitHandler(t, sender, 5, 0)
+	if err := h.Handle([]byte(limitResetEvent)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 0 || h.Metrics.Deferred.Load() != 1 {
+		t.Fatalf("with no reserve an account email is blocked at the limit: calls=%d deferred=%d", sender.calls, h.Metrics.Deferred.Load())
+	}
+}
+
+func TestBelowLimitNothingIsBypassed(t *testing.T) {
+	sender := &fakeSender{}
+	h := limitHandler(t, sender, 1, 3)
+	if err := h.Handle([]byte(limitResetEvent)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 1 || h.Metrics.LimitBypassed.Load() != 0 {
+		t.Fatalf("calls=%d bypassed=%d", sender.calls, h.Metrics.LimitBypassed.Load())
+	}
+}

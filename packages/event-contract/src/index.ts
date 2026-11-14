@@ -43,6 +43,39 @@ export const EventName = {
   taskAssigned: "task_assigned",
   taskUpdated: "task_updated",
   commentAdded: "comment_added",
+  /**
+   * Published after a discussion message is created (Slice A).
+   * Safe for realtime-service allow-list. Edit/delete SSE deferred
+   * ("Discussion live sync — message edit/delete SSE").
+   * Org-wide page sync only — do not use for notification bell.
+   */
+  discussionMessageAdded: "discussion_message_added",
+  /**
+   * Personal Discussion notification (Slice C). One event per recipient.
+   * Node writes in-app Notification rows first; Go emails; realtime
+   * delivers only to payload.recipientUserId.
+   */
+  discussionNotify: "discussion_notify",
+  /**
+   * Published after a proof annotation is created, edited, resolved, reopened,
+   * or deleted (Proofing P0). Org-wide, IDs only — no body text. Clients
+   * refetch through the API, which enforces project/task visibility.
+   */
+  proofAnnotationChanged: "proof_annotation_changed",
+  /**
+   * Published when a proofable Files-section file (or a later proof version)
+   * is uploaded. Org-wide, IDs only — no filename, no storage key.
+   */
+  proofFileUploaded: "proof_file_uploaded",
+  /**
+   * Slice G: discussion attachment proof annotation changes. ID-only payload.
+   * Private topics: one event per reader with recipientUserId (page-sync pattern).
+   */
+  discussionProofAnnotationChanged: "discussion_proof_annotation_changed",
+  /**
+   * Slice G: new proof version on a discussion attachment. ID-only payload.
+   */
+  discussionProofFileUploaded: "discussion_proof_file_uploaded",
 } as const;
 
 export type EventNameValue = (typeof EventName)[keyof typeof EventName];
@@ -133,7 +166,11 @@ export type TaskUpdatedV1 = {
     projectId: string;
     taskId: string;
     stageId: string;
-    title: string;
+    /**
+     * Ids only — no title or other task content. task_updated is broadcast
+     * org-wide by realtime-service, so it must not carry anything a user who
+     * cannot see the project should not read.
+     */
     actorUserId: string;
     change: "created" | "updated" | "moved" | "deleted";
   };
@@ -149,5 +186,113 @@ export type CommentAddedV1 = {
     taskId: string;
     commentId: string;
     authorUserId: string;
+  };
+};
+
+export type DiscussionMessageAddedV1 = {
+  name: typeof EventName.discussionMessageAdded;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    discussionId: string;
+    messageId: string;
+    authorUserId: string;
+    /** Set only when the new message is a reply (Slice E1); omitted for top-level. */
+    parentMessageId?: string;
+    /**
+     * Set only for private-topic page sync. When present, realtime delivers
+     * to this user. Public topics omit it and stay org-wide.
+     */
+    recipientUserId?: string;
+  };
+};
+
+export type DiscussionNotifyReason = "mention" | "subscription";
+
+export type DiscussionNotifyV1 = {
+  name: typeof EventName.discussionNotify;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    projectName: string;
+    discussionId: string;
+    discussionTitle: string;
+    messageId: string;
+    authorUserId: string;
+    authorName: string;
+    recipientUserId: string;
+    email: string;
+    reason: DiscussionNotifyReason;
+  };
+};
+
+export type ProofAnnotationChange = "created" | "updated" | "resolved" | "reopened" | "deleted";
+
+export type ProofAnnotationChangedV1 = {
+  name: typeof EventName.proofAnnotationChanged;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    taskId: string;
+    attachmentId: string;
+    annotationId: string;
+    change: ProofAnnotationChange;
+    actorUserId: string;
+  };
+};
+
+export type ProofFileUploadedV1 = {
+  name: typeof EventName.proofFileUploaded;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    taskId: string;
+    attachmentId: string;
+    /** First version's id; equals attachmentId until versions exist (P0c). */
+    proofRootId: string;
+    version: number;
+    contentType: string;
+    uploadedByUserId: string;
+  };
+};
+
+export type DiscussionProofAnnotationChangedV1 = {
+  name: typeof EventName.discussionProofAnnotationChanged;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    discussionId: string;
+    attachmentId: string;
+    annotationId: string;
+    change: ProofAnnotationChange;
+    actorUserId: string;
+    recipientUserId?: string;
+  };
+};
+
+export type DiscussionProofFileUploadedV1 = {
+  name: typeof EventName.discussionProofFileUploaded;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    discussionId: string;
+    attachmentId: string;
+    proofRootId: string;
+    version: number;
+    contentType: string;
+    uploadedByUserId: string;
+    recipientUserId?: string;
   };
 };

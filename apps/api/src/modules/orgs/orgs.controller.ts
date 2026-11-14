@@ -173,6 +173,7 @@ export function createOrgController(service: OrgService) {
         token: body.token,
         name: body.name,
         password: body.password,
+        timezone: body.timezone,
         bodyOrgId: body.orgId,
       });
       return ok(reply, data);

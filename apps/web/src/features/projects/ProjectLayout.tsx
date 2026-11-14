@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthContext";
 import { ProjectSettingsModal } from "../project-settings/ProjectSettingsModal";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
+import { TaskDetailHost } from "../task-detail/TaskDetailHost";
 
 const tabs: { segment: string; key: string; match: (pathname: string, projectId: string) => boolean }[] =
   [
@@ -135,6 +136,7 @@ export function ProjectLayout() {
       <div className="min-h-0 flex-1 overflow-hidden">
         <Outlet />
       </div>
+      <TaskDetailHost />
       {settingsOpen && pathProjectId && accessToken && orgId ? (
         <ProjectSettingsModal
           accessToken={accessToken}

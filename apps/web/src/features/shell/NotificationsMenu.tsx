@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import {
   listNotifications,
@@ -40,11 +40,24 @@ function formatRelative(iso: string, locale: string) {
 }
 
 function notificationCopy(
-  t: (key: string, options?: { title?: string; project?: string }) => string,
+  t: (
+    key: string,
+    options?: { title?: string; project?: string; author?: string },
+  ) => string,
   row: AppNotification,
 ) {
-  const title = row.payload.title || t("notificationUnknownTask");
   const project = row.payload.projectName || t("notificationUnknownProject");
+  if (row.type === "mention") {
+    const title = row.payload.discussionTitle || t("notificationUnknownDiscussion");
+    const author = row.payload.authorName || t("notificationUnknownAuthor");
+    return t("notificationMention", { author, title, project });
+  }
+  if (row.type === "discussion_message") {
+    const title = row.payload.discussionTitle || t("notificationUnknownDiscussion");
+    const author = row.payload.authorName || t("notificationUnknownAuthor");
+    return t("notificationDiscussionMessage", { author, title, project });
+  }
+  const title = row.payload.title || t("notificationUnknownTask");
   if (row.type === "due_date") {
     if (row.payload.kind === "due_tomorrow") {
       return t("notificationDueTomorrow", { title, project });
@@ -60,6 +73,8 @@ function notificationCopy(
 export function NotificationsMenu() {
   const { t, i18n } = useTranslation("common");
   const navigate = useNavigate();
+  const location = useLocation();
+  const [, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { accessToken, user } = useAuth();
   const { orgId } = useOrg();
@@ -130,9 +145,28 @@ export function NotificationsMenu() {
       }
     }
     setOpen(false);
-    const { projectId, taskId } = row.payload;
+    const { projectId, taskId, discussionId } = row.payload;
+    if (projectId && discussionId) {
+      navigate(`/projects/${projectId}/discussion/${discussionId}`);
+      return;
+    }
     if (projectId && taskId) {
-      navigate(`/projects/${projectId}/tasks/board?task=${encodeURIComponent(taskId)}`);
+      const inProject = location.pathname.startsWith(`/projects/${projectId}/`);
+      if (inProject) {
+        setSearchParams(
+          (current) => {
+            const next = new URLSearchParams(current);
+            next.set("task", taskId);
+            next.delete("subtask");
+            next.delete("focusTab");
+            next.delete("focusId");
+            return next;
+          },
+          { replace: false },
+        );
+      } else {
+        navigate(`/projects/${projectId}/tasks/board?task=${encodeURIComponent(taskId)}`);
+      }
     }
   };
 
@@ -175,6 +209,8 @@ export function NotificationsMenu() {
           <div className="max-h-80 overflow-auto">
             {listQuery.isPending ? (
               <p className="px-4 py-6 text-body text-neutral-700">{t("loading")}</p>
+            ) : listQuery.isError ? (
+              <p className="px-4 py-6 text-body text-danger-600">{t("notificationsLoadFailed")}</p>
             ) : notifications.length === 0 ? (
               <p className="px-4 py-6 text-body text-neutral-700">{t("notificationsEmpty")}</p>
             ) : (
@@ -198,6 +234,11 @@ export function NotificationsMenu() {
               </ul>
             )}
           </div>
+          {markAllMutation.isError ? (
+            <p className="border-t border-neutral-100 px-4 py-2 text-caption text-danger-600">
+              {t("notificationsMarkAllFailed")}
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -29,6 +29,8 @@ export const completeUploadBodySchema = z
     filename: z.string().trim().min(1).max(255),
     contentType: z.enum(ALLOWED_CONTENT_TYPES),
     byteSize: z.number().int().min(1).max(MAX_ATTACHMENT_BYTES),
+    /** "files" = Task Files section (proofable); omitted = comment upload. */
+    purpose: z.literal("files").optional(),
     orgId: z.string().uuid().optional(),
   })
   .strict();

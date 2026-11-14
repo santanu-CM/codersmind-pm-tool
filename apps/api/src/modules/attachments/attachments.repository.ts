@@ -1,4 +1,4 @@
-import type { OrgRole, PrismaClient, ProofApprovalStatus } from "@prisma/client";
+import type { OrgRole, PrismaClient, ProofApprovalStatus, TaskAttachmentKind } from "@prisma/client";
 import { writeAuditLog, type AuditWriteInput } from "../../lib/audit.js";
 
 export type ProjectRef = {
@@ -24,12 +24,17 @@ export type AttachmentRecord = {
   taskId: string;
   uploadedByUserId: string;
   commentId: string | null;
+  /** file = Task Files section (proofable); comment = comment upload/draft. */
+  kind: TaskAttachmentKind;
   r2Key: string;
   originalFilename: string;
   contentType: string;
   byteSize: number;
   version: number;
   approvalStatus: ProofApprovalStatus;
+  proofRootId: string | null;
+  approvalDecidedByUserId: string | null;
+  approvalDecidedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -47,6 +52,8 @@ export type AttachmentsRepository = {
     projectId: string;
     taskId: string;
     uploadedByUserId: string;
+    /** Required: decides Files-section visibility and proofing. */
+    kind: TaskAttachmentKind;
     r2Key: string;
     originalFilename: string;
     contentType: string;
@@ -59,6 +66,13 @@ export type AttachmentsRepository = {
     attachmentId: string,
     audit?: AuditWriteInput,
   ): Promise<boolean>;
+  /** Deletes every row in the proof version family; returns storage keys removed from DB. */
+  deleteAttachmentFamily(
+    orgId: string,
+    taskId: string,
+    attachmentId: string,
+    audit?: AuditWriteInput,
+  ): Promise<{ r2Keys: string[] } | null>;
   writeAuditLog(input: AuditWriteInput): Promise<void>;
 };
 
@@ -69,12 +83,16 @@ const attachmentSelect = {
   taskId: true,
   uploadedByUserId: true,
   commentId: true,
+  kind: true,
   r2Key: true,
   originalFilename: true,
   contentType: true,
   byteSize: true,
   version: true,
   approvalStatus: true,
+  proofRootId: true,
+  approvalDecidedByUserId: true,
+  approvalDecidedAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -103,12 +121,24 @@ export function createPrismaAttachmentsRepository(prisma: PrismaClient): Attachm
     },
 
     async listAttachments(orgId, taskId) {
-      // Files section: direct uploads only — comment-linked rows stay on the comment.
-      return prisma.taskAttachment.findMany({
-        where: { orgId, taskId, commentId: null },
-        orderBy: { createdAt: "asc" },
+      // Files section: rows uploaded as task Files only. Comment uploads —
+      // linked, still a draft, or orphaned by a deleted comment — never appear.
+      const rows = await prisma.taskAttachment.findMany({
+        where: { orgId, taskId, kind: "file" },
+        orderBy: [{ createdAt: "asc" }],
         select: attachmentSelect,
       });
+      const latestByRoot = new Map<string, AttachmentRecord>();
+      for (const row of rows) {
+        const root = row.proofRootId ?? row.id;
+        const current = latestByRoot.get(root);
+        if (!current || row.version > current.version) {
+          latestByRoot.set(root, row);
+        }
+      }
+      return Array.from(latestByRoot.values()).sort(
+        (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+      );
     },
 
     async findAttachment(orgId, taskId, attachmentId) {
@@ -135,6 +165,7 @@ export function createPrismaAttachmentsRepository(prisma: PrismaClient): Attachm
             projectId: input.projectId,
             taskId: input.taskId,
             uploadedByUserId: input.uploadedByUserId,
+            kind: input.kind,
             r2Key: input.r2Key,
             originalFilename: input.originalFilename,
             contentType: input.contentType,
@@ -166,6 +197,34 @@ export function createPrismaAttachmentsRepository(prisma: PrismaClient): Attachm
         }
       });
       return true;
+    },
+
+    async deleteAttachmentFamily(orgId, taskId, attachmentId, audit) {
+      const row = await prisma.taskAttachment.findFirst({
+        where: { id: attachmentId, orgId, taskId },
+        select: attachmentSelect,
+      });
+      if (!row) {
+        return null;
+      }
+      const rootId = row.proofRootId ?? row.id;
+      const members = await prisma.taskAttachment.findMany({
+        where: {
+          orgId,
+          taskId,
+          OR: [{ id: rootId }, { proofRootId: rootId }],
+        },
+        select: { id: true, r2Key: true },
+      });
+      await prisma.$transaction(async (tx) => {
+        await tx.taskAttachment.deleteMany({
+          where: { id: { in: members.map((m) => m.id) } },
+        });
+        if (audit) {
+          await writeAuditLog(tx, audit);
+        }
+      });
+      return { r2Keys: members.map((m) => m.r2Key) };
     },
 
     async writeAuditLog(input) {

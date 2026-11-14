@@ -21,8 +21,10 @@ This repo is a **monorepo**: Node API, React frontend, Go services, and Docker/i
 ## Repository layout
 
 ```
-apps/api                     Fastify API (Prisma + auth module; invite-accept not built)
-apps/web                     React frontend (Vite + Tailwind; auth pages)
+apps/api                     Fastify API (Prisma): auth, orgs/invites, projects, tasks, comments,
+                             attachments, time, Gantt, notifications, overview, discussions, proofing
+apps/web                     React frontend (Vite + Tailwind): app shell, projects, board/table/Gantt,
+                             task detail, overview, discussion, proofing, team
 services/notification-service
 services/job-service
 services/realtime-service
@@ -38,7 +40,12 @@ docker-compose.yml           Local stack skeleton
 - Docker Desktop (or Docker Engine + Compose v2)
 - Node.js 22+ (for Prisma migrate/seed under `apps/api`)
 
-Go is **not** required yet.
+Go is **not** required on the host: the Go services build and run in Docker.
+To run their tests without installing Go:
+
+```bash
+docker run --rm -v "$PWD:/src:ro" -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/gocache -w /src/services/realtime-service golang:1.22-alpine go test ./...
+```
 
 ## Local setup
 
@@ -111,6 +118,8 @@ Go is **not** required yet.
    | Globex member | `member-b@globex.example` |
 
    Do not let later `prisma migrate dev` drop `search_vector` — those generated columns live only in SQL.
+   The same applies to the SQL-only CHECK constraints and partial unique indexes (for example
+   `task_attachments_file_not_on_comment`). Use `prisma migrate deploy` to apply migrations.
 
 6. Start the API (from `apps/api`):
 
@@ -126,7 +135,12 @@ Go is **not** required yet.
      -d "{\"email\":\"admin-a@acme.example\",\"password\":\"DevPassword123!\"}"
    ```
 
-   Auth tests: `npm test` in `apps/api`.
+   API tests: `npm test` in `apps/api` (a few concurrency tests use the local Postgres).
+   Type-check: `npx tsc --noEmit`.
+
+   If Prisma reports `P1001: Can't reach database server at localhost:5433` while
+   Docker is healthy, IPv6 `localhost` is not reachable on your machine — use
+   `127.0.0.1` in `DATABASE_URL` and `REDIS_URL` instead.
 
 7. Start the frontend (from `apps/web`):
 
@@ -169,7 +183,7 @@ docker compose --profile go up -d --build notification-service
 
 Then request a password reset against the host API and open http://localhost:8025. See `services/notification-service/README.md`.
 
-Job-service (due-date reminders + file-cleanup stub):
+Job-service (due-date reminders, nightly project burnup snapshots, file-cleanup stub):
 
 ```bash
 docker compose --profile go up -d --build job-service
@@ -190,10 +204,16 @@ Frontend must re-request a ticket and open a new EventSource on error — native
 
 Metrics: http://localhost:8083/metrics.
 
+After changing Go code, rebuild the service image (`--build`); a running container keeps
+the old binary until then.
+
 Not in this repo yet:
 
-- App shell, projects, and remaining Section 4 screens
+- Global search, the five fixed reports, CSV import (background job + wizard)
+- Project Files / Time / Calendar tabs, Home dashboard, Everything views
+- API and web Dockerfiles, Nginx config, PgBouncer wiring, observability configs
 - GitHub Actions CI/CD (Section 6)
-- Real Cloudflare R2 or Google Workspace SMTP credentials
+- Real Cloudflare R2 or Google Workspace SMTP credentials (notification-service
+  supports SMTP auth + TLS via `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`)
 
 See [STATUS.md](STATUS.md) for progress and [PROJECT.md](PROJECT.md) for the full MVP spec.

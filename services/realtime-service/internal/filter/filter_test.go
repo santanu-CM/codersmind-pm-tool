@@ -70,6 +70,18 @@ func TestAllowListedNeedsOrg(t *testing.T) {
 	}
 }
 
+func TestProofEventsBroadcast(t *testing.T) {
+	never := contractNever(t)
+	for _, name := range []string{"proof_annotation_changed", "proof_file_uploaded"} {
+		if d := Decide(name, "org-a", never, policy.AllowList); d != Broadcast {
+			t.Fatalf("%s got %s", name, d)
+		}
+		if d := Decide(name, "", never, policy.AllowList); d != MissingOrg {
+			t.Fatalf("%s without org got %s", name, d)
+		}
+	}
+}
+
 func TestStartupGuardCatchesOverlap(t *testing.T) {
 	err := policy.MustNoOverlap([]string{"invite_created", "task_assigned"}, []string{"invite_created"})
 	if err == nil {
