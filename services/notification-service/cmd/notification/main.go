@@ -78,7 +78,7 @@ func main() {
 	}()
 
 	slog.Info("smtp_configured", "host", cfg.SMTPHost, "port", cfg.SMTPPort, "tls", cfg.SMTPTLS, "auth", cfg.SMTPUsername != "")
-	slog.Info("smtp_daily_limit_configured", "limit", cfg.SMTPDailyLimit, "warnAt", limiter.WarnAt())
+	slog.Info("smtp_daily_limit_configured", "limit", cfg.SMTPDailyLimit, "warnAt", limiter.WarnAt(), "authReserve", cfg.SMTPDailyAuthReserve)
 
 	c := &consumer.Consumer{
 		Redis:  rdb,
@@ -98,6 +98,7 @@ func main() {
 			AppPublicURL: cfg.AppPublicURL,
 			Metrics:      counters,
 			Limiter:      limiter,
+			AuthReserve:  cfg.SMTPDailyAuthReserve,
 		},
 	}
 

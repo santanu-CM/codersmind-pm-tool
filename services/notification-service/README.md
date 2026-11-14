@@ -41,6 +41,7 @@ Outbound sends are counted per **UTC calendar day** in Redis
 | Env | Default | Meaning |
 | --- | --- | --- |
 | `SMTP_DAILY_LIMIT` | `1800` | Soft ceiling (headroom under Workspace ~2,000/day) |
+| `SMTP_DAILY_AUTH_RESERVE` | `150` | Account emails (password reset, invite) still sent above the soft ceiling. `0` restores a hard stop for everything |
 
 Behavior:
 
@@ -51,6 +52,14 @@ Behavior:
 3. At or above the limit: **do not send**; structured **ERROR**
    `smtp_daily_limit_reached`; event is ACKed (not retried); metric
    `notification_emails_deferred_limit_total` increments.
+   **Exception — account emails.** `password_reset_requested` and
+   `invite_created` are still sent until the count reaches
+   `SMTP_DAILY_LIMIT + SMTP_DAILY_AUTH_RESERVE` (1,950 by default): a user
+   cannot sign in without them and there is no in-app copy. Each one logs
+   **WARN** `smtp_daily_limit_bypassed_for_account_email` and increments
+   `notification_emails_limit_bypassed_total`. Beyond that ceiling they are
+   dropped like the rest. Task, due-date and discussion emails never use the
+   reserve — those users still have the in-app notification.
 4. After a successful SMTP accept, `INCR` the daily key (`EXPIRE` ~48h).
 
 Also on `/metrics`: `notification_emails_sent_today`,

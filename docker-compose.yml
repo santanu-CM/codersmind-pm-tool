@@ -162,6 +162,9 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:5173}
       SMTP_DAILY_LIMIT: ${SMTP_DAILY_LIMIT:-1800}
+      # Password-reset and invite emails may still be sent this many times after
+      # the soft limit. Keep limit + reserve under the provider's daily cap.
+      SMTP_DAILY_AUTH_RESERVE: ${SMTP_DAILY_AUTH_RESERVE:-150}
       NOTIFICATION_METRICS_PORT: 8081
     ports:
       - "${NOTIFICATION_METRICS_PORT:-8081}:8081"

@@ -2,6 +2,17 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-11-14 — SMTP daily limit: account emails bypass the soft limit.
+  Revises the 2026-09-23 hard-stop for two event types only.
+  `password_reset_requested` and `invite_created` are still sent after
+  `SMTP_DAILY_LIMIT` (1800) until `SMTP_DAILY_LIMIT + SMTP_DAILY_AUTH_RESERVE`
+  (default 150 → 1,950, under Workspace's ~2,000/day); they count toward the
+  day's total, log WARN `smtp_daily_limit_bypassed_for_account_email` and
+  increment `notification_emails_limit_bypassed_total`. Reason: without them a
+  user cannot sign in and there is no in-app fallback, whereas task/due-date/
+  discussion emails duplicate an in-app notification and stay hard-stopped.
+  `SMTP_DAILY_AUTH_RESERVE=0` restores the old behaviour. Digests / next-day
+  queue remain deferred.
 - 2026-11-14 — Task attachments carry an explicit `kind` (`file` | `comment`),
   set once at upload from `purpose` and never changed (migration
   `20261114120000_task_attachment_kind`). Supersedes the 2026-09-18 rule that

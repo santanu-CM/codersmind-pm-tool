@@ -90,6 +90,9 @@ type Handler struct {
 	AppPublicURL string
 	Metrics      *metrics.Counters
 	Limiter      ratelimit.DailyLimiter
+	// AuthReserve is how many account emails (password reset, invite) may
+	// still be sent after the daily soft limit is reached.
+	AuthReserve int64
 	Now          func() time.Time
 	Sleep        func(time.Duration)
 }
@@ -141,7 +144,7 @@ func (h Handler) handlePasswordReset(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, true); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -175,7 +178,7 @@ func (h Handler) handleInviteCreated(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, true); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -208,7 +211,7 @@ func (h Handler) handleTaskAssigned(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, false); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -243,7 +246,7 @@ func (h Handler) handleDueDateReminder(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, false); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -278,7 +281,7 @@ func (h Handler) handleDiscussionNotify(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if err := h.sendGuarded(payload.Email, rendered); err != nil {
+	if err := h.sendGuarded(payload.Email, rendered, false); err != nil {
 		if errors.Is(err, ratelimit.ErrDailyLimitReached) {
 			return nil
 		}
@@ -303,13 +306,27 @@ func dueDateCopy(kind, title, projectName string) (subject, body string) {
 }
 
 // sendGuarded enforces the UTC daily SMTP soft limit, then retries SMTP.
-func (h Handler) sendGuarded(to string, rendered templates.Rendered) error {
+//
+// critical marks account emails (password reset, invite): the user cannot get
+// in without them and there is no in-app copy, so they are still sent after
+// the soft limit, up to Limit()+AuthReserve. The soft limit leaves headroom
+// under the provider's real cap for exactly this. Everything else has an
+// in-app notification and is dropped at the soft limit as before.
+func (h Handler) sendGuarded(to string, rendered templates.Rendered, critical bool) error {
 	ctx := context.Background()
 	if h.Limiter != nil {
 		count, err := h.Limiter.SentToday(ctx)
 		if err != nil {
 			slog.Error("smtp_daily_count_failed", "err", err.Error())
 			// Fail open on Redis read errors so auth emails are not blocked by a cache blip.
+		} else if critical && count >= h.Limiter.Limit() && count < h.Limiter.Limit()+h.AuthReserve {
+			h.Metrics.LimitBypassed.Add(1)
+			slog.Warn("smtp_daily_limit_bypassed_for_account_email",
+				"count", count,
+				"limit", h.Limiter.Limit(),
+				"ceiling", h.Limiter.Limit()+h.AuthReserve,
+				"date", h.now().UTC().Format("2006-01-02"),
+			)
 		} else if count >= h.Limiter.Limit() {
 			h.Metrics.Deferred.Add(1)
 			slog.Error("smtp_daily_limit_reached",

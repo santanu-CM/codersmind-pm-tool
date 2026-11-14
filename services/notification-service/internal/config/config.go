@@ -21,6 +21,8 @@ type Config struct {
 	AppPublicURL   string
 	MetricsAddr    string
 	SMTPDailyLimit int64
+	// SMTPDailyAuthReserve: account emails allowed above SMTPDailyLimit per day.
+	SMTPDailyAuthReserve int64
 }
 
 func Load() (Config, error) {
@@ -28,7 +30,12 @@ func Load() (Config, error) {
 	if err != nil || limit < 1 {
 		return Config{}, fmt.Errorf("SMTP_DAILY_LIMIT must be a positive integer")
 	}
+	reserve, err := strconv.ParseInt(env("SMTP_DAILY_AUTH_RESERVE", "150"), 10, 64)
+	if err != nil || reserve < 0 {
+		return Config{}, fmt.Errorf("SMTP_DAILY_AUTH_RESERVE must be zero or a positive integer")
+	}
 	cfg := Config{
+		SMTPDailyAuthReserve: reserve,
 		RedisURL:       env("REDIS_URL", "redis://localhost:6380"),
 		StreamKey:      env("EVENT_STREAM", "pm.events"),
 		GroupName:      env("NOTIFICATION_GROUP", "notification-service"),
