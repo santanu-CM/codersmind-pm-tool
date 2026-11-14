@@ -214,6 +214,9 @@ services:
       EVENT_STREAM: pm.events
       REALTIME_GROUP: realtime-service
       JWT_SECRET: ${JWT_SECRET:-replace-me-before-running-api}
+      # Read-only: project membership checks for project-scoped event delivery.
+      DATABASE_URL: postgres://${POSTGRES_USER:-pmtool}:${POSTGRES_PASSWORD:-pmtool}@postgres:5432/${POSTGRES_DB:-pmtool}
+      REALTIME_MEMBERSHIP_TTL: ${REALTIME_MEMBERSHIP_TTL:-30s}
       # Set APP_ENV=production on the VPS: the placeholder secret is then rejected.
       APP_ENV: ${APP_ENV:-development}
       NEVER_BROADCAST_FILE: /app/never-broadcast.json
@@ -222,6 +225,8 @@ services:
       - "${REALTIME_METRICS_PORT:-8083}:8083"
     depends_on:
       redis:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     networks:
       - pm-tool

@@ -9,12 +9,20 @@ SSE server for org-scoped live events (Section 3a).
 - Tenants: after filtering, events go to Redis pub/sub `pm.realtime.org.{orgId}`.
   A connection only subscribes to the `orgId` on its SSE ticket. Personal events
   (`task_assigned`, `due_date_reminder`) are delivered only to the connection
-  whose ticket `sub` matches `payload.assigneeUserId` — org-wide board events
-  (`task_updated`, `comment_added`) still reach every connection in the org.
-  Because of that, org-wide events must carry ids only (no titles or other
-  content): a member or client who is not on the project also receives them.
-  `task_updated` no longer includes `title`. Project-scoped delivery is an
-  open design item.
+  whose ticket `sub` matches `payload.assigneeUserId`.
+- Projects: every non-personal event is **project-scoped**. It is delivered only
+  to connections whose user may see `payload.projectId`, using the same rule as
+  the API: active org admins and managers see every live project in the org;
+  members and clients need a `project_members` row; disabled org members and
+  deleted users or projects get nothing. The service reads this from Postgres
+  (read-only, `DATABASE_URL`) and caches the allowed-user set per project for
+  `REALTIME_MEMBERSHIP_TTL` (default `30s`, 1s–5m). A member removed from a
+  project stops receiving its events within that window.
+- Fail closed: an event with no `projectId`, or whose membership lookup fails, is
+  delivered to nobody and counted in
+  `realtime_events_dropped_project_scope_total` (log `event_dropped`). Clients
+  recover by refetching; a leak could not be undone.
+- Project-scoped events still carry ids only (no titles or other content).
 - `JWT_SECRET` has no code default and must match the API. With
   `APP_ENV=production` the placeholder values and secrets shorter than 32
   characters are rejected at startup.

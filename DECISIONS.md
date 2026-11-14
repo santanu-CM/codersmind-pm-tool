@@ -2,6 +2,22 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-11-14 — Realtime delivery is project-scoped (supersedes the “org-wide
+  board events reach every connection in the org” behaviour). Chosen design:
+  realtime-service reads project membership from Postgres (read-only
+  `DATABASE_URL`, small pool, simple exec mode for PgBouncer) and caches the
+  allowed-user set per `(orgId, projectId)` for `REALTIME_MEMBERSHIP_TTL`
+  (default 30s). Rule mirrors the API: active org admin/manager see all live
+  projects; member/client need a `project_members` row; disabled members and
+  deleted users/projects get nothing. Personal events (assignee/recipient)
+  are unchanged and need no lookup. **Fail closed:** no `projectId` or a
+  failed lookup → delivered to nobody (`realtime_events_dropped_project_scope_total`).
+  Rejected alternatives: project ids in the SSE ticket (membership changes
+  only apply on reconnect; URL length with many projects) and Redis membership
+  sets maintained by the API (every membership write path must stay in sync).
+  Consequence: realtime-service now depends on Postgres at startup. Also
+  2026-11-14: `task_updated` no longer carries `title`.
+
 - 2026-10-29 — **Discussion Slice G — design lock + implementation** (Discussion × Proofing;
   **Option A: full P0c parity** on discussion files). **Status:** API/runtime/SSE
   verification **pass** (`verify-discussion-slice-g.ts` **15/15** incl. 429 +

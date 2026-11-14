@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 )
 
 // Values shipped in .env.example, docker-compose.yml and the API's code
@@ -24,6 +25,10 @@ type Config struct {
 	JWTSecret          string
 	NeverBroadcastFile string
 	MetricsAddr        string
+	// DatabaseURL is a read-only connection used to check project membership.
+	DatabaseURL string
+	// MembershipTTL is how long the allowed-user set of a project is cached.
+	MembershipTTL time.Duration
 }
 
 func Load() (Config, error) {
@@ -41,6 +46,15 @@ func Load() (Config, error) {
 	if err := validateJWTSecret(cfg.JWTSecret, env("APP_ENV", "development")); err != nil {
 		return Config{}, err
 	}
+	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
+	if cfg.DatabaseURL == "" {
+		return Config{}, fmt.Errorf("DATABASE_URL is required (project membership checks)")
+	}
+	ttl, err := time.ParseDuration(env("REALTIME_MEMBERSHIP_TTL", "30s"))
+	if err != nil || ttl < time.Second || ttl > 5*time.Minute {
+		return Config{}, fmt.Errorf("REALTIME_MEMBERSHIP_TTL must be a duration between 1s and 5m")
+	}
+	cfg.MembershipTTL = ttl
 	if _, err := strconv.Atoi(env("REALTIME_METRICS_PORT", "8083")); err != nil {
 		return Config{}, fmt.Errorf("REALTIME_METRICS_PORT: %w", err)
 	}
