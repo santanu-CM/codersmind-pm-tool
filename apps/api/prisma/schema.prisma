@@ -544,6 +544,14 @@ model TaskComment {
   @@map("task_comments")
 }
 
+/// What an upload is for. Set once at upload; never inferred from commentId.
+enum TaskAttachmentKind {
+  /// Task Files section upload, or a proof version of one.
+  file
+  /// Uploaded for a comment (a draft until linked). Never listed in Files.
+  comment
+}
+
 model TaskAttachment {
   id               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orgId            String              @map("org_id") @db.Uuid
@@ -560,6 +568,8 @@ model TaskAttachment {
   approvalDecidedByUserId String?      @map("approval_decided_by_user_id") @db.Uuid
   approvalDecidedAt     DateTime?     @map("approval_decided_at") @db.Timestamptz(6)
   commentId        String?             @map("comment_id") @db.Uuid
+  /// DB default is `file` only for rollout compatibility; code always sets it.
+  kind             TaskAttachmentKind  @default(file)
   /// Last proof annotation number issued for this file; numbers are never reused.
   annotationSeq    Int                 @default(0) @map("annotation_seq")
   createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -581,6 +591,7 @@ model TaskAttachment {
   @@index([orgId, commentId])
   @@index([orgId, originalFilename])
   @@index([orgId, proofRootId])
+  @@index([orgId, taskId, kind])
   @@map("task_attachments")
 }
 

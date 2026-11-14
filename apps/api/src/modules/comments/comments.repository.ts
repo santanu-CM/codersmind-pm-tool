@@ -166,6 +166,8 @@ export function createPrismaCommentsRepository(prisma: PrismaClient): CommentsRe
               taskId: input.taskId,
               uploadedByUserId: input.authorId,
               commentId: null,
+              // A Files-section row can never be pulled onto a comment.
+              kind: "comment",
             },
             data: { commentId: comment.id },
           });
@@ -211,6 +213,7 @@ export function createPrismaCommentsRepository(prisma: PrismaClient): CommentsRe
               taskId: input.taskId,
               uploadedByUserId: input.authorId,
               commentId: null,
+              kind: "comment",
             },
             data: { commentId: input.commentId },
           });

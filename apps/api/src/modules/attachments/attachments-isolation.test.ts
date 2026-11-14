@@ -146,7 +146,7 @@ class Store implements AuthRepository, OrgRepository, AttachmentsRepository {
   }
   async listAttachments(orgId: string, taskId: string) {
     return this.attachments.filter(
-      (row) => row.orgId === orgId && row.taskId === taskId && row.commentId === null,
+      (row) => row.orgId === orgId && row.taskId === taskId && row.kind === "file",
     );
   }
   async findAttachment(orgId: string, taskId: string, attachmentId: string) {
@@ -208,6 +208,7 @@ function attachment(
     taskId,
     uploadedByUserId: ADMIN_A,
     commentId: null,
+    kind: "file",
     r2Key: `orgs/${orgId}/projects/${projectId}/tasks/${taskId}/${id}/${filename}`,
     originalFilename: filename,
     contentType: "image/png",

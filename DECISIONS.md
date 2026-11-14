@@ -2,6 +2,26 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-11-14 — Task attachments carry an explicit `kind` (`file` | `comment`),
+  set once at upload from `purpose` and never changed (migration
+  `20261114120000_task_attachment_kind`). Supersedes the 2026-09-18 rule that
+  the Files section is `comment_id IS NULL`: that let a comment upload that was
+  never linked — an abandoned draft, a row orphaned when its comment was deleted
+  (FK `ON DELETE SET NULL`), or a client calling complete without `purpose` —
+  appear as a task File and become proofable, bypassing “clients cannot add
+  task Files”. Now: Files list and proofing use `kind = file`; comments can
+  link only `kind = comment` rows; a proof version is always `file`. SQL CHECKs
+  enforce both (`task_attachments_file_not_on_comment`,
+  `task_attachments_proof_version_is_file`) — SQL-only, keep them if
+  `prisma migrate dev` proposes a drop. Clients may delete their own unlinked
+  draft (previously impossible, so a cancelled comment left a stray File).
+  Backfill: linked → comment; unlinked and uploaded by a client and never used
+  as a proof → comment; every other unlinked row → file (unchanged behaviour;
+  old member drafts cannot be told apart from real Files uploads). DB default
+  is `file` only so an API instance on the previous release keeps working
+  while the migration is applied; current code always sets `kind`. Orphaned
+  comment uploads keep their row (and storage key) for the future
+  `file_cleanup` job.
 - 2026-11-14 — Realtime delivery is project-scoped (supersedes the “org-wide
   board events reach every connection in the org” behaviour). Chosen design:
   realtime-service reads project membership from Postgres (read-only

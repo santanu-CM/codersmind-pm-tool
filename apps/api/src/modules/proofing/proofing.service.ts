@@ -565,8 +565,8 @@ export class ProofingService {
     if (!attachment || attachment.projectId !== actor.projectId) {
       throw new AppError(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found", 404);
     }
-    // Task Files only: comment attachments are not proofable.
-    if (attachment.commentId !== null || !isProofableType(attachment.contentType)) {
+    // Task Files only: comment uploads (linked or still a draft) are not proofable.
+    if (attachment.kind !== "file" || !isProofableType(attachment.contentType)) {
       throw new AppError(ErrorCode.PROOF_NOT_SUPPORTED, "This file cannot be proofed", 400);
     }
     return attachment;

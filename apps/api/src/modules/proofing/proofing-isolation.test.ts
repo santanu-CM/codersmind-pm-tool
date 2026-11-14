@@ -239,6 +239,7 @@ function file(id: string, orgId: string, projectId: string, taskId: string, file
     projectId,
     taskId,
     commentId: null,
+    kind: "file",
     uploadedByUserId: ADMIN_A,
     r2Key: `orgs/${orgId}/projects/${projectId}/tasks/${taskId}/${id}/${filename}`,
     originalFilename: filename,

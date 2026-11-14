@@ -1,4 +1,10 @@
-import type { OrgRole, PrismaClient, ProofAnnotationKind, ProofApprovalStatus } from "@prisma/client";
+import type {
+  OrgRole,
+  PrismaClient,
+  ProofAnnotationKind,
+  ProofApprovalStatus,
+  TaskAttachmentKind,
+} from "@prisma/client";
 import { AppError, ErrorCode } from "../../errors.js";
 import { writeAuditLog, type AuditWriteInput } from "../../lib/audit.js";
 
@@ -12,6 +18,7 @@ export type ProofAttachmentRecord = {
   projectId: string;
   taskId: string;
   commentId: string | null;
+  kind: TaskAttachmentKind;
   uploadedByUserId: string;
   r2Key: string;
   originalFilename: string;
@@ -130,6 +137,7 @@ const attachmentSelect = {
   projectId: true,
   taskId: true,
   commentId: true,
+  kind: true,
   uploadedByUserId: true,
   r2Key: true,
   originalFilename: true,
@@ -228,6 +236,8 @@ export function createPrismaProofingRepository(prisma: PrismaClient): ProofingRe
             projectId: input.projectId,
             taskId: input.taskId,
             proofRootId: input.proofRootId,
+            // A proof version always belongs to the Files section.
+            kind: "file",
             version,
             uploadedByUserId: input.uploadedByUserId,
             r2Key: input.r2Key,

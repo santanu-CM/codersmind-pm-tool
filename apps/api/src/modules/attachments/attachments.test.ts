@@ -95,7 +95,7 @@ class FakeRepo implements AttachmentsRepository {
   }
   async listAttachments(orgId: string, taskId: string) {
     return this.attachments.filter(
-      (row) => row.orgId === orgId && row.taskId === taskId && row.commentId === null,
+      (row) => row.orgId === orgId && row.taskId === taskId && row.kind === "file",
     );
   }
   async findAttachment(orgId: string, taskId: string, attachmentId: string) {
@@ -115,6 +115,7 @@ class FakeRepo implements AttachmentsRepository {
     projectId: string;
     taskId: string;
     uploadedByUserId: string;
+    kind: AttachmentRecord["kind"];
     r2Key: string;
     originalFilename: string;
     contentType: string;
@@ -266,7 +267,9 @@ describe("AttachmentsService", () => {
       filename: "shot.png",
       contentType: "image/png",
       byteSize: PNG.length,
+      purpose: "files",
     });
+    expect(filesOnly.kind).toBe("file");
     expect(filesOnly.commentId).toBeNull();
     await expect(service.deleteAttachment(client, TASK, ATTACHMENT)).rejects.toMatchObject({
       code: ErrorCode.AUTH_FORBIDDEN,
@@ -294,6 +297,7 @@ describe("AttachmentsService", () => {
         filename: name,
         contentType: "image/png",
         byteSize: PNG.length,
+        ...(id === ATTACHMENT ? { purpose: "files" as const } : {}),
       });
     }
     const chip = repo.attachments.find((row) => row.id === chipId)!;
@@ -303,6 +307,143 @@ describe("AttachmentsService", () => {
     const listed = await service.listAttachments(admin, TASK);
     expect(listed.map((row) => row.id)).toEqual([ATTACHMENT]);
     expect(listed.every((row) => row.commentId === null)).toBe(true);
+  });
+
+  // Regression: the Files section used to be "every row with no comment link",
+  // so a comment upload that was never linked showed up as a task File. A
+  // client could exploit that by calling complete without `purpose`.
+  it("never lists a client's unlinked comment upload in Files", async () => {
+    const { service, store, repo } = svc();
+    const key = buildAttachmentKey({
+      orgId: ORG,
+      projectId: PROJECT,
+      taskId: TASK,
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+    });
+    store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+
+    const created = await service.completeUpload(client, TASK, {
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+      contentType: "image/png",
+      byteSize: PNG.length,
+    });
+    expect(created.kind).toBe("comment");
+    expect(created.commentId).toBeNull();
+    expect(repo.attachments[0]?.kind).toBe("comment");
+
+    // Not visible in Files to anyone, linked or not.
+    expect(await service.listAttachments(admin, TASK)).toEqual([]);
+    expect(await service.listAttachments(client, TASK)).toEqual([]);
+  });
+
+  it("keeps a comment upload out of Files after its comment is deleted", async () => {
+    const { service, store, repo } = svc();
+    const commentId = "00000000-0000-4000-8000-000000000071";
+    const key = buildAttachmentKey({
+      orgId: ORG,
+      projectId: PROJECT,
+      taskId: TASK,
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+    });
+    store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+    await service.completeUpload(member, TASK, {
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+      contentType: "image/png",
+      byteSize: PNG.length,
+    });
+    const row = repo.attachments[0]!;
+    row.commentId = commentId;
+    expect(await service.listAttachments(admin, TASK)).toEqual([]);
+
+    // The comment FK is ON DELETE SET NULL: the row loses its link.
+    row.commentId = null;
+    expect(row.kind).toBe("comment");
+    expect(await service.listAttachments(admin, TASK)).toEqual([]);
+  });
+
+  it("still refuses a client's explicit Files upload", async () => {
+    const { service, store, repo } = svc();
+    const key = buildAttachmentKey({
+      orgId: ORG,
+      projectId: PROJECT,
+      taskId: TASK,
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+    });
+    store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+    await expect(
+      service.completeUpload(client, TASK, {
+        attachmentId: ATTACHMENT,
+        filename: "shot.png",
+        contentType: "image/png",
+        byteSize: PNG.length,
+        purpose: "files",
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.AUTH_FORBIDDEN });
+    expect(repo.attachments).toHaveLength(0);
+  });
+
+  it("lets a client discard their own unlinked draft but not someone else's", async () => {
+    const { service, store, repo } = svc();
+    const otherDraft = "00000000-0000-4000-8000-000000000093";
+    for (const [id, actor] of [
+      [ATTACHMENT, client],
+      [otherDraft, member],
+    ] as const) {
+      const key = buildAttachmentKey({
+        orgId: ORG,
+        projectId: PROJECT,
+        taskId: TASK,
+        attachmentId: id,
+        filename: "draft.png",
+      });
+      store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+      await service.completeUpload(actor, TASK, {
+        attachmentId: id,
+        filename: "draft.png",
+        contentType: "image/png",
+        byteSize: PNG.length,
+      });
+    }
+
+    await expect(service.deleteAttachment(client, TASK, otherDraft)).rejects.toMatchObject({
+      code: ErrorCode.AUTH_FORBIDDEN,
+    });
+    await expect(service.deleteAttachment(client, TASK, ATTACHMENT)).resolves.toEqual({ id: ATTACHMENT });
+    expect(repo.attachments.map((row) => row.id)).toEqual([otherDraft]);
+  });
+
+  it("deletes one comment upload without touching a Files version family", async () => {
+    const { service, store, repo } = svc();
+    const draftId = "00000000-0000-4000-8000-000000000093";
+    for (const [id, purpose] of [
+      [ATTACHMENT, "files"],
+      [draftId, undefined],
+    ] as const) {
+      const key = buildAttachmentKey({
+        orgId: ORG,
+        projectId: PROJECT,
+        taskId: TASK,
+        attachmentId: id,
+        filename: "shot.png",
+      });
+      store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+      await service.completeUpload(member, TASK, {
+        attachmentId: id,
+        filename: "shot.png",
+        contentType: "image/png",
+        byteSize: PNG.length,
+        ...(purpose ? { purpose } : {}),
+      });
+    }
+
+    await service.deleteAttachment(member, TASK, draftId);
+    expect(repo.attachments.map((row) => row.id)).toEqual([ATTACHMENT]);
+    expect((await service.listAttachments(admin, TASK)).map((row) => row.id)).toEqual([ATTACHMENT]);
   });
 
   it("rejects complete when the object is missing", async () => {
@@ -352,6 +493,7 @@ describe("AttachmentsService", () => {
       filename: "shot.png",
       contentType: "image/png",
       byteSize: PNG.length,
+      purpose: "files",
     });
     expect(created.id).toBe(ATTACHMENT);
     expect(created.version).toBe(1);

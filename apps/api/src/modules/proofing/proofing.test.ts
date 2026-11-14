@@ -52,6 +52,7 @@ function attachment(id: string, overrides: Partial<ProofAttachmentRecord> = {}):
     projectId: PROJECT,
     taskId: TASK,
     commentId: null,
+    kind: "file",
     uploadedByUserId: MEMBER,
     r2Key: KEY,
     originalFilename: "mock.png",
@@ -86,7 +87,7 @@ class FakeRepo implements ProofingRepository {
       originalFilename: "spec.pdf",
       r2Key: `orgs/${ORG}/projects/${PROJECT}/tasks/${TASK}/${PDF}/spec.pdf`,
     }),
-    attachment(CHIP, { commentId: "00000000-0000-4000-8000-000000000071" }),
+    attachment(CHIP, { commentId: "00000000-0000-4000-8000-000000000071", kind: "comment" }),
   ];
   annotations: AnnotationRecord[] = [];
   seq = new Map<string, number>();
@@ -411,6 +412,19 @@ describe("ProofingService.getProof", () => {
       canResolveAny: true,
       canApprove: true,
       canUploadVersion: true,
+    });
+  });
+
+  it("rejects an unlinked comment upload (draft) with PROOF_NOT_SUPPORTED", async () => {
+    const { service, repo } = setup();
+    const chip = repo.attachments.find((row) => row.id === CHIP)!;
+    // Still a comment upload even with no comment link (draft, or its comment was deleted).
+    chip.commentId = null;
+    await expect(service.getProof(admin, TASK, CHIP)).rejects.toMatchObject({
+      code: ErrorCode.PROOF_NOT_SUPPORTED,
+    });
+    await expect(service.createAnnotation(member, TASK, CHIP, pin)).rejects.toMatchObject({
+      code: ErrorCode.PROOF_NOT_SUPPORTED,
     });
   });
 

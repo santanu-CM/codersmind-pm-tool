@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: CodersMind PM Tool API — Task attachments
-  version: 0.1.0
+  version: 0.2.0
 paths:
   /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/attachments:
     get:
@@ -63,7 +63,13 @@ paths:
                     Set by the Task Files section. Clients get 403 AUTH_FORBIDDEN.
                     When a new row is created, publishes `proof_file_uploaded`
                     (IDs only; idempotent re-completes publish nothing). Omit for
-                    comment uploads — behaviour unchanged.
+                    comment uploads.
+
+                    The value is stored on the row as `kind` and never changes:
+                    `purpose: files` creates `kind: file` (listed in Files,
+                    proofable); omitting it creates `kind: comment`, which is
+                    never listed in Files and never proofable — whether it is
+                    linked to a comment, still a draft, or its comment was deleted.
       responses:
         "201":
           description: Created (version=1, approvalStatus=pending)
@@ -136,8 +142,10 @@ paths:
       description: >
         admin|manager|member may delete any task attachment (Files section).
         client may delete only attachments linked to a comment they authored
-        (same rule as comment edit/delete). Files-section rows (commentId null)
-        stay forbidden for clients.
+        (same rule as comment edit/delete), or their own comment upload that is
+        not linked yet (a draft). Files-section rows (`kind: file`) stay forbidden
+        for clients. Deleting a `kind: file` row removes its whole proof version
+        family; deleting a `kind: comment` row removes only that row.
       security: [{ bearerAuth: [] }]
       parameters:
         - in: path

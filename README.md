@@ -118,6 +118,8 @@ docker run --rm -v "$PWD:/src:ro" -e GOFLAGS=-buildvcs=false -e GOCACHE=/tmp/goc
    | Globex member | `member-b@globex.example` |
 
    Do not let later `prisma migrate dev` drop `search_vector` — those generated columns live only in SQL.
+   The same applies to the SQL-only CHECK constraints and partial unique indexes (for example
+   `task_attachments_file_not_on_comment`). Use `prisma migrate deploy` to apply migrations.
 
 6. Start the API (from `apps/api`):
 
