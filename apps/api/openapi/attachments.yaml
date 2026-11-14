@@ -56,13 +56,21 @@ paths:
                 filename: { type: string }
                 contentType: { type: string, enum: [image/png, image/jpeg, image/webp, image/gif, application/pdf] }
                 byteSize: { type: integer, maximum: 26214400 }
+                purpose:
+                  type: string
+                  enum: [files]
+                  description: >
+                    Set by the Task Files section. Clients get 403 AUTH_FORBIDDEN.
+                    When a new row is created, publishes `proof_file_uploaded`
+                    (IDs only; idempotent re-completes publish nothing). Omit for
+                    comment uploads — behaviour unchanged.
       responses:
         "201":
           description: Created (version=1, approvalStatus=pending)
         "400":
           description: ATTACHMENT_UPLOAD_INCOMPLETE or ATTACHMENT_TYPE_MISMATCH
         "403":
-          description: AUTH_FORBIDDEN
+          description: AUTH_FORBIDDEN (including client with purpose=files)
   /api/v1/orgs/{orgId}/projects/{projectId}/tasks/{taskId}/attachments/uploads:
     post:
       summary: Initiate a presigned PUT (admin, manager, member)

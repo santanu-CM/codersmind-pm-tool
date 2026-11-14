@@ -2,12 +2,20 @@ import type { NotificationType, PrismaClient } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 
 export type NotificationPayload = {
-  taskId: string;
   projectId: string;
-  title: string;
   projectName: string;
+  /** Task notifications */
+  taskId?: string;
+  title?: string;
   kind?: "due_tomorrow" | "due_today" | "overdue";
   dueDate?: string;
+  /** Discussion notifications (Slice C) */
+  discussionId?: string;
+  discussionTitle?: string;
+  messageId?: string;
+  authorUserId?: string;
+  authorName?: string;
+  reason?: "mention" | "subscription";
 };
 
 export type NotificationRecord = {
@@ -38,16 +46,24 @@ export type NotificationsRepository = {
 
 function asPayload(raw: Prisma.JsonValue): NotificationPayload {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { taskId: "", projectId: "", title: "", projectName: "" };
+    return { projectId: "", projectName: "" };
   }
   const obj = raw as Record<string, unknown>;
   return {
-    taskId: typeof obj.taskId === "string" ? obj.taskId : "",
     projectId: typeof obj.projectId === "string" ? obj.projectId : "",
-    title: typeof obj.title === "string" ? obj.title : "",
     projectName: typeof obj.projectName === "string" ? obj.projectName : "",
+    ...(typeof obj.taskId === "string" ? { taskId: obj.taskId } : {}),
+    ...(typeof obj.title === "string" ? { title: obj.title } : {}),
     ...(typeof obj.kind === "string" ? { kind: obj.kind as NotificationPayload["kind"] } : {}),
     ...(typeof obj.dueDate === "string" ? { dueDate: obj.dueDate } : {}),
+    ...(typeof obj.discussionId === "string" ? { discussionId: obj.discussionId } : {}),
+    ...(typeof obj.discussionTitle === "string" ? { discussionTitle: obj.discussionTitle } : {}),
+    ...(typeof obj.messageId === "string" ? { messageId: obj.messageId } : {}),
+    ...(typeof obj.authorUserId === "string" ? { authorUserId: obj.authorUserId } : {}),
+    ...(typeof obj.authorName === "string" ? { authorName: obj.authorName } : {}),
+    ...(obj.reason === "mention" || obj.reason === "subscription"
+      ? { reason: obj.reason }
+      : {}),
   };
 }
 

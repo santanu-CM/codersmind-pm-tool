@@ -1,19 +1,25 @@
 import { apiRequest } from "../../lib/api";
 
 export type NotificationPayload = {
-  taskId: string;
   projectId: string;
-  title: string;
   projectName: string;
+  taskId?: string;
+  title?: string;
   kind?: "due_tomorrow" | "due_today" | "overdue";
   dueDate?: string;
+  discussionId?: string;
+  discussionTitle?: string;
+  messageId?: string;
+  authorUserId?: string;
+  authorName?: string;
+  reason?: "mention" | "subscription";
 };
 
 export type AppNotification = {
   id: string;
   orgId: string;
   userId: string;
-  type: "task_assigned" | "comment_added" | "due_date" | "mention";
+  type: "task_assigned" | "comment_added" | "due_date" | "mention" | "discussion_message";
   payload: NotificationPayload;
   readAt: string | null;
   createdAt: string;

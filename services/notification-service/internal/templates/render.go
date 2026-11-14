@@ -32,6 +32,14 @@ type DueDateReminderData struct {
 	TaskURL     string
 }
 
+type DiscussionNotifyData struct {
+	AuthorName      string
+	DiscussionTitle string
+	ProjectName     string
+	DiscussionURL   string
+	Reason          string
+}
+
 type Rendered struct {
 	Subject string
 	Body    string
@@ -51,6 +59,10 @@ func RenderTaskAssigned(tmpl *template.Template, data TaskAssignedData) (Rendere
 
 func RenderDueDateReminder(tmpl *template.Template, data DueDateReminderData) (Rendered, error) {
 	return renderNamed(tmpl, "due_date_reminder.txt", data)
+}
+
+func RenderDiscussionNotify(tmpl *template.Template, data DiscussionNotifyData) (Rendered, error) {
+	return renderNamed(tmpl, "discussion_notify.txt", data)
 }
 
 func Load(files ...string) (*template.Template, error) {

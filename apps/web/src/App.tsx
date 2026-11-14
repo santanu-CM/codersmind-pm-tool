@@ -6,7 +6,10 @@ import { LoginPage } from "./features/auth/LoginPage";
 import { ResetPasswordPage } from "./features/auth/ResetPasswordPage";
 import { BoardPage } from "./features/board/BoardPage";
 import { GanttPage } from "./features/gantt/GanttPage";
+import { DiscussionPage } from "./features/discussion/DiscussionPage";
+import { DiscussionProofPage } from "./features/discussion/DiscussionProofPage";
 import { LegacyProjectRedirect } from "./features/projects/LegacyProjectRedirect";
+import { ProofPage } from "./features/proofing/ProofPage";
 import { ProjectLayout } from "./features/projects/ProjectLayout";
 import { ProjectOverviewPage } from "./features/projects/ProjectOverviewPage";
 import { ProjectsPage } from "./features/projects/ProjectsPage";
@@ -40,10 +43,10 @@ export function App() {
             </Route>
             <Route path="gantt" element={<GanttPage />} />
             <Route path="overview" element={<ProjectOverviewPage />} />
-            <Route
-              path="discussion"
-              element={<ComingSoonPage featureKey="projectTabDiscussion" />}
-            />
+            <Route path="discussion" element={<DiscussionPage />} />
+            <Route path="discussion/:discussionId" element={<DiscussionPage />} />
+            <Route path="discussion/:discussionId/proof/:attachmentId" element={<DiscussionProofPage />} />
+            <Route path="proof/:taskId/:attachmentId" element={<ProofPage />} />
             <Route path="files" element={<ComingSoonPage featureKey="projectTabFiles" />} />
             <Route path="reports" element={<ComingSoonPage featureKey="projectTabReports" />} />
             <Route path="time" element={<ComingSoonPage featureKey="projectTabTime" />} />

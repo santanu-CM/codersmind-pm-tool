@@ -71,6 +71,7 @@ export function createAttachmentsController(service: AttachmentsService) {
         filename: body.filename,
         contentType: body.contentType,
         byteSize: body.byteSize,
+        purpose: body.purpose,
         bodyOrgId: body.orgId,
       });
       return created(reply, data);

@@ -129,6 +129,42 @@ export function HistorySection({
     if (entry.action === "attachment.deleted") {
       return [t("history.attachmentDeleted", { filename: asText(meta.filename) })];
     }
+    if (entry.action === "attachment.version_created") {
+      return [
+        t("history.attachmentVersionAdded", {
+          filename: asText(meta.filename),
+          version: asText(meta.version ?? meta.versionFrom),
+        }),
+      ];
+    }
+    if (entry.action === "proof.approval_changed") {
+      return [
+        t("history.proofApprovalChanged", {
+          filename: asText(meta.filename),
+          version: asText(meta.version),
+          status: asText(meta.status),
+        }),
+      ];
+    }
+    if (entry.action.startsWith("proof_annotation.")) {
+      const values = { number: asText(meta.number), filename: asText(meta.filename) };
+      if (entry.action === "proof_annotation.created") {
+        return [t("history.proofAnnotationAdded", values)];
+      }
+      if (entry.action === "proof_annotation.updated") {
+        return [t("history.proofAnnotationEdited", values)];
+      }
+      if (entry.action === "proof_annotation.resolved") {
+        return [
+          meta.resolved === false
+            ? t("history.proofAnnotationReopened", values)
+            : t("history.proofAnnotationResolved", values),
+        ];
+      }
+      if (entry.action === "proof_annotation.deleted") {
+        return [t("history.proofAnnotationDeleted", values)];
+      }
+    }
     if (entry.action === "time_entry.created") {
       return [t("history.timeAdded")];
     }
@@ -151,7 +187,11 @@ export function HistorySection({
   return (
     <ul className="mt-2 space-y-3">
       {entries.map((entry) => (
-        <li key={entry.id} className="border border-neutral-200 bg-white px-2 py-2">
+        <li
+          key={entry.id}
+          data-focus-id={entry.id}
+          className="border border-neutral-200 bg-white px-2 py-2"
+        >
           <p className="text-caption text-neutral-500">
             {actorLabel(entry.actorUserId)}
             {" · "}

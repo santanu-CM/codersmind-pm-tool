@@ -4,7 +4,7 @@ SSE server for org-scoped live events (Section 3a).
 
 ## Security
 
-- Explicit allow-list: `task_assigned`, `task_updated`, `comment_added`, `due_date_reminder`.
+- Explicit allow-list: `task_assigned`, `task_updated`, `comment_added`, `due_date_reminder`, `discussion_message_added`, `discussion_notify`, `proof_annotation_changed`, `proof_file_uploaded`, `discussion_proof_annotation_changed`, `discussion_proof_file_uploaded` (see `internal/policy/policy.go`).
 - `NEVER_BROADCAST_TO_REALTIME` is loaded from `packages/event-contract/never-broadcast.json` (today: `password_reset_requested`, `invite_created`). The process exits on startup if the allow-list overlaps that file.
 - Tenants: after filtering, events go to Redis pub/sub `pm.realtime.org.{orgId}`.
   A connection only subscribes to the `orgId` on its SSE ticket. Personal events

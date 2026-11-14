@@ -44,6 +44,7 @@ func testHandler(t *testing.T, sender Sender) Handler {
 		"../../templates/invite_created.txt",
 		"../../templates/task_assigned.txt",
 		"../../templates/due_date_reminder.txt",
+		"../../templates/discussion_notify.txt",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -326,6 +327,65 @@ func TestDailyLimitWarnOnceThenSends(t *testing.T) {
 	warns = strings.Count(buf.String(), `"msg":"smtp_daily_limit_approaching"`)
 	if warns != 0 {
 		t.Fatalf("second send must not re-warn, got %d in %s", warns, buf.String())
+	}
+}
+
+func TestDiscussionNotifyMentionEmail(t *testing.T) {
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	raw := `{"name":"discussion_notify","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"org-1","projectId":"proj-1","projectName":"Acme","discussionId":"d1","discussionTitle":"Kickoff","messageId":"m1","authorUserId":"a1","authorName":"Ada","recipientUserId":"u2","email":"bob@example.com","reason":"mention"}}`
+	if err := h.Handle([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 1 {
+		t.Fatalf("calls=%d", sender.calls)
+	}
+	if sender.last.to != "bob@example.com" {
+		t.Fatalf("to=%s", sender.last.to)
+	}
+	if !strings.Contains(sender.last.subject, "mentioned you") {
+		t.Fatalf("subject=%s", sender.last.subject)
+	}
+	if !strings.Contains(sender.last.body, "mentioned you") {
+		t.Fatalf("body=%s", sender.last.body)
+	}
+	if !strings.Contains(sender.last.body, "/projects/proj-1/discussion/d1") {
+		t.Fatalf("missing discussion URL in body=%s", sender.last.body)
+	}
+}
+
+func TestDiscussionNotifySubscriptionEmail(t *testing.T) {
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	raw := `{"name":"discussion_notify","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"org-1","projectId":"proj-1","projectName":"Acme","discussionId":"d1","discussionTitle":"Kickoff","messageId":"m2","authorUserId":"a1","authorName":"Ada","recipientUserId":"u3","email":"cara@example.com","reason":"subscription"}}`
+	if err := h.Handle([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 1 {
+		t.Fatalf("calls=%d", sender.calls)
+	}
+	if !strings.Contains(sender.last.subject, "posted in") {
+		t.Fatalf("subject=%s", sender.last.subject)
+	}
+	if !strings.Contains(sender.last.body, "posted in") {
+		t.Fatalf("body=%s", sender.last.body)
+	}
+}
+
+func TestDiscussionNotifyMissingEmail(t *testing.T) {
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	sender := &fakeSender{}
+	h := testHandler(t, sender)
+	raw := `{"name":"discussion_notify","version":1,"occurredAt":"2026-09-10T12:00:00Z","payload":{"orgId":"org-1","projectId":"proj-1","projectName":"Acme","discussionId":"d1","discussionTitle":"Kickoff","messageId":"m3","authorUserId":"a1","authorName":"Ada","recipientUserId":"u4","email":"","reason":"mention"}}`
+	if err := h.Handle([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 0 {
+		t.Fatalf("calls=%d", sender.calls)
+	}
+	if !strings.Contains(buf.String(), `"reason":"missing_email"`) {
+		t.Fatalf("logs=%s", buf.String())
 	}
 }
 

@@ -6,6 +6,12 @@ import { AuditAction } from "../../lib/audit.js";
 import type { Clock } from "../../lib/crypto.js";
 import type { ObjectStore } from "../../lib/object-store.js";
 import {
+  noopProofingEventPublisher,
+  publishSafely,
+  type ProofingEventPublisher,
+  type PublishFailureHandler,
+} from "../proofing/proofing.events.js";
+import {
   buildAttachmentKey,
   isAllowedContentType,
   MAX_ATTACHMENT_BYTES,
@@ -35,6 +41,11 @@ function canSeeAllProjects(role: OrgRole): boolean {
 
 function canUploadAttachments(role: OrgRole): boolean {
   return role === "admin" || role === "manager" || role === "member" || role === "client";
+}
+
+/** Files section is a task-write surface; clients attach files via comments only. */
+function canUploadToFilesSection(role: OrgRole): boolean {
+  return role === "admin" || role === "manager" || role === "member";
 }
 
 function canDeleteAttachments(role: OrgRole): boolean {
@@ -70,6 +81,8 @@ export class AttachmentsService {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly config: Pick<AppConfig, "r2PresignPutExpiresIn" | "r2PresignGetExpiresIn">,
+    private readonly proofEvents: Pick<ProofingEventPublisher, "fileUploaded"> = noopProofingEventPublisher,
+    private readonly onPublishFailed: PublishFailureHandler = () => {},
   ) {}
 
   async listAttachments(actor: Actor, taskId: string) {
@@ -124,12 +137,16 @@ export class AttachmentsService {
       filename: string;
       contentType: string;
       byteSize: number;
+      purpose?: "files";
       bodyOrgId?: string;
     },
   ) {
     void input.bodyOrgId;
     await this.requireVisibleTask(actor, taskId);
     this.requireAttachmentUpload(actor.role);
+    if (input.purpose === "files" && !canUploadToFilesSection(actor.role)) {
+      throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Insufficient organization role", 403);
+    }
     this.requireDeclaredFile(input);
     const existing = await this.repo.findAttachment(actor.orgId, taskId, input.attachmentId);
     if (existing) {
@@ -178,6 +195,24 @@ export class AttachmentsService {
         metadata: { attachmentId: input.attachmentId, filename: originalFilename },
       },
     });
+    if (input.purpose === "files") {
+      await publishSafely(
+        () =>
+          this.proofEvents.fileUploaded({
+            orgId: actor.orgId,
+            projectId: actor.projectId,
+            taskId,
+            attachmentId: row.id,
+            proofRootId: row.id,
+            version: row.version,
+            contentType: row.contentType,
+            uploadedByUserId: actor.userId,
+            occurredAt: this.clock.now(),
+          }),
+        { event: "proof_file_uploaded", attachmentId: row.id },
+        this.onPublishFailed,
+      );
+    }
     return toPublicAttachment(row);
   }
 
@@ -203,8 +238,7 @@ export class AttachmentsService {
       throw new AppError(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found", 404);
     }
     await this.requireAttachmentDelete(actor, row);
-    await this.store.delete(row.r2Key);
-    const deleted = await this.repo.deleteAttachment(actor.orgId, taskId, attachmentId, {
+    const audit = {
       orgId: actor.orgId,
       actorUserId: actor.userId,
       action: AuditAction.ATTACHMENT_DELETED,
@@ -212,7 +246,23 @@ export class AttachmentsService {
       resourceId: attachmentId,
       taskId,
       metadata: { attachmentId, filename: row.originalFilename },
-    });
+    };
+    if (row.commentId === null) {
+      const family = await this.repo.deleteAttachmentFamily(actor.orgId, taskId, attachmentId, audit);
+      if (!family) {
+        throw new AppError(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found", 404);
+      }
+      for (const key of family.r2Keys) {
+        try {
+          await this.store.delete(key);
+        } catch {
+          // Best-effort object cleanup after DB delete (P0c family).
+        }
+      }
+      return { id: attachmentId };
+    }
+    await this.store.delete(row.r2Key);
+    const deleted = await this.repo.deleteAttachment(actor.orgId, taskId, attachmentId, audit);
     if (!deleted) {
       throw new AppError(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found", 404);
     }

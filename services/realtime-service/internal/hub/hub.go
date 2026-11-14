@@ -42,16 +42,38 @@ func (h *Hub) ConnectionCount() int {
 type envelopeMeta struct {
 	Name    string `json:"name"`
 	Payload struct {
-		AssigneeUserID string `json:"assigneeUserId"`
+		AssigneeUserID  string `json:"assigneeUserId"`
+		RecipientUserID string `json:"recipientUserId"`
 	} `json:"payload"`
 }
 
-func isPersonalEvent(name string) bool {
-	return name == "task_assigned" || name == "due_date_reminder"
+// personalTarget reports whether this event is delivered to one user.
+// discussion_message_added is personal only when recipientUserId is set
+// (private page sync). Public discussion_message_added stays org-wide.
+func personalTarget(meta envelopeMeta) (string, bool) {
+	switch meta.Name {
+	case "task_assigned", "due_date_reminder":
+		return meta.Payload.AssigneeUserID, true
+	case "discussion_notify":
+		return meta.Payload.RecipientUserID, true
+	case "discussion_message_added":
+		if meta.Payload.RecipientUserID != "" {
+			return meta.Payload.RecipientUserID, true
+		}
+		return "", false
+	case "discussion_proof_annotation_changed", "discussion_proof_file_uploaded":
+		if meta.Payload.RecipientUserID != "" {
+			return meta.Payload.RecipientUserID, true
+		}
+		return "", false
+	default:
+		return "", false
+	}
 }
 
-// Broadcast delivers payload to org connections. Personal events
-// (task_assigned, due_date_reminder) go only to the assignee.
+// Broadcast delivers payload to org connections. Personal events go only to
+// the matching user (assigneeUserId for task events; recipientUserId for
+// discussion_notify and private discussion_message_added).
 func (h *Hub) Broadcast(orgID string, payload []byte) int {
 	var meta envelopeMeta
 	_ = json.Unmarshal(payload, &meta)
@@ -63,8 +85,8 @@ func (h *Hub) Broadcast(orgID string, payload []byte) int {
 		if c.orgID != orgID {
 			continue
 		}
-		if isPersonalEvent(meta.Name) {
-			if meta.Payload.AssigneeUserID == "" || c.userID != meta.Payload.AssigneeUserID {
+		if target, personal := personalTarget(meta); personal {
+			if target == "" || c.userID != target {
 				continue
 			}
 		}

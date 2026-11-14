@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiErrorMessage } from "../auth/formErrors";
 import { useAuth } from "../auth/AuthContext";
 import { canWriteTasks } from "../board/permissions";
@@ -14,6 +14,7 @@ export function GanttPage() {
   const { t: tc } = useTranslation("common");
   const { projectId: pathProjectId } = useParams();
   const navigate = useNavigate();
+  const [, setSearchParams] = useSearchParams();
   const { accessToken } = useAuth();
   const { orgId, current: org, ready: orgReady } = useOrg();
   const { projectsResolved, projects, projectId, setProjectId } = useProject();
@@ -90,6 +91,17 @@ export function GanttPage() {
       <GanttView
         data={ganttQuery.data}
         readonly={readonly}
+        onOpenTask={(taskId) => {
+          setSearchParams(
+            (current) => {
+              const next = new URLSearchParams(current);
+              next.set("task", taskId);
+              next.delete("subtask");
+              return next;
+            },
+            { replace: false },
+          );
+        }}
         onReschedule={async (input) => {
           setBanner(null);
           await rescheduleMutation.mutateAsync(input);

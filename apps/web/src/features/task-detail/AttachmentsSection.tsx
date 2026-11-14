@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Eye, Trash2 } from "lucide-react";
+import { Eye, MessageSquareDot, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ActionsMenu } from "../shell/ActionsMenu";
 import type { TaskAttachment } from "./api";
 import { attachmentTypeIcon } from "./fileIcons";
 import { ALLOWED_ATTACHMENT_TYPES, isImageAttachmentType } from "./files";
+import { isPdfProofContentType } from "../proofing/proofHelpers";
 
 function AttachmentTile({
   attachment,
@@ -12,6 +13,7 @@ function AttachmentTile({
   pending,
   getPreviewUrl,
   onView,
+  onOpenProof,
   onDelete,
 }: {
   attachment: TaskAttachment;
@@ -19,10 +21,12 @@ function AttachmentTile({
   pending: boolean;
   getPreviewUrl: (attachment: TaskAttachment) => Promise<string>;
   onView: (attachment: TaskAttachment) => void;
+  onOpenProof?: (attachment: TaskAttachment) => void;
   onDelete?: (attachment: TaskAttachment) => void;
 }) {
   const { t } = useTranslation("task");
   const image = isImageAttachmentType(attachment.contentType);
+  const proofable = image || isPdfProofContentType(attachment.contentType);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const Icon = attachmentTypeIcon(attachment.contentType, attachment.originalFilename);
 
@@ -48,6 +52,16 @@ function AttachmentTile({
       icon: Eye,
       onSelect: () => onView(attachment),
     },
+    ...(proofable && onOpenProof
+      ? [
+          {
+            id: "proof",
+            label: t("fileOpenProof"),
+            icon: MessageSquareDot,
+            onSelect: () => onOpenProof(attachment),
+          },
+        ]
+      : []),
     ...(canWrite && onDelete
       ? [
           {
@@ -96,6 +110,7 @@ export function AttachmentsSection({
   onDownload,
   onDelete,
   onPreviewUrl,
+  onOpenProof,
 }: {
   attachments: TaskAttachment[];
   canWrite: boolean;
@@ -105,6 +120,7 @@ export function AttachmentsSection({
   onDownload: (attachment: TaskAttachment) => Promise<void>;
   onDelete?: (attachment: TaskAttachment) => Promise<void>;
   onPreviewUrl: (attachment: TaskAttachment) => Promise<string>;
+  onOpenProof?: (attachment: TaskAttachment) => void;
 }) {
   const { t } = useTranslation("task");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -154,6 +170,7 @@ export function AttachmentsSection({
               onView={(row) => {
                 void onDownload(row);
               }}
+              onOpenProof={onOpenProof}
               onDelete={
                 onDelete
                   ? (row) => {

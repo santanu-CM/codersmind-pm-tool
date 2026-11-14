@@ -30,6 +30,9 @@ export type AttachmentRecord = {
   byteSize: number;
   version: number;
   approvalStatus: ProofApprovalStatus;
+  proofRootId: string | null;
+  approvalDecidedByUserId: string | null;
+  approvalDecidedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -59,6 +62,13 @@ export type AttachmentsRepository = {
     attachmentId: string,
     audit?: AuditWriteInput,
   ): Promise<boolean>;
+  /** Deletes every row in the proof version family; returns storage keys removed from DB. */
+  deleteAttachmentFamily(
+    orgId: string,
+    taskId: string,
+    attachmentId: string,
+    audit?: AuditWriteInput,
+  ): Promise<{ r2Keys: string[] } | null>;
   writeAuditLog(input: AuditWriteInput): Promise<void>;
 };
 
@@ -75,6 +85,9 @@ const attachmentSelect = {
   byteSize: true,
   version: true,
   approvalStatus: true,
+  proofRootId: true,
+  approvalDecidedByUserId: true,
+  approvalDecidedAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -104,11 +117,22 @@ export function createPrismaAttachmentsRepository(prisma: PrismaClient): Attachm
 
     async listAttachments(orgId, taskId) {
       // Files section: direct uploads only — comment-linked rows stay on the comment.
-      return prisma.taskAttachment.findMany({
+      const rows = await prisma.taskAttachment.findMany({
         where: { orgId, taskId, commentId: null },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ createdAt: "asc" }],
         select: attachmentSelect,
       });
+      const latestByRoot = new Map<string, AttachmentRecord>();
+      for (const row of rows) {
+        const root = row.proofRootId ?? row.id;
+        const current = latestByRoot.get(root);
+        if (!current || row.version > current.version) {
+          latestByRoot.set(root, row);
+        }
+      }
+      return Array.from(latestByRoot.values()).sort(
+        (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+      );
     },
 
     async findAttachment(orgId, taskId, attachmentId) {
@@ -166,6 +190,34 @@ export function createPrismaAttachmentsRepository(prisma: PrismaClient): Attachm
         }
       });
       return true;
+    },
+
+    async deleteAttachmentFamily(orgId, taskId, attachmentId, audit) {
+      const row = await prisma.taskAttachment.findFirst({
+        where: { id: attachmentId, orgId, taskId },
+        select: attachmentSelect,
+      });
+      if (!row) {
+        return null;
+      }
+      const rootId = row.proofRootId ?? row.id;
+      const members = await prisma.taskAttachment.findMany({
+        where: {
+          orgId,
+          taskId,
+          OR: [{ id: rootId }, { proofRootId: rootId }],
+        },
+        select: { id: true, r2Key: true },
+      });
+      await prisma.$transaction(async (tx) => {
+        await tx.taskAttachment.deleteMany({
+          where: { id: { in: members.map((m) => m.id) } },
+        });
+        if (audit) {
+          await writeAuditLog(tx, audit);
+        }
+      });
+      return { r2Keys: members.map((m) => m.r2Key) };
     },
 
     async writeAuditLog(input) {

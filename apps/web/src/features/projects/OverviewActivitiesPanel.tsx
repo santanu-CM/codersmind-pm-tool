@@ -80,6 +80,10 @@ function badgeForAction(action: string, metadata: Record<string, unknown>): Badg
     },
   };
 
+  if (action.startsWith("proof_annotation.")) {
+    return { labelKey: "activities.badge.proofed", className: "bg-violet-50 text-violet-700" };
+  }
+
   return (
     map[action] ?? {
       labelKey: "activities.badge.updated",
@@ -179,6 +183,25 @@ function activityLines(
   if (entry.action === "dependency.deleted") {
     return [t("activities.dependencyRemoved")];
   }
+  if (entry.action.startsWith("proof_annotation.")) {
+    const values = { number: asText(meta.number), filename: asText(meta.filename) };
+    if (entry.action === "proof_annotation.created") {
+      return [t("activities.proofAnnotationAdded", values)];
+    }
+    if (entry.action === "proof_annotation.updated") {
+      return [t("activities.proofAnnotationEdited", values)];
+    }
+    if (entry.action === "proof_annotation.resolved") {
+      return [
+        meta.resolved === false
+          ? t("activities.proofAnnotationReopened", values)
+          : t("activities.proofAnnotationResolved", values),
+      ];
+    }
+    if (entry.action === "proof_annotation.deleted") {
+      return [t("activities.proofAnnotationDeleted", values)];
+    }
+  }
   return [t("activities.unknownAction")];
 }
 
@@ -186,10 +209,12 @@ function ActivityRow({
   entry,
   timeZone,
   isLastInGroup,
+  onOpen,
 }: {
   entry: ProjectActivity;
   timeZone: string;
   isLastInGroup: boolean;
+  onOpen?: (entry: ProjectActivity) => void;
 }) {
   const { t } = useTranslation("projects");
   const meta = asRecord(entry.metadata);
@@ -199,15 +224,10 @@ function ActivityRow({
     entry.taskNumber != null
       ? `#${entry.taskNumber} ${entry.taskTitle ?? ""}`.trim()
       : (entry.taskTitle ?? t("activities.unknownTask"));
+  const clickable = Boolean(entry.taskId && onOpen);
 
-  return (
-    <li className="relative flex gap-4 pb-8 last:pb-0">
-      {!isLastInGroup ? (
-        <span
-          className="absolute top-9 bottom-0 left-[1.125rem] w-px border-l border-dotted border-neutral-300"
-          aria-hidden
-        />
-      ) : null}
+  const body = (
+    <>
       <div className="relative z-10 shrink-0 pt-0.5">
         <UserAvatar
           person={{
@@ -238,6 +258,29 @@ function ActivityRow({
           ))}
         </ul>
       </div>
+    </>
+  );
+
+  return (
+    <li className="relative flex gap-4 pb-8 last:pb-0">
+      {!isLastInGroup ? (
+        <span
+          className="absolute top-9 bottom-0 left-[1.125rem] w-px border-l border-dotted border-neutral-300"
+          aria-hidden
+        />
+      ) : null}
+      {clickable ? (
+        <button
+          type="button"
+          className="relative flex min-w-0 flex-1 gap-4 rounded-sm text-left outline-none hover:bg-neutral-50/80 focus-visible:ring-2 focus-visible:ring-brand-500"
+          onClick={() => onOpen?.(entry)}
+          aria-label={t("activities.openTaskAria")}
+        >
+          {body}
+        </button>
+      ) : (
+        <div className="relative flex min-w-0 flex-1 gap-4">{body}</div>
+      )}
     </li>
   );
 }
@@ -254,6 +297,8 @@ export function OverviewActivitiesPanel({
   onSearchChange,
   onFromChange,
   onToChange,
+  onClearFilters,
+  onOpenActivity,
   pending,
   error,
   nextCursor,
@@ -271,6 +316,8 @@ export function OverviewActivitiesPanel({
   onSearchChange: (value: string) => void;
   onFromChange: (value: string) => void;
   onToChange: (value: string) => void;
+  onClearFilters?: () => void;
+  onOpenActivity?: (entry: ProjectActivity) => void;
   pending: boolean;
   error?: string;
   nextCursor: string | null;
@@ -289,6 +336,8 @@ export function OverviewActivitiesPanel({
     [entries, timeZone, todayYmd],
   );
 
+  const filtersActive = Boolean(search || from || to);
+
   const toggleGroup = (dayKey: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
@@ -303,7 +352,7 @@ export function OverviewActivitiesPanel({
 
   return (
     <div>
-      <div className="sticky top-0 z-20 -mx-8 -mt-6 space-y-2 border-b border-neutral-200 bg-white px-8 pb-4 pt-6">
+      <div className="sticky top-0 z-20 -mx-8 space-y-2 border-b border-neutral-200 bg-white px-8 pb-4 pt-3">
         <div className="flex flex-wrap items-end gap-3">
           <label className="min-w-[14rem] flex-1">
             <span className="text-caption text-neutral-600">{t("activities.searchLabel")}</span>
@@ -332,6 +381,15 @@ export function OverviewActivitiesPanel({
               className="field mt-1 w-full"
             />
           </label>
+          {filtersActive && onClearFilters ? (
+            <button
+              type="button"
+              className="mb-0.5 text-caption font-medium text-brand-500 hover:text-brand-600"
+              onClick={onClearFilters}
+            >
+              {t("activities.clearFilters")}
+            </button>
+          ) : null}
         </div>
         {dateRangeInvalid ? (
           <p className="text-caption text-danger" role="alert">
@@ -384,12 +442,13 @@ export function OverviewActivitiesPanel({
                   {open ? (
                     <ol className="relative mt-4">
                       {group.entries.map((entry, index) => (
-                        <ActivityRow
-                          key={entry.id}
-                          entry={entry}
-                          timeZone={timeZone}
-                          isLastInGroup={index === group.entries.length - 1}
-                        />
+                      <ActivityRow
+                        key={entry.id}
+                        entry={entry}
+                        timeZone={timeZone}
+                        isLastInGroup={index === group.entries.length - 1}
+                        onOpen={onOpenActivity}
+                      />
                       ))}
                     </ol>
                   ) : null}

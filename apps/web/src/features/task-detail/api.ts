@@ -140,7 +140,7 @@ export function completeUpload(
   orgId: string,
   projectId: string,
   taskId: string,
-  body: { attachmentId: string; filename: string; contentType: string; byteSize: number },
+  body: { attachmentId: string; filename: string; contentType: string; byteSize: number; purpose?: "files" },
 ) {
   return apiRequest<TaskAttachment>(`/api/v1/orgs/${orgId}/projects/${projectId}/tasks/${taskId}/attachments`, {
     method: "POST",

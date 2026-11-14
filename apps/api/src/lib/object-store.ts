@@ -7,6 +7,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { AppConfig } from "../config.js";
+import { attachmentContentDisposition } from "./content-disposition.js";
 
 export type ObjectHead = {
   contentLength: number;
@@ -20,7 +21,8 @@ export type ObjectStore = {
     byteSize: number;
     expiresInSeconds: number;
   }): Promise<string>;
-  presignGet(input: { key: string; expiresInSeconds: number }): Promise<string>;
+  /** `downloadFilename` signs a `Content-Disposition: attachment` override into the URL. */
+  presignGet(input: { key: string; expiresInSeconds: number; downloadFilename?: string }): Promise<string>;
   head(key: string): Promise<ObjectHead | null>;
   get(key: string): Promise<Buffer | null>;
   getRange(key: string, start: number, end: number): Promise<Buffer | null>;
@@ -64,6 +66,9 @@ export function createS3ObjectStore(
         new GetObjectCommand({
           Bucket: bucket,
           Key: input.key,
+          ...(input.downloadFilename
+            ? { ResponseContentDisposition: attachmentContentDisposition(input.downloadFilename) }
+            : {}),
         }),
         { expiresIn: input.expiresInSeconds },
       );

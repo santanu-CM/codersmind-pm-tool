@@ -7,9 +7,11 @@ import { useAuth } from "../auth/AuthContext";
 import { todayCalendarDate } from "../board/dates";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
+import { activityFocusTarget, mergeTaskFocusParams } from "./activityFocus";
 import { OverviewActivitiesPanel } from "./OverviewActivitiesPanel";
 import { OverviewSummaryPanel } from "./OverviewSummaryPanel";
 import { fetchOverviewSummary, fetchProjectActivities } from "./overviewApi";
+import type { ProjectActivity } from "./overviewApi";
 
 type OverviewTab = "summary" | "activities";
 
@@ -162,7 +164,11 @@ export function ProjectOverviewPage() {
         </ul>
       </nav>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6">
+      <div
+        className={`min-h-0 min-w-0 flex-1 overflow-y-auto px-8 ${
+          tab === "activities" ? "pb-6 pt-0" : "py-6"
+        }`}
+      >
         {tab === "summary" ? (
           summaryQuery.isPending ? (
             <p className="text-body text-neutral-700">{t("loading")}</p>
@@ -194,6 +200,24 @@ export function ProjectOverviewPage() {
             onSearchChange={setActivitySearch}
             onFromChange={setActivityFrom}
             onToChange={setActivityTo}
+            onClearFilters={() => {
+              setActivitySearch("");
+              setActivityFrom("");
+              setActivityTo("");
+            }}
+            onOpenActivity={(entry: ProjectActivity) => {
+              if (!entry.taskId) {
+                return;
+              }
+              const focus = activityFocusTarget(entry);
+              if (!focus) {
+                return;
+              }
+              setSearchParams(
+                (current) => mergeTaskFocusParams(current, entry.taskId!, focus),
+                { replace: false },
+              );
+            }}
             pending={activitiesQuery.isPending}
             error={
               activitiesQuery.isError

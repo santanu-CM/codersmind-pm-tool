@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -7,9 +7,7 @@ import { useAuth } from "../auth/AuthContext";
 import {
   createTask,
   deleteTask,
-  listLabels,
   listOrgMembers,
-  type BoardData,
   type BoardTask,
 } from "../board/api";
 import { todayCalendarDate } from "../board/dates";
@@ -21,7 +19,6 @@ import {
 import { useTaskLists } from "../projects/useTaskLists";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
-import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
 import { listProjectTasks, TABLE_PAGE_SIZE, tableTasksQueryPrefix } from "./api";
 import { TableView } from "./TableView";
 import type {
@@ -44,9 +41,6 @@ export function TablePage() {
   const { orgId, current: org, ready: orgReady } = useOrg();
   const { projectsResolved, projects, projectId, setProjectId } = useProject();
   const canCreate = canCreateTasks(org?.role);
-  const stackTaskId = searchParams.get("task");
-  const stackSubtaskId = searchParams.get("subtask");
-  const openTaskId = stackSubtaskId ?? stackTaskId;
   const listParam = searchParams.get("list");
   const taskListFilter =
     listParam && listParam !== "all" ? listParam : null;
@@ -113,23 +107,6 @@ export function TablePage() {
     enabled: Boolean(accessToken && orgId),
   });
 
-  const labelsQuery = useQuery({
-    queryKey: ["project-labels", orgId, pathProjectId],
-    queryFn: () => listLabels(accessToken!, orgId!, pathProjectId!),
-    enabled: Boolean(accessToken && orgId && pathProjectId),
-  });
-
-  const childrenQuery = useQuery({
-    queryKey: ["project-task-children", orgId, pathProjectId, openTaskId],
-    queryFn: () =>
-      listProjectTasks(accessToken!, orgId!, pathProjectId!, {
-        parentTaskId: openTaskId!,
-        limit: 100,
-        offset: 0,
-      }),
-    enabled: Boolean(accessToken && orgId && pathProjectId && openTaskId),
-  });
-
   const createMutation = useMutation({
     mutationFn: (input: { title: string; stageId: string; taskListId: string }) =>
       createTask(accessToken!, orgId!, pathProjectId!, input),
@@ -171,43 +148,6 @@ export function TablePage() {
     }
     navigate("/projects", { replace: true });
   }, [orgReady, orgId, pathProjectId, projectsResolved, projects, projectId, setProjectId, navigate]);
-
-  const boardForPanel: BoardData | undefined = useMemo(() => {
-    const stages = tasksQuery.data?.stages ?? [];
-    const pageTasks = tasksQuery.data?.tasks ?? [];
-    const childTasks = childrenQuery.data?.tasks ?? [];
-    const byId = new Map<string, BoardTask>();
-    for (const task of [...pageTasks, ...childTasks]) {
-      byId.set(task.id, task);
-    }
-    const labels = labelsQuery.data ?? [];
-    return {
-      lists: stages.map((stage) => {
-        const tasks = [...byId.values()].filter((task) => task.stageId === stage.id);
-        return {
-          ...stage,
-          tasks,
-          taskCount: tasks.length,
-          hasMore: false,
-          nextOffset: tasks.length,
-        };
-      }),
-      labels,
-    };
-  }, [tasksQuery.data, childrenQuery.data, labelsQuery.data]);
-
-  const stackParentTitle = useMemo(() => {
-    if (!stackSubtaskId || !stackTaskId || !boardForPanel) {
-      return undefined;
-    }
-    for (const list of boardForPanel.lists) {
-      const task = list.tasks.find((row) => row.id === stackTaskId);
-      if (task) {
-        return task.title;
-      }
-    }
-    return undefined;
-  }, [boardForPanel, stackSubtaskId, stackTaskId]);
 
   if (!pathProjectId) {
     return (
@@ -316,52 +256,6 @@ export function TablePage() {
           onPageNext={() => setOffset((current) => current + TABLE_PAGE_SIZE)}
         />
       </div>
-      {openTaskId && accessToken && orgId && pathProjectId && user ? (
-        <TaskDetailPanel
-          accessToken={accessToken}
-          orgId={orgId}
-          projectId={pathProjectId}
-          taskId={openTaskId}
-          role={org?.role}
-          userId={user.id}
-          timeZone={timeZone}
-          members={members}
-          board={boardForPanel}
-          taskLists={listsQuery.data ?? []}
-          stackParentTitle={stackSubtaskId ? stackParentTitle : undefined}
-          onClose={() => {
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.delete("task");
-                next.delete("subtask");
-                return next;
-              },
-              { replace: true },
-            );
-          }}
-          onOpenSubtask={(subtaskId) => {
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.set("subtask", subtaskId);
-                return next;
-              },
-              { replace: true },
-            );
-          }}
-          onBackToParent={() => {
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.delete("subtask");
-                return next;
-              },
-              { replace: true },
-            );
-          }}
-        />
-      ) : null}
     </div>
   );
 }

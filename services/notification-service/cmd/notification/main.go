@@ -34,6 +34,7 @@ func main() {
 		"templates/invite_created.txt",
 		"templates/task_assigned.txt",
 		"templates/due_date_reminder.txt",
+		"templates/discussion_notify.txt",
 	)
 	if err != nil {
 		slog.Error("templates_load_failed", "err", err.Error())

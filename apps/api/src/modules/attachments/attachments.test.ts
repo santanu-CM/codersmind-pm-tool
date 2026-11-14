@@ -16,6 +16,7 @@ import type {
   TaskRef,
 } from "./attachments.repository.js";
 import { AttachmentsService } from "./attachments.service.js";
+import type { ProofFileUploadedInput } from "../proofing/proofing.events.js";
 import { AuditAction, createMemoryAudits, type AuditWriteInput } from "../../lib/audit.js";
 
 const ORG = "00000000-0000-4000-8000-000000000011";
@@ -39,7 +40,9 @@ class FakeStore implements ObjectStore {
   async presignPut(input: { key: string; contentType: string; byteSize: number; expiresInSeconds: number }) {
     return `https://minio.test/${input.key}?sig=put&len=${input.byteSize}&type=${encodeURIComponent(input.contentType)}&exp=${input.expiresInSeconds}`;
   }
-  async presignGet(input: { key: string; expiresInSeconds: number }) {
+  presignedGets: { key: string; expiresInSeconds: number; downloadFilename?: string }[] = [];
+  async presignGet(input: { key: string; expiresInSeconds: number; downloadFilename?: string }) {
+    this.presignedGets.push(input);
     return `https://minio.test/${input.key}?sig=get&exp=${input.expiresInSeconds}`;
   }
   async head(key: string) {
@@ -124,6 +127,9 @@ class FakeRepo implements AttachmentsRepository {
       commentId: null,
       version: 1,
       approvalStatus: "pending" as ProofApprovalStatus,
+      proofRootId: null,
+      approvalDecidedByUserId: null,
+      approvalDecidedAt: null,
       createdAt: NOW,
       updatedAt: NOW,
     };
@@ -145,6 +151,22 @@ class FakeRepo implements AttachmentsRepository {
       await this.audits.write(audit);
     }
     return true;
+  }
+  async deleteAttachmentFamily(orgId: string, taskId: string, attachmentId: string, audit?: AuditWriteInput) {
+    const row = this.attachments.find((r) => r.id === attachmentId && r.orgId === orgId && r.taskId === taskId);
+    if (!row) {
+      return null;
+    }
+    const rootId = row.proofRootId ?? row.id;
+    const members = this.attachments.filter(
+      (r) => r.orgId === orgId && r.taskId === taskId && (r.id === rootId || r.proofRootId === rootId),
+    );
+    const keys = members.map((m) => m.r2Key);
+    this.attachments = this.attachments.filter((r) => !members.some((m) => m.id === r.id));
+    if (audit) {
+      await this.audits.write(audit);
+    }
+    return { r2Keys: keys };
   }
   async writeAuditLog(input: AuditWriteInput) {
     await this.audits.write(input);
@@ -380,6 +402,8 @@ describe("AttachmentsService", () => {
     expect(download.id).toBe(pdfId);
     expect(download.downloadUrl).toContain("sig=get");
     expect(download.downloadUrl.length).toBeGreaterThan(20);
+    // Task attachments keep the pre-F2 URL shape: no Content-Disposition override.
+    expect(store.presignedGets.at(-1)).toEqual({ key, expiresInSeconds: expect.any(Number) });
   });
 
   it("rejects oversize and disallowed types", async () => {
@@ -407,5 +431,88 @@ describe("AttachmentsService", () => {
     await expect(
       service.listAttachments({ ...client, projectId: HIDDEN_PROJECT }, "00000000-0000-4000-8000-000000000048"),
     ).rejects.toMatchObject({ code: ErrorCode.PROJECT_NOT_FOUND, statusCode: 404 });
+  });
+});
+
+describe("AttachmentsService purpose=files (proof_file_uploaded)", () => {
+  function withEvents() {
+    const repo = new FakeRepo();
+    const store = new FakeStore();
+    const published: ProofFileUploadedInput[] = [];
+    const failures: Record<string, string>[] = [];
+    let fail = false;
+    const service = new AttachmentsService(
+      repo,
+      store,
+      { now: () => NOW },
+      { uuid: () => ATTACHMENT },
+      config,
+      {
+        async fileUploaded(input) {
+          if (fail) {
+            throw new Error("redis down");
+          }
+          published.push(input);
+        },
+      },
+      (meta) => failures.push(meta),
+    );
+    const key = buildAttachmentKey({
+      orgId: ORG,
+      projectId: PROJECT,
+      taskId: TASK,
+      attachmentId: ATTACHMENT,
+      filename: "shot.png",
+    });
+    store.objects.set(key, { bytes: PNG, contentType: "image/png" });
+    return { repo, store, service, published, failures, setFail: (value: boolean) => (fail = value) };
+  }
+  const upload = { attachmentId: ATTACHMENT, filename: "shot.png", contentType: "image/png", byteSize: PNG.length };
+
+  it("publishes an IDs-only event once for a new Files-section row", async () => {
+    const { service, published } = withEvents();
+    await service.completeUpload(member, TASK, { ...upload, purpose: "files" });
+    expect(published).toEqual([
+      {
+        orgId: ORG,
+        projectId: PROJECT,
+        taskId: TASK,
+        attachmentId: ATTACHMENT,
+        proofRootId: ATTACHMENT,
+        version: 1,
+        contentType: "image/png",
+        uploadedByUserId: MEMBER,
+        occurredAt: NOW,
+      },
+    ]);
+    expect(JSON.stringify(published)).not.toContain("shot.png");
+    expect(JSON.stringify(published)).not.toContain("orgs/");
+    await service.completeUpload(member, TASK, { ...upload, purpose: "files" });
+    expect(published).toHaveLength(1);
+  });
+
+  it("keeps comment uploads (no purpose) unchanged: no event, clients allowed", async () => {
+    const { service, published } = withEvents();
+    const row = await service.completeUpload(client, TASK, upload);
+    expect(row.id).toBe(ATTACHMENT);
+    expect(published).toHaveLength(0);
+  });
+
+  it("forbids clients from Files-section uploads", async () => {
+    const { service, published, repo } = withEvents();
+    await expect(
+      service.completeUpload(client, TASK, { ...upload, purpose: "files" }),
+    ).rejects.toMatchObject({ code: ErrorCode.AUTH_FORBIDDEN, statusCode: 403 });
+    expect(repo.attachments).toHaveLength(0);
+    expect(published).toHaveLength(0);
+  });
+
+  it("does not fail the upload when publishing fails", async () => {
+    const { service, failures, repo, setFail } = withEvents();
+    setFail(true);
+    const row = await service.completeUpload(admin, TASK, { ...upload, purpose: "files" });
+    expect(row.id).toBe(ATTACHMENT);
+    expect(repo.attachments).toHaveLength(1);
+    expect(failures).toEqual([{ event: "proof_file_uploaded", attachmentId: ATTACHMENT }]);
   });
 });

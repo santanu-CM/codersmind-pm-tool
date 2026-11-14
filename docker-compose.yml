@@ -77,7 +77,8 @@ services:
       TZ: UTC
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-pmtool}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-pmtoolminio}
-      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-http://localhost:5173}
+      # Comma-separated dev app origins (GET/HEAD presigned URLs from the browser).
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
     command: ["server", "/data", "--console-address", ":9001"]
     ports:
       - "${MINIO_API_PORT:-9000}:9000"
@@ -111,6 +112,11 @@ services:
       - |
         mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
         mc mb --ignore-existing "local/$$R2_BUCKET"
+        # Bucket CORS via XML (mc cors set) — optional; see infra/local/minio-cors.xml.
+        # MinIO RELEASE.2025-04 server CORS uses MINIO_API_CORS_ALLOW_ORIGIN above.
+        mc cors set "local/$$R2_BUCKET" /cors/minio-cors.xml 2>/dev/null || echo "note: bucket cors skipped (server-level CORS active)"
+    volumes:
+      - ./infra/local/minio-cors.xml:/cors/minio-cors.xml:ro
     networks:
       - pm-tool
 

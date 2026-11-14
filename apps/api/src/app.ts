@@ -23,6 +23,20 @@ import { ProjectsService } from "./modules/projects/projects.service.js";
 import { createPrismaAttachmentsRepository } from "./modules/attachments/attachments.repository.js";
 import { registerAttachmentRoutes } from "./modules/attachments/attachments.routes.js";
 import { AttachmentsService, systemIdGenerator } from "./modules/attachments/attachments.service.js";
+import {
+  createRedisProofingEventPublisher,
+  type PublishFailureHandler,
+} from "./modules/proofing/proofing.events.js";
+import { createPrismaProofingRepository } from "./modules/proofing/proofing.repository.js";
+import {
+  createRedisDiscussionProofingEventPublisher,
+  type PublishFailureHandler as DiscussionProofPublishFailureHandler,
+} from "./modules/discussion-proofing/discussion-proofing.events.js";
+import { createPrismaDiscussionProofingRepository } from "./modules/discussion-proofing/discussion-proofing.repository.js";
+import { registerDiscussionProofingRoutes } from "./modules/discussion-proofing/discussion-proofing.routes.js";
+import { DiscussionProofingService } from "./modules/discussion-proofing/discussion-proofing.service.js";
+import { registerProofingRoutes } from "./modules/proofing/proofing.routes.js";
+import { ProofingService } from "./modules/proofing/proofing.service.js";
 import { createPrismaImportsRepository } from "./modules/imports/imports.repository.js";
 import { registerImportRoutes } from "./modules/imports/imports.routes.js";
 import {
@@ -36,6 +50,11 @@ import { createRedisCommentEventPublisher } from "./modules/comments/comments.ev
 import { createPrismaCommentsRepository } from "./modules/comments/comments.repository.js";
 import { registerCommentRoutes } from "./modules/comments/comments.routes.js";
 import { CommentsService } from "./modules/comments/comments.service.js";
+import { createRedisDiscussionEventPublisher } from "./modules/discussions/discussions.events.js";
+import { createPrismaDiscussionsRepository } from "./modules/discussions/discussions.repository.js";
+import { createPrismaDiscussionAttachmentsRepository } from "./modules/discussions/discussions.attachments.repository.js";
+import { registerDiscussionRoutes } from "./modules/discussions/discussions.routes.js";
+import { DiscussionsService } from "./modules/discussions/discussions.service.js";
 import { createDueDateNotificationConsumer } from "./modules/notifications/notifications.consumer.js";
 import { createPrismaNotificationsRepository } from "./modules/notifications/notifications.repository.js";
 import { registerNotificationRoutes } from "./modules/notifications/notifications.routes.js";
@@ -61,9 +80,17 @@ export async function buildApp(config: AppConfig) {
   await registerErrorHandler(app);
   await registerRateLimit(app);
 
+  // Publishers (XADD) must not share a connection with the blocking consumer —
+  // node-redis serializes commands, so xReadGroup BLOCK:5000 stalls every XADD
+  // (~5s message/comment create latency). Consumer gets its own connection.
   const redis = createClient({ url: config.redisUrl });
   await redis.connect();
+  const redisConsumer = redis.duplicate();
+  await redisConsumer.connect();
   app.addHook("onClose", async () => {
+    if (redisConsumer.isOpen) {
+      await redisConsumer.quit();
+    }
     if (redis.isOpen) {
       await redis.quit();
     }
@@ -111,12 +138,64 @@ export async function buildApp(config: AppConfig) {
     systemClock,
   );
   const objectStore = createS3ObjectStore(config);
+  const discussionsService = new DiscussionsService(
+    createPrismaDiscussionsRepository(prisma),
+    createRedisDiscussionEventPublisher(redis),
+    systemClock,
+    notificationsService,
+    {
+      repo: createPrismaDiscussionAttachmentsRepository(prisma),
+      store: objectStore,
+      ids: systemIdGenerator,
+      config,
+      onStorageDeleteFailed: (meta, error) => {
+        app.log.warn(
+          { ...meta, err: error instanceof Error ? error.message : String(error) },
+          "discussion_attachment_object_delete_failed",
+        );
+      },
+    },
+  );
+  const proofingEvents = createRedisProofingEventPublisher(redis);
+  const onProofPublishFailed: PublishFailureHandler = (meta, error) => {
+    app.log.warn(
+      { ...meta, err: error instanceof Error ? error.message : String(error) },
+      "proofing_event_publish_failed",
+    );
+  };
   const attachmentsService = new AttachmentsService(
     createPrismaAttachmentsRepository(prisma),
     objectStore,
     systemClock,
     systemIdGenerator,
     config,
+    proofingEvents,
+    onProofPublishFailed,
+  );
+  const proofingService = new ProofingService(
+    createPrismaProofingRepository(prisma),
+    objectStore,
+    systemClock,
+    proofingEvents,
+    config,
+    onProofPublishFailed,
+    systemIdGenerator,
+  );
+  const discussionProofingEvents = createRedisDiscussionProofingEventPublisher(redis);
+  const onDiscussionProofPublishFailed: DiscussionProofPublishFailureHandler = (meta, error) => {
+    app.log.warn(
+      { ...meta, err: error instanceof Error ? error.message : String(error) },
+      "discussion_proofing_event_publish_failed",
+    );
+  };
+  const discussionProofingService = new DiscussionProofingService(
+    createPrismaDiscussionProofingRepository(prisma),
+    objectStore,
+    systemClock,
+    discussionProofingEvents,
+    config,
+    onDiscussionProofPublishFailed,
+    systemIdGenerator,
   );
   const importsService = new ImportsService(
     createPrismaImportsRepository(prisma),
@@ -139,14 +218,20 @@ export async function buildApp(config: AppConfig) {
   await registerTaskRoutes(app, tasksService, guards);
   await registerDependencyRoutes(app, dependenciesService, guards);
   await registerCommentRoutes(app, commentsService, guards);
+  await registerDiscussionRoutes(app, discussionsService, guards);
   await registerAttachmentRoutes(app, attachmentsService, guards);
+  await registerProofingRoutes(app, proofingService, guards);
+  await registerDiscussionProofingRoutes(app, discussionProofingService, guards);
   await registerImportRoutes(app, importsService, guards);
   await registerTimeRoutes(app, timeService, guards);
   await registerNotificationRoutes(app, notificationsService, guards);
   await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
 
   const consumerAbort = new AbortController();
-  const dueDateConsumer = createDueDateNotificationConsumer(redis, notificationsService);
+  const dueDateConsumer = createDueDateNotificationConsumer(
+    redisConsumer,
+    notificationsService,
+  );
   void dueDateConsumer.start(consumerAbort.signal).catch((error) => {
     app.log.error({ err: error }, "notification_consumer_stopped");
   });

@@ -11,6 +11,12 @@ var AllowList = []string{
 	"task_updated",
 	"comment_added",
 	"due_date_reminder",
+	"discussion_message_added",
+	"discussion_notify",
+	"proof_annotation_changed",
+	"proof_file_uploaded",
+	"discussion_proof_annotation_changed",
+	"discussion_proof_file_uploaded",
 }
 
 func LoadNeverBroadcast(path string) ([]string, error) {

@@ -26,6 +26,7 @@ type Props = {
   onReschedule: (input: { taskId: string; startDate: string; dueDate: string }) => Promise<unknown>;
   onCreateLink: (input: { predecessorId: string; successorId: string }) => Promise<unknown>;
   onDeleteLink: (dependencyId: string) => Promise<unknown>;
+  onOpenTask: (taskId: string) => void;
   onError: (message: string) => void;
 };
 
@@ -35,6 +36,7 @@ export function GanttView({
   onReschedule,
   onCreateLink,
   onDeleteLink,
+  onOpenTask,
   onError,
 }: Props) {
   const { t: tc } = useTranslation("common");
@@ -57,6 +59,12 @@ export function GanttView({
             cellBorders="column"
             displayMode="all"
             gridWidth={GRID_WIDTH_PX}
+            onSelectTask={(ev: { id?: string | number | null }) => {
+              if (ev.id == null) {
+                return;
+              }
+              onOpenTask(String(ev.id));
+            }}
             onUpdateTask={(ev) => {
               if (readonly || ev.inProgress) {
                 return;

@@ -6,9 +6,8 @@ import { useAuth } from "../auth/AuthContext";
 import { useOrg } from "../shell/OrgContext";
 import { useProject } from "../shell/ProjectContext";
 import { useTaskLists } from "../projects/useTaskLists";
-import { TaskDetailPanel } from "../task-detail/TaskDetailPanel";
 import { BoardView } from "./BoardView";
-import type { BoardData, BoardTask } from "./api";
+import type { BoardTask } from "./api";
 import { canCreateTasks, canManageStages, canWriteTasks } from "./permissions";
 import {
   createErrorMessage,
@@ -17,16 +16,6 @@ import {
   moveErrorMessage,
   useBoard,
 } from "./useBoard";
-
-function findTaskTitle(board: BoardData, taskId: string): string | undefined {
-  for (const list of board.lists) {
-    const task = list.tasks.find((row) => row.id === taskId);
-    if (task) {
-      return task.title;
-    }
-  }
-  return undefined;
-}
 
 export function BoardPage() {
   const { t } = useTranslation("board");
@@ -40,9 +29,6 @@ export function BoardPage() {
   const canWrite = canWriteTasks(org?.role);
   const canCreate = canCreateTasks(org?.role);
   const canManageLists = canManageStages(org?.role);
-  const stackTaskId = searchParams.get("task");
-  const stackSubtaskId = searchParams.get("subtask");
-  const openTaskId = stackSubtaskId ?? stackTaskId;
   const listParam = searchParams.get("list");
   const taskListFilter =
     listParam && listParam !== "all" ? listParam : null;
@@ -118,9 +104,6 @@ export function BoardPage() {
       </div>
     );
   }
-
-  const stackParentTitle =
-    stackSubtaskId && stackTaskId ? findTaskTitle(boardQuery.data, stackTaskId) : undefined;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -247,52 +230,6 @@ export function BoardPage() {
           }}
         />
       </div>
-      {openTaskId && accessToken && orgId && pathProjectId && user ? (
-        <TaskDetailPanel
-          accessToken={accessToken}
-          orgId={orgId}
-          projectId={pathProjectId}
-          taskId={openTaskId}
-          role={org?.role}
-          userId={user.id}
-          timeZone={user.timezone ?? "UTC"}
-          members={membersQuery.data ?? []}
-          board={boardQuery.data}
-          taskLists={listsQuery.data ?? []}
-          stackParentTitle={stackSubtaskId ? stackParentTitle : undefined}
-          onClose={() => {
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.delete("task");
-                next.delete("subtask");
-                return next;
-              },
-              { replace: true },
-            );
-          }}
-          onOpenSubtask={(subtaskId) => {
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.set("subtask", subtaskId);
-                return next;
-              },
-              { replace: true },
-            );
-          }}
-          onBackToParent={() => {
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.delete("subtask");
-                return next;
-              },
-              { replace: true },
-            );
-          }}
-        />
-      ) : null}
     </div>
   );
 }

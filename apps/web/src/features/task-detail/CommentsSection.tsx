@@ -279,7 +279,11 @@ export function CommentsSection({
             const editing = editingId === comment.id;
             const attachments = comment.attachments ?? [];
             return (
-              <li key={comment.id} className="border border-neutral-200 bg-white px-2 py-2">
+              <li
+                key={comment.id}
+                data-focus-id={comment.id}
+                className="border border-neutral-200 bg-white px-2 py-2"
+              >
                 <div className="flex items-start gap-2">
                   <UserAvatar
                     person={{

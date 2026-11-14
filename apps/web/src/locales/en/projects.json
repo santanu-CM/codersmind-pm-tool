@@ -44,11 +44,13 @@
     "fromLabel": "From",
     "toLabel": "To",
     "dateRangeInvalid": "From must be on or before To.",
+    "clearFilters": "Clear filters",
     "groupToday": "Today",
     "groupYesterday": "Yesterday",
     "groupCount": "{{count}}",
     "unknownTask": "Task",
     "unknownActor": "Someone",
+    "openTaskAria": "Open task for this activity",
     "byUser": "by {{name}}",
     "createdTask": "Created task",
     "createdSubtask": "Created subtask",
@@ -64,6 +66,11 @@
     "timeDeleted": "Removed time entry",
     "dependencyAdded": "Added a dependency",
     "dependencyRemoved": "Removed a dependency",
+    "proofAnnotationAdded": "Added annotation #{{number}} on {{filename}}",
+    "proofAnnotationEdited": "Edited annotation #{{number}} on {{filename}}",
+    "proofAnnotationResolved": "Resolved annotation #{{number}} on {{filename}}",
+    "proofAnnotationReopened": "Reopened annotation #{{number}} on {{filename}}",
+    "proofAnnotationDeleted": "Deleted annotation #{{number}} on {{filename}}",
     "changedDescription": "Changed description",
     "changedTitle": "Renamed from “{{from}}” to “{{to}}”",
     "changedPriority": "Priority {{from}} → {{to}}",
@@ -84,7 +91,8 @@
       "timeLogged": "Time logged",
       "timeRemoved": "Time removed",
       "dependencyAdded": "Dependency",
-      "dependencyRemoved": "Dependency removed"
+      "dependencyRemoved": "Dependency removed",
+      "proofed": "Proofing"
     }
   },
   "settings": {

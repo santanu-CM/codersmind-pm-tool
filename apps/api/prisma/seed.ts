@@ -268,8 +268,12 @@ async function seedOrg(params: {
   await prisma.proofAnnotation.create({
     data: {
       orgId: org.id,
+      projectId: project.id,
+      taskId: extra.id,
       attachmentId: attachment.id,
       authorId: params.member.id,
+      number: 1,
+      kind: "rect",
       page: 1,
       x: 0.25,
       y: 0.4,
@@ -297,6 +301,7 @@ async function seedOrg(params: {
       orgId: org.id,
       projectId: project.id,
       title: "Kickoff thread",
+      createdByUserId: params.admin.id,
     },
   });
 
