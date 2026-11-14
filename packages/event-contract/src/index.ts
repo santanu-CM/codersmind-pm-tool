@@ -166,7 +166,11 @@ export type TaskUpdatedV1 = {
     projectId: string;
     taskId: string;
     stageId: string;
-    title: string;
+    /**
+     * Ids only — no title or other task content. task_updated is broadcast
+     * org-wide by realtime-service, so it must not carry anything a user who
+     * cannot see the project should not read.
+     */
     actorUserId: string;
     change: "created" | "updated" | "moved" | "deleted";
   };

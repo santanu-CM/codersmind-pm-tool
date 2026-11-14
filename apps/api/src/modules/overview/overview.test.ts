@@ -195,10 +195,12 @@ class FakeOverviewRepo implements OverviewRepository {
 }
 
 describe("OverviewService", () => {
-  it("upserts today's burnup snapshot and returns summary for visible member", async () => {
+  it("upserts the server-day burnup snapshot and returns summary for visible member", async () => {
     const projects = new FakeProjectsRepo() as unknown as ProjectsRepository;
     const overview = new FakeOverviewRepo();
-    const service = new OverviewService(overview, projects);
+    const service = new OverviewService(overview, projects, {
+      now: () => new Date("2026-09-24T23:30:00.000Z"),
+    });
 
     const data = await service.getSummary({
       orgId: ORG,
@@ -209,7 +211,8 @@ describe("OverviewService", () => {
     });
 
     expect(overview.upserts).toHaveLength(1);
-    expect(overview.upserts[0]?.statDate).toBe("2026-09-25");
+    // Client said 2026-09-25 (ahead of UTC); the snapshot must use the server UTC day.
+    expect(overview.upserts[0]?.statDate).toBe("2026-09-24");
     expect(data.dueBuckets.overdue).toBe(1);
     expect(data.timesheets.canViewAll).toBe(true);
     expect(data.timesheets.all?.billableSeconds).toBe(90);

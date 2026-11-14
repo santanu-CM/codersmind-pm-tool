@@ -67,6 +67,7 @@ import { createPrismaTasksRepository } from "./modules/tasks/tasks.repository.js
 import { registerTaskRoutes } from "./modules/tasks/tasks.routes.js";
 import { TasksService } from "./modules/tasks/tasks.service.js";
 import { createAuthGuards } from "./plugins/auth-guards.js";
+import { createSafePublisher } from "./lib/safe-publisher.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
 import { registerRateLimit } from "./plugins/rate-limit.js";
 
@@ -75,6 +76,9 @@ export async function buildApp(config: AppConfig) {
     logger: {
       level: config.nodeEnv === "production" ? "info" : "debug",
     },
+    // Behind Nginx the socket address is the proxy; without this every user
+    // shares one rate-limit bucket. Only enable when our own proxy fronts the API.
+    trustProxy: config.trustProxy,
   });
 
   await registerErrorHandler(app);
@@ -87,6 +91,17 @@ export async function buildApp(config: AppConfig) {
   await redis.connect();
   const redisConsumer = redis.duplicate();
   await redisConsumer.connect();
+  // Every event publisher goes through this wrapper so pm.events is capped
+  // (approximate MAXLEN) instead of growing without bound.
+  const eventStream = {
+    xAdd: (key: string, id: string, message: Record<string, string>) =>
+      redis.xAdd(key, id, message, {
+        TRIM: { strategy: "MAXLEN", strategyModifier: "~", threshold: config.eventStreamMaxLen },
+      }),
+  };
+  const logPublishFailure = (meta: { event: string }, error: unknown) => {
+    app.log.error({ err: error, event: meta.event }, "event_publish_failed");
+  };
   app.addHook("onClose", async () => {
     if (redisConsumer.isOpen) {
       await redisConsumer.quit();
@@ -104,7 +119,7 @@ export async function buildApp(config: AppConfig) {
   const authService = new AuthService(
     authRepo,
     jwt,
-    createRedisAuthEventPublisher(redis),
+    createRedisAuthEventPublisher(eventStream),
     systemClock,
     systemTokenGenerator,
     config,
@@ -112,7 +127,7 @@ export async function buildApp(config: AppConfig) {
 
   const orgService = new OrgService(
     orgRepo,
-    createRedisOrgEventPublisher(redis),
+    createRedisOrgEventPublisher(eventStream),
     systemClock,
     systemTokenGenerator,
     config,
@@ -128,19 +143,19 @@ export async function buildApp(config: AppConfig) {
   );
   const tasksService = new TasksService(
     createPrismaTasksRepository(prisma),
-    createRedisTaskEventPublisher(redis),
+    createSafePublisher(createRedisTaskEventPublisher(eventStream), logPublishFailure),
     systemClock,
     notificationsService,
   );
   const commentsService = new CommentsService(
     createPrismaCommentsRepository(prisma),
-    createRedisCommentEventPublisher(redis),
+    createSafePublisher(createRedisCommentEventPublisher(eventStream), logPublishFailure),
     systemClock,
   );
   const objectStore = createS3ObjectStore(config);
   const discussionsService = new DiscussionsService(
     createPrismaDiscussionsRepository(prisma),
-    createRedisDiscussionEventPublisher(redis),
+    createSafePublisher(createRedisDiscussionEventPublisher(eventStream), logPublishFailure),
     systemClock,
     notificationsService,
     {
@@ -156,7 +171,7 @@ export async function buildApp(config: AppConfig) {
       },
     },
   );
-  const proofingEvents = createRedisProofingEventPublisher(redis);
+  const proofingEvents = createRedisProofingEventPublisher(eventStream);
   const onProofPublishFailed: PublishFailureHandler = (meta, error) => {
     app.log.warn(
       { ...meta, err: error instanceof Error ? error.message : String(error) },
@@ -181,7 +196,7 @@ export async function buildApp(config: AppConfig) {
     onProofPublishFailed,
     systemIdGenerator,
   );
-  const discussionProofingEvents = createRedisDiscussionProofingEventPublisher(redis);
+  const discussionProofingEvents = createRedisDiscussionProofingEventPublisher(eventStream);
   const onDiscussionProofPublishFailed: DiscussionProofPublishFailureHandler = (meta, error) => {
     app.log.warn(
       { ...meta, err: error instanceof Error ? error.message : String(error) },

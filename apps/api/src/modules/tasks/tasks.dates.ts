@@ -17,4 +17,16 @@ export function formatCalendarDate(value: Date | null): string | null {
   return value.toISOString().slice(0, 10);
 }
 
-export const calendarDateSchema = z.string().regex(CALENDAR_DATE, "Must be YYYY-MM-DD");
+/** True only for dates that exist: rejects 2026-13-01 and 2026-02-30 (no rollover). */
+export function isRealCalendarDate(value: string): boolean {
+  if (!CALENDAR_DATE.test(value)) {
+    return false;
+  }
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+export const calendarDateSchema = z
+  .string()
+  .regex(CALENDAR_DATE, "Must be YYYY-MM-DD")
+  .refine(isRealCalendarDate, "Must be a real calendar date");

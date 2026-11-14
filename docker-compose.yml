@@ -209,6 +209,8 @@ services:
       EVENT_STREAM: pm.events
       REALTIME_GROUP: realtime-service
       JWT_SECRET: ${JWT_SECRET:-replace-me-before-running-api}
+      # Set APP_ENV=production on the VPS: the placeholder secret is then rejected.
+      APP_ENV: ${APP_ENV:-development}
       NEVER_BROADCAST_FILE: /app/never-broadcast.json
       REALTIME_METRICS_PORT: "8083"
     ports:

@@ -11,6 +11,13 @@ SSE server for org-scoped live events (Section 3a).
   (`task_assigned`, `due_date_reminder`) are delivered only to the connection
   whose ticket `sub` matches `payload.assigneeUserId` — org-wide board events
   (`task_updated`, `comment_added`) still reach every connection in the org.
+  Because of that, org-wide events must carry ids only (no titles or other
+  content): a member or client who is not on the project also receives them.
+  `task_updated` no longer includes `title`. Project-scoped delivery is an
+  open design item.
+- `JWT_SECRET` has no code default and must match the API. With
+  `APP_ENV=production` the placeholder values and secrets shorter than 32
+  characters are rejected at startup.
 
 ## Auth / EventSource
 

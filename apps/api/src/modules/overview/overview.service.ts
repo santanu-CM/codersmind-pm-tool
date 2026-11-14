@@ -1,5 +1,6 @@
 import type { OrgRole } from "@prisma/client";
 import { AppError, ErrorCode } from "../../errors.js";
+import { systemClock, type Clock } from "../../lib/crypto.js";
 import type { ProjectsRepository } from "../projects/projects.repository.js";
 import type { OverviewRepository } from "./overview.repository.js";
 
@@ -71,6 +72,7 @@ export class OverviewService {
   constructor(
     private readonly overviewRepo: OverviewRepository,
     private readonly projectsRepo: ProjectsRepository,
+    private readonly clock: Clock = systemClock,
   ) {}
 
   async getSummary(input: {
@@ -86,7 +88,10 @@ export class OverviewService {
     await this.overviewRepo.upsertDailyStat({
       orgId: input.orgId,
       projectId: input.projectId,
-      statDate: input.today,
+      // Snapshot date is the server's UTC day (same as the job-service nightly
+      // upsert). The client-supplied `today` only drives the due-date buckets;
+      // using it here would let any reader write burnup rows for arbitrary dates.
+      statDate: this.clock.now().toISOString().slice(0, 10),
       totalTasks: totals.totalTasks,
       completedTasks: totals.completedTasks,
     });

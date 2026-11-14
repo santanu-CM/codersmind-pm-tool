@@ -904,6 +904,12 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
           data: { deletedAt },
           include: taskInclude,
         });
+        // Subtasks go with their parent; otherwise they stay live on the
+        // board/table/Gantt pointing at a deleted task. Nesting is one level.
+        await tx.task.updateMany({
+          where: { parentTaskId: existing.id, orgId, projectId, deletedAt: null },
+          data: { deletedAt },
+        });
         if (audit) {
           await writeAuditLog(tx, audit);
         }

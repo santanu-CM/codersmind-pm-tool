@@ -1,12 +1,14 @@
 const CALENDAR_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /**
- * Format a calendar YYYY-MM-DD without treating it as UTC midnight.
- * Noon UTC keeps the same calendar day in every IANA offset.
+ * Format a calendar YYYY-MM-DD as that same calendar day for every user.
+ * A date-only value has no timezone, so it is rendered in UTC from a UTC
+ * instant. (Rendering in the user's zone shifts the day at UTC+12 and beyond,
+ * e.g. Pacific/Auckland.) `_timeZone` is kept so call sites stay unchanged.
  */
 export function formatDueDate(
   dueDate: string | null,
-  timeZone: string,
+  _timeZone?: string,
   locale = "en-US",
 ): string | null {
   if (!dueDate) {
@@ -21,7 +23,7 @@ export function formatDueDate(
   const day = Number(match[3]);
   const utcNoon = Date.UTC(year, month - 1, day, 12, 0, 0);
   return new Intl.DateTimeFormat(locale, {
-    timeZone: timeZone || "UTC",
+    timeZone: "UTC",
     year: "numeric",
     month: "short",
     day: "numeric",

@@ -264,6 +264,9 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
     async findPendingInvite(orgId, email) {
       const row = await prisma.invite.findFirst({
         where: { orgId, email, status: "pending" },
+        // Latest-expiring first: the service ignores an expired row, so it must
+        // see a still-valid invite if one exists alongside older expired ones.
+        orderBy: { expiresAt: "desc" },
         include: inviteInvitedByInclude,
       });
       return row ? toInviteRecord(row) : null;

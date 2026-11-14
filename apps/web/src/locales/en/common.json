@@ -154,6 +154,9 @@
     "PROOF_VERSION_DECIDED": "This version is read-only after an approval decision.",
     "PROOF_APPROVAL_INVALID": "This version cannot be approved or rejected again.",
     "VALIDATION_ERROR": "Check the form and try again.",
+    "ROUTE_NOT_FOUND": "That page or action could not be found.",
+    "PAYLOAD_TOO_LARGE": "That request is too large. Try something smaller.",
+    "UNSUPPORTED_MEDIA_TYPE": "That type of content is not supported.",
     "RATE_LIMITED": "Too many attempts. Wait a minute and try again.",
     "INTERNAL_ERROR": "Something went wrong. Try again."
   }
