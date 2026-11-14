@@ -73,6 +73,7 @@ import {
 } from "./modules/profile/profile.js";
 import { createAuthGuards } from "./plugins/auth-guards.js";
 import { createSafePublisher } from "./lib/safe-publisher.js";
+import { registerCors } from "./plugins/cors.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
 import { registerRateLimit } from "./plugins/rate-limit.js";
 
@@ -87,7 +88,7 @@ export async function buildApp(config: AppConfig) {
   });
 
   await registerErrorHandler(app);
-  await registerRateLimit(app);
+  await registerCors(app, config.corsAllowedOrigins);
 
   // Publishers (XADD) must not share a connection with the blocking consumer —
   // node-redis serializes commands, so xReadGroup BLOCK:5000 stalls every XADD
@@ -96,6 +97,10 @@ export async function buildApp(config: AppConfig) {
   await redis.connect();
   const redisConsumer = redis.duplicate();
   await redisConsumer.connect();
+  // Rate-limit counters live in Redis so all API instances share them.
+  await registerRateLimit(app, {
+    redis: { eval: (script, options) => redis.eval(script, options) },
+  });
   // Every event publisher goes through this wrapper so pm.events is capped
   // (approximate MAXLEN) instead of growing without bound.
   const eventStream = {

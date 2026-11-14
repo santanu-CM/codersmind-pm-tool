@@ -17,6 +17,7 @@
     "@aws-sdk/client-s3": "^3.1133.0",
     "@aws-sdk/s3-request-presigner": "^3.1133.0",
     "@codersmind/event-contract": "file:../../packages/event-contract",
+    "@fastify/cors": "^11.4.3",
     "@fastify/rate-limit": "^10.3.0",
     "@prisma/client": "^6.16.2",
     "bcrypt": "^6.0.0",

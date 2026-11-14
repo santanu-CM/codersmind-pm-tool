@@ -1,3 +1,5 @@
+import { parseAllowedOrigins } from "./plugins/cors.js";
+
 const DURATION_MS: Record<string, number> = {
   ms: 1,
   s: 1000,
@@ -26,6 +28,8 @@ export type AppConfig = {
   trustProxy: boolean;
   /** Approximate cap for the pm.events Redis stream (XADD MAXLEN ~). */
   eventStreamMaxLen: number;
+  /** Exact origins allowed to call the API cross-origin. Empty = none. */
+  corsAllowedOrigins: string[];
   apiPort: number;
   databaseUrl: string;
   jwtSecret: string;
@@ -69,6 +73,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     nodeEnv,
     trustProxy: env.TRUST_PROXY === "true",
     eventStreamMaxLen,
+    corsAllowedOrigins: parseAllowedOrigins(env.CORS_ALLOWED_ORIGINS),
     apiPort: Number(env.API_PORT ?? 3000),
     databaseUrl: env.DATABASE_URL ?? "",
     jwtSecret,

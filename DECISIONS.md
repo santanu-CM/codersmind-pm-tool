@@ -2,6 +2,22 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-11-14 — API rate limiting is Redis-backed and CORS is an explicit
+  allow-list. **Rate limiting:** `@fastify/rate-limit` now uses a small custom
+  store on the existing node-redis client (one atomic Lua script: INCR, expiry
+  on the first hit) instead of in-memory counters, so limits are shared by
+  every API instance and survive restarts — required by Section 3c (stateless
+  API, 2+ instances). Keys: `pm.ratelimit:{METHOD}{route}:{clientIp}`. Chosen
+  over the plugin's built-in Redis store because that needs `ioredis` (a second
+  Redis client library). Redis unreachable → the request is allowed and
+  `rate_limit_store_failed` is logged (`skipOnError`): an outage must not take
+  login and every write down, at the cost of no throttling while Redis is
+  down. Client identity is still the IP, so `TRUST_PROXY=true` is required
+  behind Nginx. **CORS:** new dependency `@fastify/cors`, registered only when
+  `CORS_ALLOWED_ORIGINS` lists exact origins; empty (the default, and correct
+  for same-origin Vite proxy / Nginx) sends no CORS headers. Wildcards, paths
+  and non-http(s) values are rejected at startup; credentials stay disabled
+  (bearer token, no cookies).
 - 2026-11-14 — SMTP daily limit: account emails bypass the soft limit.
   Revises the 2026-09-23 hard-stop for two event types only.
   `password_reset_requested` and `invite_created` are still sent after
