@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { timeZoneSchema } from "../../lib/timezone.js";
 
 const emailSchema = z.string().trim().email().toLowerCase();
 const passwordSchema = z.string().min(10).max(128);
@@ -51,6 +52,8 @@ export const acceptInviteBodySchema = z
     token: z.string().min(1),
     name: nameSchema,
     password: passwordSchema,
+    /** Browser-detected IANA zone; applied only when the invite creates a new user. */
+    timezone: timeZoneSchema.optional(),
     orgId: z.string().uuid().optional(),
   })
   .strict();

@@ -6,8 +6,32 @@ Consumes `pm.events` (Redis Streams consumer group `notification-service`) and e
 - `invite_created`
 - `task_assigned`
 - `due_date_reminder`
+- `discussion_notify` (mention / subscription)
 
 Unknown events are skipped. Tokens are used only to build email links and are never logged.
+
+## SMTP connection
+
+| Env | Default | Meaning |
+| --- | --- | --- |
+| `SMTP_HOST` / `SMTP_PORT` | `localhost` / `1025` | Server (Mailpit locally) |
+| `SMTP_TLS` | `none` | `none` (Mailpit only), `starttls` (port 587), `implicit` (port 465) |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | empty | Enables AUTH PLAIN. Rejected at startup unless `SMTP_TLS` is `starttls` or `implicit` |
+
+The whole SMTP conversation has a deadline (30s dial, 60s total), so a stalled
+server cannot block the consumer. The `Subject` header is sanitized (control
+characters and line breaks collapsed) and RFC 2047 encoded.
+
+## Retries and dead-letter stream
+
+- A failed event stays pending and is retried on the next loop.
+- After **5 failed attempts** it is copied to `pm.events.dlq` (fields `data`,
+  `originalId`, `attempts`, `error`, `failedAt`; capped at ~10,000 entries), logged
+  as `event_dead_lettered`, and ACKed. Inspect with
+  `redis-cli XRANGE pm.events.dlq - +`.
+- After a successful send the stream id is recorded
+  (`pm.notification.done:{group}:{id}`, 7 days). If Redis redelivers that id
+  because the ACK was lost, it is ACKed without sending a second email.
 
 ## SMTP daily soft limit
 

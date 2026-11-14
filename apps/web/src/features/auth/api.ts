@@ -62,7 +62,20 @@ export function confirmPasswordReset(body: { token: string; password: string }) 
   });
 }
 
-export function acceptInvite(body: { token: string; name: string; password: string }) {
+/** Sets the signed-in user's display time zone (PATCH /api/v1/me). */
+export function updateTimezoneRequest(timezone: string) {
+  return apiRequest<{ user: { id: string; email: string; name: string; timezone: string } }>(
+    "/api/v1/me",
+    { method: "PATCH", body: { timezone } },
+  );
+}
+
+export function acceptInvite(body: {
+  token: string;
+  name: string;
+  password: string;
+  timezone?: string;
+}) {
   return apiRequest<{ userId: string; orgId: string; role: string }>("/api/v1/invites/accept", {
     method: "POST",
     body,

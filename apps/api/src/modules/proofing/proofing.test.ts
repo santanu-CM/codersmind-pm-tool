@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OrgRole } from "@prisma/client";
 import { ErrorCode } from "../../errors.js";
 import { AuditAction, createMemoryAudits, type AuditWriteInput } from "../../lib/audit.js";
-import type { ObjectStore } from "../../lib/object-store.js";
+import type { ObjectHead, ObjectStore } from "../../lib/object-store.js";
 import {
   buildProofAnnotationChangedEvent,
   buildProofFileUploadedEvent,
@@ -260,13 +260,13 @@ class FakeStore implements ObjectStore {
     this.gets.push(input.key);
     return `https://minio.test/${input.key}?sig=get&exp=${input.expiresInSeconds}`;
   }
-  async head() {
+  async head(): Promise<ObjectHead | null> {
     return null;
   }
   async get() {
     return null;
   }
-  async getRange() {
+  async getRange(): Promise<Buffer | null> {
     return null;
   }
   async delete() {}

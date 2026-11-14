@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router-dom";
+import { browserTimeZone } from "../../lib/timezone";
 import { acceptInvite } from "./api";
 import { AuthLayout, FormAlert, PrimaryButton, TextField } from "./AuthLayout";
 import { apiErrorMessage, fieldMessage } from "./formErrors";
@@ -19,7 +20,13 @@ export function InviteAcceptPage() {
   });
   const mutation = useMutation({
     mutationFn: (values: InviteAcceptValues) =>
-      acceptInvite({ token, name: values.name, password: values.password }),
+      // New accounts start in the device's time zone instead of UTC.
+      acceptInvite({
+        token,
+        name: values.name,
+        password: values.password,
+        timezone: browserTimeZone(),
+      }),
   });
 
   return (

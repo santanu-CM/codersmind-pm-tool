@@ -103,6 +103,8 @@ export type OrgRepository = {
     role: OrgRole;
     email: string;
     name: string;
+    /** Used only when a new user row is created; existing users keep theirs. */
+    timezone?: string;
     passwordHash: string | null;
     existingUserId: string | null;
     acceptedAt: Date;
@@ -364,6 +366,7 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
             data: {
               email: input.email,
               name: input.name,
+              timezone: input.timezone ?? undefined,
               passwordHash: input.passwordHash ?? undefined,
             },
           });

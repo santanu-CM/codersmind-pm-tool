@@ -107,7 +107,9 @@ class Store implements AuthRepository, OrgRepository, DiscussionsRepository {
   }
   async findMember(orgId: string, userId: string) {
     const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
-    return row ? { orgId: row.orgId, userId: row.userId, role: row.role } : null;
+    return row
+      ? { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt }
+      : null;
   }
   async findPendingInvite() {
     return null;
@@ -768,10 +770,10 @@ async function createHarness(attachments?: DiscussionAttachmentDeps) {
   const adminB = seedUser(ADMIN_B, "admin-b@globex.example", "Globex Admin", ORG_B, "admin");
   store.users.push(adminA, memberA, clientA, adminB);
   store.members.push(
-    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name },
-    { orgId: ORG_A, userId: MEMBER_A, role: "member", email: memberA.email, name: memberA.name },
-    { orgId: ORG_A, userId: CLIENT_A, role: "client", email: clientA.email, name: clientA.name },
-    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name },
+    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name, disabledAt: null },
+    { orgId: ORG_A, userId: MEMBER_A, role: "member", email: memberA.email, name: memberA.name, disabledAt: null },
+    { orgId: ORG_A, userId: CLIENT_A, role: "client", email: clientA.email, name: clientA.name, disabledAt: null },
+    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name, disabledAt: null },
   );
   store.projects.push(
     { id: PROJECT_A1, orgId: ORG_A, name: "A1" },
@@ -1468,6 +1470,9 @@ function attachmentRow(id: string, orgId: string, projectId: string, discussionI
     originalFilename: "secret.png",
     contentType: "image/png",
     byteSize: 64,
+    version: 1,
+    approvalStatus: "pending",
+    proofRootId: null,
     createdAt: NOW,
     updatedAt: NOW,
   } satisfies DiscussionAttachmentRecord;
@@ -1524,6 +1529,9 @@ function attachmentDeps() {
         return [];
       },
       async deleteAttachment() {
+        throw new Error("not expected");
+      },
+      async deleteAttachmentFamily() {
         throw new Error("not expected");
       },
     },

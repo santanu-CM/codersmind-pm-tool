@@ -98,7 +98,20 @@ class Store implements AuthRepository, OrgRepository, AttachmentsRepository {
   }
   async findMember(orgId: string, userId: string) {
     const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
-    return row ? { orgId: row.orgId, userId: row.userId, role: row.role } : null;
+    return row
+      ? { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt }
+      : null;
+  }
+  async countActiveAdmins(orgId: string) {
+    return this.members.filter(
+      (member) => member.orgId === orgId && member.role === "admin" && member.disabledAt === null,
+    ).length;
+  }
+  async setMemberDisabledAt(orgId: string, userId: string, disabledAt: Date | null) {
+    const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
+    if (!row) throw new Error("member not found");
+    row.disabledAt = disabledAt;
+    return { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt };
   }
   async findPendingInvite() {
     return null;
@@ -151,6 +164,21 @@ class Store implements AuthRepository, OrgRepository, AttachmentsRepository {
   async deleteAttachment() {
     return false;
   }
+  async deleteAttachmentFamily(orgId: string, taskId: string, attachmentId: string) {
+    const row = this.attachments.find(
+      (item) => item.id === attachmentId && item.orgId === orgId && item.taskId === taskId,
+    );
+    if (!row) return null;
+    const rootId = row.proofRootId ?? row.id;
+    const family = this.attachments.filter(
+      (item) =>
+        item.orgId === orgId &&
+        item.taskId === taskId &&
+        (item.id === rootId || item.proofRootId === rootId),
+    );
+    this.attachments = this.attachments.filter((item) => !family.includes(item));
+    return { r2Keys: family.map((item) => item.r2Key) };
+  }
 }
 
 function seedUser(id: string, email: string, name: string, orgId: string, role: OrgRole): AuthUserRecord {
@@ -186,6 +214,9 @@ function attachment(
     byteSize: 12,
     version: 1,
     approvalStatus: "pending" as ProofApprovalStatus,
+    proofRootId: null,
+    approvalDecidedByUserId: null,
+    approvalDecidedAt: null,
     createdAt: NOW,
     updatedAt: NOW,
   };
@@ -203,10 +234,10 @@ async function createHarness() {
   const adminB = seedUser(ADMIN_B, "admin-b@globex.example", "Globex Admin", ORG_B, "admin");
   store.users.push(adminA, memberA, clientA, adminB);
   store.members.push(
-    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name },
-    { orgId: ORG_A, userId: MEMBER_A, role: "member", email: memberA.email, name: memberA.name },
-    { orgId: ORG_A, userId: CLIENT_A, role: "client", email: clientA.email, name: clientA.name },
-    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name },
+    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name, disabledAt: null },
+    { orgId: ORG_A, userId: MEMBER_A, role: "member", email: memberA.email, name: memberA.name, disabledAt: null },
+    { orgId: ORG_A, userId: CLIENT_A, role: "client", email: clientA.email, name: clientA.name, disabledAt: null },
+    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name, disabledAt: null },
   );
   store.projects.push(
     { id: PROJECT_A1, orgId: ORG_A },

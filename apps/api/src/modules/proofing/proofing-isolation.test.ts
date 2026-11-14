@@ -160,10 +160,10 @@ class Store implements AuthRepository, OrgRepository, ProofingRepository {
       )
       .sort((a, b) => a.version - b.version);
   }
-  async createVersionRow() {
+  async createVersionRow(): Promise<never> {
     throw new Error("unused in isolation harness");
   }
-  async setApprovalDecision() {
+  async setApprovalDecision(): Promise<never> {
     throw new Error("unused in isolation harness");
   }
   async countAnnotations(orgId: string, attachmentId: string) {

@@ -280,10 +280,12 @@ const labelSelect = {
 const taskInclude = {
   labels: { include: { label: { select: labelSelect } } },
   assignees: {
-    orderBy: [{ assignedAt: "asc" as const }, { userId: "asc" as const }],
+    orderBy: [{ assignedAt: "asc" }, { userId: "asc" }],
     select: { userId: true },
   },
-} as const;
+  // `satisfies` (not `as const`): a readonly orderBy tuple is not assignable to
+  // Prisma's mutable array type, which broke type-checking of every query using it.
+} satisfies Prisma.TaskInclude;
 
 type TaskRow = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
 

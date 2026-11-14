@@ -15,6 +15,7 @@ import {
   type TaskPriority,
 } from "../board/api";
 import { boardQueryPrefix } from "../board/useBoard";
+import { ganttQueryKey } from "../gantt/useGantt";
 import { listProjectTasks, tableTasksQueryPrefix } from "../table/api";
 import { mergeMovedTask } from "../board/order";
 import { useDismiss } from "../shell/useDismiss";
@@ -348,6 +349,10 @@ export function TaskDetailPanel({
     }) => patchTask(accessToken, orgId, projectId, taskId, body),
     onSuccess: (updated, variables) => {
       mergeBoard(updated);
+      // The panel sits on top of the Table or Gantt page; refresh whichever is
+      // mounted so its rows/bars show the edit (title, dates, priority, assignees).
+      void queryClient.invalidateQueries({ queryKey: tableTasksQueryPrefix(orgId, projectId) });
+      void queryClient.invalidateQueries({ queryKey: ganttQueryKey(orgId, projectId) });
       if (variables.taskListId) {
         invalidateTaskLists();
       }

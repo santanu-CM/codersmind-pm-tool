@@ -66,6 +66,11 @@ import { createRedisTaskEventPublisher } from "./modules/tasks/tasks.events.js";
 import { createPrismaTasksRepository } from "./modules/tasks/tasks.repository.js";
 import { registerTaskRoutes } from "./modules/tasks/tasks.routes.js";
 import { TasksService } from "./modules/tasks/tasks.service.js";
+import {
+  createPrismaProfileRepository,
+  ProfileService,
+  registerProfileRoutes,
+} from "./modules/profile/profile.js";
 import { createAuthGuards } from "./plugins/auth-guards.js";
 import { createSafePublisher } from "./lib/safe-publisher.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
@@ -227,6 +232,7 @@ export async function buildApp(config: AppConfig) {
   const guards = createAuthGuards({ jwt, authRepo, orgRepo });
 
   await registerAuthRoutes(app, authService);
+  await registerProfileRoutes(app, new ProfileService(createPrismaProfileRepository(prisma)), guards);
   await registerOrgRoutes(app, orgService, guards);
   await registerProjectRoutes(app, projectsService, guards);
   await registerOverviewRoutes(app, overviewService, guards);
@@ -246,6 +252,8 @@ export async function buildApp(config: AppConfig) {
   const dueDateConsumer = createDueDateNotificationConsumer(
     redisConsumer,
     notificationsService,
+    undefined,
+    { error: (details, message) => app.log.error(details, message) },
   );
   void dueDateConsumer.start(consumerAbort.signal).catch((error) => {
     app.log.error({ err: error }, "notification_consumer_stopped");

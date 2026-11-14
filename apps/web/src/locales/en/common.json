@@ -66,6 +66,8 @@
   "notificationUnknownAuthor": "Someone",
   "userMenuLabel": "Account menu",
   "userMenuProfile": "Profile",
+  "userMenuTimezone": "Time zone",
+  "userMenuUseDeviceTimezone": "Use this device's time zone ({{zone}})",
   "noOrgTitle": "No organization yet",
   "noOrgBody": "You are signed in, but you are not a member of an organization. Ask an admin for an invite.",
   "errors": {

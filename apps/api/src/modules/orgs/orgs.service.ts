@@ -283,6 +283,7 @@ export class OrgService {
     token: string;
     name: string;
     password: string;
+    timezone?: string;
     bodyOrgId?: string;
   }): Promise<{ userId: string; orgId: string; role: OrgRole }> {
     // Invite.orgId is authoritative. A body orgId must never rebind the membership.
@@ -329,6 +330,7 @@ export class OrgService {
       role: stored.role,
       email: stored.email,
       name: existing ? existing.name : input.name,
+      timezone: input.timezone,
       passwordHash,
       existingUserId: existing?.id ?? null,
       acceptedAt: this.clock.now(),

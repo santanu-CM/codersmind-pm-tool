@@ -1358,11 +1358,49 @@ function notifyRecorder() {
       input: Parameters<NotificationsService["createDiscussionMention"]>[0],
     ) {
       rows.push({ userId: input.userId, type: "mention" });
+      return {
+        id: `n${rows.length}`,
+        orgId: input.orgId,
+        userId: input.userId,
+        type: "mention" as const,
+        payload: {
+          projectId: input.projectId,
+          projectName: input.projectName,
+          discussionId: input.discussionId,
+          discussionTitle: input.discussionTitle,
+          messageId: input.messageId,
+          authorUserId: input.authorUserId,
+          authorName: input.authorName,
+          reason: "mention" as const,
+        },
+        readAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      };
     },
     async createDiscussionSubscription(
       input: Parameters<NotificationsService["createDiscussionSubscription"]>[0],
     ) {
       rows.push({ userId: input.userId, type: "discussion_message" });
+      return {
+        id: `n${rows.length}`,
+        orgId: input.orgId,
+        userId: input.userId,
+        type: "discussion_message" as const,
+        payload: {
+          projectId: input.projectId,
+          projectName: input.projectName,
+          discussionId: input.discussionId,
+          discussionTitle: input.discussionTitle,
+          messageId: input.messageId,
+          authorUserId: input.authorUserId,
+          authorName: input.authorName,
+          reason: "subscription" as const,
+        },
+        readAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      };
     },
   };
 }

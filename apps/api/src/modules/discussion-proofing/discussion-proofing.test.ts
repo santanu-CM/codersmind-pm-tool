@@ -136,10 +136,10 @@ class FakeRepo implements DiscussionProofingRepository {
         (a.id === rootId || a.proofRootId === rootId),
     );
   }
-  async createVersionRow() {
+  async createVersionRow(): Promise<never> {
     throw new Error("not implemented in unit test");
   }
-  async setApprovalDecision() {
+  async setApprovalDecision(): Promise<never> {
     throw new Error("not implemented");
   }
   async countAnnotations(orgId: string, attachmentId: string) {

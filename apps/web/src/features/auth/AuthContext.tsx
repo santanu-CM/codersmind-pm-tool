@@ -26,6 +26,8 @@ type AuthContextValue = {
   user: SessionUser | null;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Merge profile changes (e.g. time zone) into the session user. */
+  updateUser: (changes: Partial<Pick<SessionUser, "name" | "timezone">>) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -137,9 +139,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearAuthState();
   }, [clearAuthState]);
 
+  const updateUser = useCallback(
+    (changes: Partial<Pick<SessionUser, "name" | "timezone">>) => {
+      setUser((current) => {
+        if (!current) {
+          return current;
+        }
+        const next = { ...current, ...changes };
+        writeSessionUser(next);
+        return next;
+      });
+    },
+    [],
+  );
+
   const value = useMemo(
-    () => ({ ready, accessToken, user, signIn, signOut }),
-    [ready, accessToken, user, signIn, signOut],
+    () => ({ ready, accessToken, user, signIn, signOut, updateUser }),
+    [ready, accessToken, user, signIn, signOut, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

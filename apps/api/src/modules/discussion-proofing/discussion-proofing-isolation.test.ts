@@ -104,6 +104,22 @@ class Store implements AuthRepository, OrgRepository, DiscussionProofingReposito
   async findPendingInvite() {
     return null;
   }
+  async findInviteByTokenHash() {
+    return null;
+  }
+  async listInvitesPage() {
+    return { rows: [] as never[], total: 0 };
+  }
+  async createOrgWithInvite(): Promise<never> {
+    throw new Error("not used in this test");
+  }
+  async createInvite(): Promise<never> {
+    throw new Error("not used in this test");
+  }
+  async writeAuditLog(): Promise<void> {}
+  async acceptInvite(): Promise<never> {
+    throw new Error("not used in this test");
+  }
   async findProject(orgId: string, projectId: string) {
     return this.projects.find((p) => p.id === projectId && p.orgId === orgId) ?? null;
   }
@@ -206,9 +222,9 @@ async function createHarness() {
     name: "Admin A",
     passwordHash: "x",
     orgs: [{ orgId: ORG_A, role: "admin" }],
-    platformSuperAdmin: false,
+    isPlatformSuperAdmin: false,
     timezone: "UTC",
-    disabledAt: null,
+    deletedAt: null,
   };
   const adminB: AuthUserRecord = {
     id: ADMIN_B,
@@ -216,15 +232,18 @@ async function createHarness() {
     name: "Admin B",
     passwordHash: "x",
     orgs: [{ orgId: ORG_B, role: "admin" }],
-    platformSuperAdmin: false,
+    isPlatformSuperAdmin: false,
     timezone: "UTC",
-    disabledAt: null,
+    deletedAt: null,
   };
   store.users.push(adminA, adminB);
-  store.orgs.push({ id: ORG_A, name: "Acme", slug: "acme" }, { id: ORG_B, name: "Globex", slug: "globex" });
+  store.orgs.push(
+    { id: ORG_A, name: "Acme", slug: "acme", deletedAt: null },
+    { id: ORG_B, name: "Globex", slug: "globex", deletedAt: null },
+  );
   store.members.push(
-    { orgId: ORG_A, userId: ADMIN_A, role: "admin", disabledAt: null },
-    { orgId: ORG_B, userId: ADMIN_B, role: "admin", disabledAt: null },
+    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name, disabledAt: null },
+    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name, disabledAt: null },
   );
   store.projects.push({ id: PROJECT_A, orgId: ORG_A }, { id: PROJECT_B, orgId: ORG_B });
   store.discussions.push(

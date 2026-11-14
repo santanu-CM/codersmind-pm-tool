@@ -76,7 +76,20 @@ class Store implements AuthRepository, OrgRepository, NotificationsRepository {
   }
   async findMember(orgId: string, userId: string) {
     const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
-    return row ? { orgId: row.orgId, userId: row.userId, role: row.role } : null;
+    return row
+      ? { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt }
+      : null;
+  }
+  async countActiveAdmins(orgId: string) {
+    return this.members.filter(
+      (member) => member.orgId === orgId && member.role === "admin" && member.disabledAt === null,
+    ).length;
+  }
+  async setMemberDisabledAt(orgId: string, userId: string, disabledAt: Date | null) {
+    const row = this.members.find((member) => member.orgId === orgId && member.userId === userId);
+    if (!row) throw new Error("member not found");
+    row.disabledAt = disabledAt;
+    return { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt };
   }
   async findPendingInvite() {
     return null;
@@ -195,9 +208,9 @@ async function createHarness() {
     { id: ORG_B, name: "Globex", slug: "globex", deletedAt: null },
   );
   store.members.push(
-    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name },
-    { orgId: ORG_A, userId: MEMBER_A, role: "member", email: memberA.email, name: memberA.name },
-    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name },
+    { orgId: ORG_A, userId: ADMIN_A, role: "admin", email: adminA.email, name: adminA.name, disabledAt: null },
+    { orgId: ORG_A, userId: MEMBER_A, role: "member", email: memberA.email, name: memberA.name, disabledAt: null },
+    { orgId: ORG_B, userId: ADMIN_B, role: "admin", email: adminB.email, name: adminB.name, disabledAt: null },
   );
   store.notifications.push(
     seedNotif(NOTIF_A, ORG_A, ADMIN_A),
