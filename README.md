@@ -171,41 +171,35 @@ Two branches only for MVP:
 
 Do not commit directly to `production`. Do not commit `.env` files.
 
+## Full stack in Docker (Section 6)
+
+```bash
+docker compose up -d --build
+docker compose ps        # every long-running service should show (healthy)
+```
+
+| What | URL |
+|---|---|
+| Web app (Nginx: React build, `/api` → API, `/events` → SSE) | http://localhost:8088 |
+| API direct (debug) | http://localhost:3011/healthz |
+| Grafana (admin / admin; change via `GRAFANA_ADMIN_PASSWORD`) | http://localhost:3002 |
+| Prometheus (targets, alerts) | http://localhost:9090/targets |
+| Mailpit / MinIO console | http://localhost:8025 / http://localhost:9001 |
+| Go service metrics | http://localhost:8081/metrics, :8082, :8083 |
+
+The API container runs `prisma migrate deploy` on start. Seed it from the host the usual way (`npm run prisma:seed` in `apps/api`, using `DATABASE_URL` on port 5433).
+
+Grafana loads four dashboards from the **PM Tool** folder: API latency & errors, Go services & email, Postgres health, and System resources. Logs are in Explore → Loki (`{service="api"}`, `{service="web"}`, ...). Alert rules live in `infra/prometheus/alerts.yml`. After editing them, run `curl -X POST localhost:9090/-/reload`. Dashboards are generated, so edit `infra/grafana/generate-dashboards.mjs` and run it with `node`.
+
+Host-side dev still works. Start only the data services (`docker compose up -d postgres redis mailpit minio minio-init`), then run vite and the API on the host as described above. Don't also run the Compose `api` or the Go services against the same Redis consumer groups unless you mean to.
+
+PgBouncer is opt-in: `docker compose --profile pgbouncer up -d pgbouncer`.
+
+After changing Go or app code, rebuild the image (`docker compose up -d --build <service>`). A running container keeps the old build until you do.
+
+Service notes: `services/notification-service/README.md`, `services/job-service/README.md`, `services/realtime-service/README.md`. For realtime, the frontend must re-request a ticket and open a new EventSource on error. See PROJECT.md Section 4 step 9.
+
 ## What is not built yet
-
-The Compose file includes **stubs** (Compose profiles) for the API, Nginx, PgBouncer, and the observability stack. They do not start with a plain `docker compose up -d`.
-
-Notification-service (Mailpit only, not Workspace SMTP):
-
-```bash
-docker compose --profile go up -d --build notification-service
-```
-
-Then request a password reset against the host API and open http://localhost:8025. See `services/notification-service/README.md`.
-
-Job-service (due-date reminders, nightly project burnup snapshots, file-cleanup stub):
-
-```bash
-docker compose --profile go up -d --build job-service
-```
-
-Metrics: http://localhost:8082/metrics. See `services/job-service/README.md`.
-
-Realtime-service (SSE; ticket from the host API):
-
-```bash
-docker compose --profile go up -d --build realtime-service
-```
-
-1. `POST /api/v1/realtime/ticket` with an access JWT (org context required).
-2. `GET http://localhost:8083/events?ticket=<sse-jwt>`.
-
-Frontend must re-request a ticket and open a new EventSource on error — native reconnect retries the same expired ticket. See `services/realtime-service/README.md` and PROJECT.md Section 4 step 9.
-
-Metrics: http://localhost:8083/metrics.
-
-After changing Go code, rebuild the service image (`--build`); a running container keeps
-the old binary until then.
 
 Not in this repo yet:
 
