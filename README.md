@@ -205,7 +205,7 @@ Not in this repo yet:
 
 - Global search, the five fixed reports, CSV import (background job + wizard)
 - Project Files / Time / Calendar tabs, Home dashboard, Everything views
-- API and web Dockerfiles, Nginx config, PgBouncer wiring, observability configs
+- Nginx TLS (Let's Encrypt) and Alertmanager routing (VPS phase)
 - GitHub Actions CI/CD (Section 6)
 - Real Cloudflare R2 or Google Workspace SMTP credentials (notification-service
   supports SMTP auth + TLS via `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`)
