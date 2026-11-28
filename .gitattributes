@@ -1,0 +1,4 @@
+# Files run inside Linux containers must keep LF endings.
+*.sh text eol=lf
+Dockerfile text eol=lf
+infra/** text eol=lf
