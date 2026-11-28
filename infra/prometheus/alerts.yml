@@ -1,0 +1,89 @@
+# Starter alert rules. Visible at Prometheus /alerts and in Grafana.
+# No Alertmanager yet — routing (email/Slack) is a VPS-phase task (DECISIONS.md).
+groups:
+  - name: availability
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus cannot scrape {{ $labels.instance }} for 2 minutes."
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Postgres is unreachable from postgres-exporter"
+
+  - name: api
+    rules:
+      - alert: ApiHighErrorRate
+        expr: |
+          sum(rate(http_request_duration_seconds_count{job="api",status_code=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_request_duration_seconds_count{job="api"}[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "API 5xx rate above 5% for 5 minutes"
+      - alert: ApiHighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="api"}[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "API p95 latency above 1s for 10 minutes"
+
+  - name: notifications
+    rules:
+      # PROJECT.md: send failures spiking (e.g. SMTP rate limiting) must be visible.
+      - alert: EmailSendFailuresSpike
+        expr: increase(notification_emails_failed_total[15m]) > 10
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 10 email send failures in 15 minutes"
+      - alert: SmtpDailyLimitNear
+        expr: notification_emails_sent_today / notification_smtp_daily_limit > 0.8
+        labels: { severity: warning }
+        annotations:
+          summary: "Outbound email past 80% of the daily SMTP soft limit"
+      - alert: EmailsDeferredByLimit
+        expr: increase(notification_emails_deferred_limit_total[1h]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Emails are being held back by the daily SMTP limit"
+
+  - name: jobs-realtime
+    rules:
+      - alert: JobRunsFailing
+        expr: increase(job_runs_failed_total[1h]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "job-service had failed runs in the last hour"
+      - alert: RealtimeProjectScopeDrops
+        expr: increase(realtime_events_dropped_project_scope_total[15m]) > 100
+        labels: { severity: info }
+        annotations:
+          summary: "Unusually many realtime events dropped by project scope"
+
+  - name: system
+    rules:
+      - alert: HostMemoryHigh
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Host memory above 90% for 10 minutes"
+      - alert: HostDiskFull
+        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) > 0.85
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Filesystem {{ $labels.mountpoint }} above 85% used"
+      - alert: PostgresTooManyConnections
+        expr: sum(pg_stat_database_numbackends) > 20
+        for: 10m
+        labels: { severity: info }
+        annotations:
+          summary: "Postgres above 20 connections — time to enable PgBouncer (PROJECT.md Section 6)"

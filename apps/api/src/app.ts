@@ -75,6 +75,7 @@ import { createAuthGuards } from "./plugins/auth-guards.js";
 import { createSafePublisher } from "./lib/safe-publisher.js";
 import { registerCors } from "./plugins/cors.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
+import { registerMetrics } from "./plugins/metrics.js";
 import { registerRateLimit } from "./plugins/rate-limit.js";
 
 export async function buildApp(config: AppConfig) {
@@ -88,6 +89,7 @@ export async function buildApp(config: AppConfig) {
   });
 
   await registerErrorHandler(app);
+  await registerMetrics(app);
   await registerCors(app, config.corsAllowedOrigins);
 
   // Publishers (XADD) must not share a connection with the blocking consumer —

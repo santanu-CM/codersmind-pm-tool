@@ -1,19 +1,31 @@
-# CodersMind PM Tool — local development skeleton (Section 1d)
+# CodersMind PM Tool — full local stack (PROJECT.md Sections 1d and 6)
 #
-# Default `docker compose up -d` starts Postgres, Redis, Mailpit, and MinIO.
-# Application, Go, reverse-proxy, PgBouncer, and observability services are
-# Compose profiles and will be filled in as those modules are built.
+#   docker compose up -d --build      # everything below except PgBouncer
+#   docker compose ps                 # every long-running service reports (healthy)
+#
+# Web app:      http://localhost:8088   (Nginx: React build + /api + /events SSE)
+# Grafana:      http://localhost:3002   (admin / admin unless overridden)
+# Prometheus:   http://localhost:9090   (targets, alerts)
+# Mailpit:      http://localhost:8025   MinIO console: http://localhost:9001
+#
+# Host-side dev (vite on 5173 + API via tsx) still works: start only the data
+# services with `docker compose up -d postgres redis mailpit minio minio-init`.
 #
 # TZ=UTC is set on every container (PROJECT.md Section 3b / 6).
-# Postgres is published on host 5433 (container 5432) to avoid Windows postgresql-x64-18.
-# Redis is published on host 6380 (container 6379) to avoid Windows/WSL Redis on 6379.
+# Host ports avoid local collisions: Postgres 5433, Redis 6380, API 3011,
+# Grafana 3002 (3000 is taken by another project on the dev machine).
 #
-# SM-L3 resource limits (mem_limit / cpus) are intentionally not set yet.
-# Tune them in Section 6 so the observability stack does not starve Postgres.
+# Resource limits (mem_limit / cpus) are sized for the SM-L3 VPS budget —
+# see DECISIONS.md "Section 6 — container resource budget".
 
 name: codersmind-pm-tool
 
+x-logging: &default-logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
 services:
+  # ---------------------------------------------------------------- data
   postgres:
     image: postgres:16-alpine
     container_name: cm-pm-postgres
@@ -33,8 +45,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    networks:
-      - pm-tool
+    mem_limit: 1g
+    cpus: 1.5
+    logging: *default-logging
+    networks: [pm-tool]
 
   redis:
     image: redis:7-alpine
@@ -42,7 +56,7 @@ services:
     restart: unless-stopped
     environment:
       TZ: UTC
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "200mb", "--maxmemory-policy", "noeviction"]
     ports:
       - "${REDIS_PORT:-6380}:6379"
     volumes:
@@ -52,11 +66,13 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    networks:
-      - pm-tool
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *default-logging
+    networks: [pm-tool]
 
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.21
     container_name: cm-pm-mailpit
     restart: unless-stopped
     environment:
@@ -66,8 +82,14 @@ services:
     ports:
       - "${MAILPIT_UI_PORT:-8025}:8025"
       - "${MAILPIT_SMTP_PORT:-1025}:1025"
-    networks:
-      - pm-tool
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+    logging: *default-logging
+    networks: [pm-tool]
 
   minio:
     image: quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z
@@ -77,8 +99,9 @@ services:
       TZ: UTC
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-pmtool}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-pmtoolminio}
-      # Comma-separated dev app origins (GET/HEAD presigned URLs from the browser).
-      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
+      # Comma-separated app origins (presigned GET/PUT from the browser):
+      # vite dev server and the Compose web container.
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_API_CORS_ALLOW_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8088}
     command: ["server", "/data", "--console-address", ":9001"]
     ports:
       - "${MINIO_API_PORT:-9000}:9000"
@@ -92,8 +115,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
-    networks:
-      - pm-tool
+    mem_limit: 384m
+    logging: *default-logging
+    networks: [pm-tool]
 
   minio-init:
     image: quay.io/minio/mc:RELEASE.2025-04-16T18-13-26Z
@@ -117,30 +141,74 @@ services:
         mc cors set "local/$$R2_BUCKET" /cors/minio-cors.xml 2>/dev/null || echo "note: bucket cors skipped (server-level CORS active)"
     volumes:
       - ./infra/local/minio-cors.xml:/cors/minio-cors.xml:ro
-    networks:
-      - pm-tool
+    networks: [pm-tool]
 
-  # --- Application services (not built yet) ---
-  # docker compose --profile api up -d
+  # Section 3c — enable when Postgres connections exceed ~20 concurrent
+  # (the PostgresTooManyConnections alert says when): --profile pgbouncer
+  pgbouncer:
+    profiles: ["pgbouncer"]
+    image: edoburu/pgbouncer:v1.23.1-p2
+    container_name: cm-pm-pgbouncer
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+      DATABASE_URL: postgres://${POSTGRES_USER:-pmtool}:${POSTGRES_PASSWORD:-pmtool}@postgres:5432/${POSTGRES_DB:-pmtool}
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 64m
+    networks: [pm-tool]
+
+  # ---------------------------------------------------------------- app
   api:
-    profiles: ["api"]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
     image: codersmind/pm-tool-api:local
-    # build: ./apps/api
     container_name: cm-pm-api
     restart: unless-stopped
     environment:
       TZ: UTC
+      NODE_ENV: ${NODE_ENV:-development}
+      API_PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-pmtool}:${POSTGRES_PASSWORD:-pmtool}@postgres:5432/${POSTGRES_DB:-pmtool}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-replace-me-before-running-api}
+      TRUST_PROXY: "true"
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8088,http://localhost:5173}
+      # Presigned URLs embed this host, so it must be reachable from the
+      # browser AND the container. host.docker.internal works for both on
+      # Docker Desktop; on the VPS this becomes the Cloudflare R2 endpoint.
+      R2_ENDPOINT: ${R2_ENDPOINT_COMPOSE:-http://host.docker.internal:9000}
+      R2_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-pmtool}
+      R2_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-pmtoolminio}
+      R2_BUCKET: ${R2_BUCKET:-pm-tool-dev}
+      RUN_MIGRATIONS: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${API_HOST_PORT:-3011}:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 60s
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    networks:
-      - pm-tool
+      minio-init:
+        condition: service_completed_successfully
+    mem_limit: 768m
+    cpus: 1.0
+    logging: *default-logging
+    networks: [pm-tool]
 
-  # docker compose --profile go up -d --build notification-service
   notification-service:
-    profiles: ["go"]
     build:
       context: .
       dockerfile: services/notification-service/Dockerfile
@@ -160,7 +228,7 @@ services:
       SMTP_TLS: ${SMTP_TLS:-none}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:5173}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL_COMPOSE:-http://localhost:8088}
       SMTP_DAILY_LIMIT: ${SMTP_DAILY_LIMIT:-1800}
       # Password-reset and invite emails may still be sent this many times after
       # the soft limit. Keep limit + reserve under the provider's daily cap.
@@ -168,16 +236,22 @@ services:
       NOTIFICATION_METRICS_PORT: 8081
     ports:
       - "${NOTIFICATION_METRICS_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     depends_on:
       redis:
         condition: service_healthy
       mailpit:
-        condition: service_started
-    networks:
-      - pm-tool
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.5
+    logging: *default-logging
+    networks: [pm-tool]
 
   job-service:
-    profiles: ["go"]
     build:
       context: .
       dockerfile: services/job-service/Dockerfile
@@ -194,17 +268,25 @@ services:
       JOB_RUN_ON_START: "true"
     ports:
       - "${JOB_METRICS_PORT:-8082}:8082"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     depends_on:
       redis:
         condition: service_healthy
       postgres:
         condition: service_healthy
-    networks:
-      - pm-tool
+      # Its queries read the API's Prisma tables, so migrations must run first.
+      api:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.5
+    logging: *default-logging
+    networks: [pm-tool]
 
-  # docker compose --profile go up -d --build realtime-service
   realtime-service:
-    profiles: ["go"]
     build:
       context: .
       dockerfile: services/realtime-service/Dockerfile
@@ -226,88 +308,203 @@ services:
       REALTIME_METRICS_PORT: "8083"
     ports:
       - "${REALTIME_METRICS_PORT:-8083}:8083"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8083/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     depends_on:
       redis:
         condition: service_healthy
       postgres:
         condition: service_healthy
-    networks:
-      - pm-tool
+    mem_limit: 128m
+    cpus: 0.5
+    logging: *default-logging
+    networks: [pm-tool]
 
-  # docker compose --profile web up -d
   web:
-    profiles: ["web"]
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: codersmind/pm-tool-web:local
     container_name: cm-pm-web
     restart: unless-stopped
     environment:
       TZ: UTC
-    # volumes:
-    #   - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-    networks:
-      - pm-tool
-
-  # docker compose --profile pgbouncer up -d  (Section 3c — not enabled yet)
-  pgbouncer:
-    profiles: ["pgbouncer"]
-    image: edoburu/pgbouncer:latest
-    container_name: cm-pm-pgbouncer
-    restart: unless-stopped
-    environment:
-      TZ: UTC
-      DATABASE_URL: postgres://${POSTGRES_USER:-pmtool}:${POSTGRES_PASSWORD:-pmtool}@postgres:5432/${POSTGRES_DB:-pmtool}
-      POOL_MODE: transaction
+    ports:
+      - "${WEB_PORT:-8088}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     depends_on:
-      postgres:
+      api:
         condition: service_healthy
-    networks:
-      - pm-tool
+      realtime-service:
+        condition: service_healthy
+    mem_limit: 64m
+    cpus: 0.5
+    logging: *default-logging
+    networks: [pm-tool]
 
-  # docker compose --profile observability up -d  (Section 6 — configs not added yet)
+  # ------------------------------------------------------- observability
   prometheus:
-    profiles: ["observability"]
-    image: prom/prometheus:latest
+    image: prom/prometheus:v2.55.1
     container_name: cm-pm-prometheus
     restart: unless-stopped
     environment:
       TZ: UTC
-    networks:
-      - pm-tool
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-lifecycle
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    mem_limit: 512m
+    cpus: 0.5
+    logging: *default-logging
+    networks: [pm-tool]
 
   grafana:
-    profiles: ["observability"]
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.3.1
     container_name: cm-pm-grafana
     restart: unless-stopped
     environment:
       TZ: UTC
-    networks:
-      - pm-tool
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: UTC
+    ports:
+      - "${GRAFANA_PORT:-3002}:3000"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+    mem_limit: 256m
+    cpus: 0.5
+    logging: *default-logging
+    networks: [pm-tool]
 
   loki:
-    profiles: ["observability"]
-    image: grafana/loki:latest
+    image: grafana/loki:3.3.2
     container_name: cm-pm-loki
     restart: unless-stopped
     environment:
       TZ: UTC
-    networks:
-      - pm-tool
+    command: ["-config.file=/etc/loki/loki.yml"]
+    ports:
+      - "${LOKI_PORT:-3100}:3100"
+    volumes:
+      - ./infra/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki_data:/loki
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3100/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    mem_limit: 384m
+    cpus: 0.5
+    logging: *default-logging
+    networks: [pm-tool]
 
   promtail:
-    profiles: ["observability"]
-    image: grafana/promtail:latest
+    image: grafana/promtail:3.3.2
     container_name: cm-pm-promtail
     restart: unless-stopped
     environment:
       TZ: UTC
-    networks:
-      - pm-tool
+    command: ["-config.file=/etc/promtail/promtail.yml"]
+    volumes:
+      - ./infra/promtail/promtail.yml:/etc/promtail/promtail.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9080 && printf \"GET /ready HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q 200 <&3'"]
+      interval: 15s
+      timeout: 3s
+      retries: 6
+    depends_on:
+      loki:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.25
+    logging: *default-logging
+    networks: [pm-tool]
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    container_name: cm-pm-postgres-exporter
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER:-pmtool}:${POSTGRES_PASSWORD:-pmtool}@postgres:5432/${POSTGRES_DB:-pmtool}?sslmode=disable
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9187/metrics"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 64m
+    cpus: 0.25
+    logging: *default-logging
+    networks: [pm-tool]
+
+  # Host CPU/RAM/disk. On Docker Desktop this reports the Docker VM; on the
+  # VPS it reports the host itself.
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: cm-pm-node-exporter
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    command:
+      - --path.rootfs=/host
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9100/metrics"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    mem_limit: 64m
+    cpus: 0.25
+    logging: *default-logging
+    networks: [pm-tool]
 
 volumes:
   postgres_data:
   redis_data:
   minio_data:
+  prometheus_data:
+  grafana_data:
+  loki_data:
 
 networks:
   pm-tool:
