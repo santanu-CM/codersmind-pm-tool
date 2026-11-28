@@ -1,4 +1,4 @@
-## Current Status — 2026-10-29
+## Current Status — 2026-11-28
 
 ### Done
 - [x] GitHub repo created, dev + production branches, .gitignore, README
@@ -419,13 +419,38 @@
   ON DELETE SET NULL — [DECISIONS.md](DECISIONS.md))
 - [x] In-app notifications + email for task_assigned / due_date_reminder
   (SMTP daily limiter; SSE personal filter user+org — [DECISIONS.md](DECISIONS.md))
+- [x] 2026-11-14 project review fixes ([DECISIONS.md](DECISIONS.md))
+  - **API:** enveloped framework 4xx / `ROUTE_NOT_FOUND`; production rejects
+    weak/placeholder JWT secrets; `pm.events` capped (`EVENT_STREAM_MAXLEN`);
+    strict calendar-date validation; task delete soft-deletes subtasks;
+    expired invite no longer blocks re-invite; `task_updated` drops title;
+    API `tsc --noEmit` **clean** (was 68 errors); `GET|PATCH /api/v1/me`
+    (time zone); due-date consumer retry from pending list (drop after 5)
+  - **Rate limiting / CORS:** Redis-backed `@fastify/rate-limit` store
+    (shared across instances, fail-open); `CORS_ALLOWED_ORIGINS` exact
+    allow-list (empty = no CORS headers)
+  - **Realtime:** project-scoped SSE delivery, fail closed; realtime-service
+    reads project membership from Postgres (cached
+    `REALTIME_MEMBERSHIP_TTL`, default 30s)
+  - **Attachments:** explicit `kind` (`file` | `comment`), migration
+    `20261114120000_task_attachment_kind`, closes the client Files bypass
+  - **notification-service:** SMTP AUTH over STARTTLS/TLS only; DLQ
+    `pm.events.dlq` after 5 failures; no resend on redelivery; account
+    emails (reset/invite) bypass the soft limit up to
+    `SMTP_DAILY_AUTH_RESERVE`
+  - **Web:** query cache cleared on auth changes; single-flight token
+    refresh; date-only fields stable across time zones; return-to after
+    login; time zone setting in account menu; task panel edits refresh
+    Table/Gantt
 - [ ] Reporting (5 fixed reports)
 - [x] Go: notification-service
 - [x] Go: job-service
 - [x] Go: realtime-service
 - [ ] Frontend real-time integration (SSE) [partial: notification bell wired;
-  board/Gantt live invalidate still pending]
-- [ ] Frontend UTC->local timezone conversion verified
+  board/Gantt live invalidate still pending; server-side delivery is
+  project-scoped since 2026-11-14; same-tab cross-view refresh only]
+- [ ] Frontend UTC->local timezone conversion verified [partial: user time
+  zone setting + date-only rendering fixed 2026-11-14; full pass not done]
 - [ ] Docker/infra setup (incl. Go services, TZ=UTC on all containers)
 - [ ] Observability stack live
 - [ ] Load testing at 1,500 concurrent active user target completed
@@ -469,7 +494,14 @@
   `complete` calls (size/content mismatch) are not removed in F1.
 
 ### Next up
+- Close **Discussion Slice G**: browser sign-off of pin/box placement,
+  Upload new version and message → proof links.
 - Named follow-up: Discussion live sync — message edit/delete SSE.
+- Board/Gantt live SSE invalidation (realtime delivery is now project-scoped).
+- Job-service `file_cleanup`: abandoned drafts, rejected uploads, orphaned
+  comment attachments.
+- Section 3f global search; field encryption inventory; infra/observability;
+  load test; security + QA passes.
 - **Discussion Slice H** — desktop notifications (not started).
 - Follow-ups (queued): project Time thin-wire; Calendar; project Files;
   Section 5 reports; Everything All Tasks/Time/Activities; Gantt list filter.
