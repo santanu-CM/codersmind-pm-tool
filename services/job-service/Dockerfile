@@ -6,7 +6,10 @@ COPY services/job-service/go.mod services/job-service/go.sum ./services/job-serv
 WORKDIR /src/services/job-service
 RUN go mod download
 COPY services/job-service/ ./
-RUN go build -o /job ./cmd/job
+# Set by scripts/go-services.mjs; reported on /version.
+ARG GIT_COMMIT=unknown
+ARG SOURCE_HASH=unknown
+RUN go build -ldflags "-X main.commit=$GIT_COMMIT -X main.source=$SOURCE_HASH" -o /job ./cmd/job
 
 FROM alpine:3.20
 WORKDIR /app

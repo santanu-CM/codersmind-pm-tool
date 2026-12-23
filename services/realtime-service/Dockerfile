@@ -6,7 +6,10 @@ COPY services/realtime-service/go.mod services/realtime-service/go.sum ./service
 WORKDIR /src/services/realtime-service
 RUN go mod download
 COPY services/realtime-service/ ./
-RUN go build -o /realtime ./cmd/realtime
+# Set by scripts/go-services.mjs; reported on /version.
+ARG GIT_COMMIT=unknown
+ARG SOURCE_HASH=unknown
+RUN go build -ldflags "-X main.commit=$GIT_COMMIT -X main.source=$SOURCE_HASH" -o /realtime ./cmd/realtime
 
 FROM alpine:3.20
 WORKDIR /app

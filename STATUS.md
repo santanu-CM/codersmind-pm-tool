@@ -432,6 +432,57 @@
 - [ ] Security pass complete (incl. field encryption implemented)
 - [ ] Testing/QA pass complete
 
+### Phase 0 baseline audit (2026-12-23, read-only)
+- Builds and typechecks clean (API `tsc` is 0 errors; older "47 pre-existing"
+  notes below are out of date). API vitest 447/447 and web 60/60, 3 runs each;
+  Go tests pass in all 4 modules. No CI and no linter yet.
+- No cross-tenant leak found: 117 org routes probed Acme vs Globex.
+- Still open: concurrent dependency cycles; marking a column Done does not
+  complete its tasks, so they still get overdue reminders; Gantt 1,000 cap
+  (locked in DECISIONS.md) not implemented; login and password reset can reveal
+  which emails exist; no rate limit on token refresh; vulnerable packages; seed
+  not re-runnable.
+
+### Phase 1 bug fixing (2026-12-23, first batch, uncommitted)
+- [x] API survives a dropped Redis connection and reconnects
+- [x] A refresh token can be used only once, even concurrently
+- [x] Reminders only reach people who can still see the task
+- [x] A failed reminder publish is retried on the next run
+- [x] A failed invite publish no longer leaves a stuck invite or organization
+- [x] Rate limits per signed-in user; login stays per IP
+
+### Phase 1 bug fixing (2026-12-23, second batch, uncommitted)
+- [x] Simultaneous dependency links can no longer form a loop
+- [x] Changing the Done column completes or reopens its tasks, with history
+- [x] Login and password reset no longer reveal which emails have accounts
+- [x] A password reset link works only once, even concurrently
+- [x] Limits on refresh, logout, reset confirm and member activate/deactivate
+
+### Phase 1 follow-up (2026-12-23, uncommitted)
+- [x] Invites: resend and cancel on the Team page
+- [x] Using one password reset link cancels the user's other links
+- [x] Login and reset timing no longer differs for unknown emails
+- [x] `/version` on the Go services and `scripts/go-services.mjs`
+- [ ] Awaiting approval: event outbox design (no table or migration yet)
+
+### Worktrees (2026-12-23; nothing merged)
+All under `.claude/worktrees/`, which Git ignores. Branch is `claude/<name>`.
+"PC only" means the work is not on GitHub.
+- `file-cleanup-job-a57e81`: uncommitted, PC only. Before merging: judge age by
+  when a file was unlinked, not uploaded, and add the storage library to `go.mod`.
+- `fixed-reports-bed87a`: uncommitted, PC only. Base for the Phase 4 reports;
+  needs tests and screens.
+- `global-search-52e7c4`: uncommitted, PC only. API and tests; needs its screen.
+- `realtime-live-sync-eae040`: uncommitted, PC only. Unfinished: the
+  realtime-service allow-list and web handling are missing.
+- `infra-observability-b1eb89`: 4 local commits, PC only, never run. For Phase 4.
+- `pending-work-list-fc7d80`, `slice-g-signoff-c28a25`: no work of their own.
+  Commit `1f3faaf` (STATUS only), shared by all the above except
+  `realtime-live-sync`, is also PC only.
+- `project-dev-status-review-cd0cd0`: merged and on GitHub; only an editor
+  launch file is local.
+- Decisions: [DECISIONS.md](DECISIONS.md), 2026-12-23.
+
 ### In progress
 - (none)
 

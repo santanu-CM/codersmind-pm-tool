@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,6 +20,12 @@ import (
 	"github.com/codersmind/realtime-service/internal/sse"
 	"github.com/codersmind/redisutil"
 	"github.com/redis/go-redis/v9"
+)
+
+// Set at build time (see Dockerfile); compared by scripts/go-services.mjs.
+var (
+	commit = "unknown"
+	source = "unknown"
 )
 
 func main() {
@@ -78,6 +85,12 @@ func main() {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"service": "realtime-service", "commit": commit, "source": source,
+		})
 	})
 	mux.Handle("/events", sse.Handler{Secret: cfg.JWTSecret, Hub: h})
 	server := &http.Server{Addr: cfg.MetricsAddr, Handler: mux}

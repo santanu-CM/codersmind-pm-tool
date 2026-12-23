@@ -6,7 +6,10 @@ COPY services/notification-service/go.mod services/notification-service/go.sum .
 WORKDIR /src/services/notification-service
 RUN go mod download
 COPY services/notification-service/ ./
-RUN go build -o /notification ./cmd/notification
+# Set by scripts/go-services.mjs; reported on /version.
+ARG GIT_COMMIT=unknown
+ARG SOURCE_HASH=unknown
+RUN go build -ldflags "-X main.commit=$GIT_COMMIT -X main.source=$SOURCE_HASH" -o /notification ./cmd/notification
 
 FROM alpine:3.20
 WORKDIR /app

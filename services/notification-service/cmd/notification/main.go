@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,6 +19,12 @@ import (
 	"github.com/codersmind/notification-service/internal/templates"
 	"github.com/codersmind/redisutil"
 	"github.com/redis/go-redis/v9"
+)
+
+// Set at build time (see Dockerfile); compared by scripts/go-services.mjs.
+var (
+	commit = "unknown"
+	source = "unknown"
 )
 
 func main() {
@@ -68,6 +75,12 @@ func main() {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"service": "notification-service", "commit": commit, "source": source,
+		})
 	})
 	server := &http.Server{Addr: cfg.MetricsAddr, Handler: mux}
 	go func() {

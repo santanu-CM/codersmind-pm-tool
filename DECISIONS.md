@@ -2,6 +2,74 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-12-23 — Invites can be resent and cancelled by admins and managers, only
+  while pending; managers cannot act on admin invites, as when inviting.
+  **Resend** replaces the token on the same row and restarts `INVITE_EXPIRES_IN`
+  (72h), so the old link becomes `INVITE_TOKEN_INVALID`. It is saved and
+  published in one transaction: if the email cannot be queued, the old link
+  keeps working. **Cancel** sets `revoked`; the row stays and the email can be
+  invited again. Both write an audit row (`invite.resent`, `invite.revoked`),
+  never the token. Limits per user: resend 10/min, cancel 30/min. Accepting now
+  claims the invite atomically, so it cannot be both accepted and cancelled.
+  Expired invites have no buttons: send a new invite, which was already allowed.
+- 2026-12-23 — Using one password reset link cancels the user's other unused
+  links (`expires_at` set to `created_at`; they return
+  `AUTH_RESET_TOKEN_INVALID`). `used_at` stays set only on the link really used.
+- 2026-12-23 — Go services report their build on `GET /version` (`commit`,
+  `source`). `node scripts/go-services.mjs` compares that with the checkout and
+  rebuilds only outdated running containers, after listing them and asking
+  (`--check` only reports, `--yes` does not ask). `source` is a hash of the files
+  that end up in the image, so uncommitted edits count and unrelated commits do
+  not. Images built without the script report `unknown` and count as outdated.
+- 2026-12-23 — The overdue report may show assignee names to clients: they
+  already see assignees on tasks and boards.
+- 2026-12-23 — Changing the completion column updates its tasks. Marking a
+  column Done sets `completed_at` on its live, incomplete tasks; removing the
+  mark, directly or because another column takes it over, clears it. This
+  matches moving a task. Each affected task gets a `task.updated` history row
+  (`field: completedAt`, with the previous date, so nothing is lost when a task
+  is reopened). Saving a column without changing the mark touches no tasks.
+  Column changes lock the project's columns, and adding or moving a task waits
+  for them. No email or live event is sent per task.
+- 2026-12-23 — Dependency links are checked for cycles and inserted under one
+  lock on the project row, so two simultaneous requests cannot form a loop.
+- 2026-12-23 — Accounts must not be discoverable. Login does the same bcrypt
+  work for unknown, deleted and passwordless accounts. A password-reset request
+  checks Redis before looking up the email, so during an outage every email
+  gets the same 500. Response times match too: the email lookup runs the same
+  queries whether or not the user exists, and reset requests take at least
+  150 ms (measured: known and unknown within 0.1 ms).
+- 2026-12-23 — A password reset link is claimed atomically and works once, even
+  for simultaneous requests; the rest get `AUTH_RESET_TOKEN_USED`.
+- 2026-12-23 — Limits added per IP: password-reset confirm 10/min, refresh and
+  logout 300/min (every page load refreshes and an office shares one IP). Per
+  user: activate/deactivate member 30/min. The web app signs out only when the
+  server rejects the session (401), not when a refresh is rate limited or the
+  server is unreachable.
+- 2026-12-23 — Rate limits count per signed-in user, not per IP. Supersedes
+  the client-IP keying in the 2026-10-23 and 2026-11-14 entries, because an
+  office behind one IP shared a single allowance. Limits are unchanged (30/min
+  per route for most writes, 10/min for login and invites). The access token is
+  verified before it is trusted, so a missing, expired or forged token counts
+  against the IP. Login, password-reset request and invite accept stay per IP
+  even when a token is sent. Keys: `pm.ratelimit:{METHOD}{route}:user:{userId}`
+  or `…:ip:{clientIp}`. `TRUST_PROXY=true` is still required behind Nginx.
+- 2026-12-23 — Invites are saved and published in one transaction (invite user,
+  and create organization with its first admin). The raw token exists only in
+  the event, so an invite whose event failed could never be accepted yet still
+  blocked a new one. Now a failed publish returns 500 and saves nothing. The
+  reverse case (published, then the commit fails) sends a dead link, and is
+  accepted as far rarer.
+- 2026-12-23 — Due-date reminders: the `due_date_reminder_sends` row is
+  committed only after the publish succeeds, so failures retry on the next
+  15-minute run (at-least-once; a duplicate is possible only if the commit
+  itself fails). Reminders go only to assignees who can still see the task:
+  active org member, live user and project, and admin/manager or a
+  `project_members` row. Same rule as the API and realtime-service.
+- 2026-12-23 — API Redis connections use `disableOfflineQueue`: while Redis is
+  down commands fail at once instead of queueing, so requests do not hang.
+  Best-effort events published during an outage are therefore lost (logged as
+  `event_publish_failed`), not delivered later.
 - 2026-11-14 — API rate limiting is Redis-backed and CORS is an explicit
   allow-list. **Rate limiting:** `@fastify/rate-limit` now uses a small custom
   store on the existing node-redis client (one atomic Lua script: INCR, expiry

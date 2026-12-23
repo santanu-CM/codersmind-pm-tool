@@ -144,6 +144,9 @@ services:
     build:
       context: .
       dockerfile: services/notification-service/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        SOURCE_HASH: ${SOURCE_HASH:-unknown}
     image: codersmind/pm-tool-notification:local
     container_name: cm-pm-notification
     restart: unless-stopped
@@ -181,6 +184,9 @@ services:
     build:
       context: .
       dockerfile: services/job-service/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        SOURCE_HASH: ${SOURCE_HASH:-unknown}
     image: codersmind/pm-tool-job:local
     container_name: cm-pm-job
     restart: unless-stopped
@@ -208,6 +214,9 @@ services:
     build:
       context: .
       dockerfile: services/realtime-service/Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        SOURCE_HASH: ${SOURCE_HASH:-unknown}
     image: codersmind/pm-tool-realtime:local
     container_name: cm-pm-realtime
     restart: unless-stopped
