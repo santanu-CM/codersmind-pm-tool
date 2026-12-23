@@ -2,6 +2,46 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-11-28 — Global search (Section 3f) scope locked. **Entities:** tasks
+  (title + description), projects (name) and people (org
+  members: name + email). Discussions/messages, comments and file names are
+  **out of v1** — discussions carry private-participant rules and comments
+  would need their own visibility join; add them later as extra result groups
+  using the same pattern. **Structure:** the per-table `search_vector tsvector` STORED
+  generated columns, their GIN indexes and the `pg_trgm` GIN indexes
+  (`tasks.title`, `projects.name`, `users.name`, `users.email`,
+  `task_attachments.original_filename`) already exist from the init migration
+  (tasks re-created 2026-09-16 to strip description HTML) and stay out of
+  `schema.prisma` so Prisma never writes them — **no new migration**. Chosen
+  over a unified `search_index` table: Postgres keeps them in sync with no
+  trigger or app code, and each entity keeps its own org/project visibility
+  filter in the query, so no denormalised copy of permissions can drift.
+  Config `simple` (names, emails, mixed languages). Weights: task title A /
+  description B; project name A (name only, per 3f); person name A / email B.
+  **Matching:** a row matches when the prefix
+  tsquery (`tok1:* & tok2:*`, built server-side from alphanumeric tokens only —
+  raw user input never reaches `to_tsquery`) hits, or the trigram field
+  `ILIKE %q%` (partial word) or `q <% field` (typo:
+  `word_similarity` ≥ 0.6, so a typo inside a long title still matches).
+  **Ranking:** `ts_rank(search_vector, query) + word_similarity(q, field)`,
+  ties by `updated_at desc`; groups are returned in fixed order (Tasks,
+  Projects, People), not merged into one cross-type ranking. `#123` / `123`
+  is a fast path: task `number` is unique per org, so it returns that task
+  (if visible) first. **Endpoint:** `GET /api/v1/search?q&scope=org|project&project_id&type&limit&offset`,
+  org from `X-Org-Id` like every other route. Without `type` → grouped preview,
+  default 5 per type; with `type=tasks|projects|people` → one paginated list
+  (limit ≤ 50, offset; `page.hasMore` from limit+1, no COUNT). `q` 1–100 chars
+  (min 2 unless it is a `#number`). Rate limit 60/min. **Visibility (mirrors
+  existing routes):** admin/manager — every non-deleted project of the org;
+  member/client — only projects with a `project_members` row; tasks follow
+  their project, deleted tasks/projects excluded. People: active
+  (non-disabled) members of the org, matching `GET /orgs/:orgId/members`,
+  which every org role (client included) can already read; with
+  `scope=project` people are that project's members. `scope=project` on a
+  project the caller cannot see → 404 `PROJECT_NOT_FOUND` (no existence leak).
+  **Web:** the top-bar search calls the endpoint (300 ms debounce, grouped
+  dropdown); "See all results" opens `/search?q=` with per-type tabs and
+  load-more. Meilisearch/Typesense stays the documented upgrade path.
 - 2026-11-14 — API rate limiting is Redis-backed and CORS is an explicit
   allow-list. **Rate limiting:** `@fastify/rate-limit` now uses a small custom
   store on the existing node-redis client (one atomic Lua script: INCR, expiry

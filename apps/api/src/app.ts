@@ -65,6 +65,9 @@ import { DependenciesService } from "./modules/dependencies/dependencies.service
 import { createRedisTaskEventPublisher } from "./modules/tasks/tasks.events.js";
 import { createPrismaTasksRepository } from "./modules/tasks/tasks.repository.js";
 import { registerTaskRoutes } from "./modules/tasks/tasks.routes.js";
+import { createPrismaSearchRepository } from "./modules/search/search.repository.js";
+import { registerSearchRoutes } from "./modules/search/search.routes.js";
+import { SearchService } from "./modules/search/search.service.js";
 import { TasksService } from "./modules/tasks/tasks.service.js";
 import {
   createPrismaProfileRepository,
@@ -251,6 +254,7 @@ export async function buildApp(config: AppConfig) {
   await registerImportRoutes(app, importsService, guards);
   await registerTimeRoutes(app, timeService, guards);
   await registerNotificationRoutes(app, notificationsService, guards);
+  await registerSearchRoutes(app, new SearchService(createPrismaSearchRepository(prisma)), guards);
   await registerRealtimeRoutes(app, jwt, guards, config.sseTicketExpiresIn);
 
   const consumerAbort = new AbortController();
