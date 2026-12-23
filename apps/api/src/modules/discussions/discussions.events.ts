@@ -2,6 +2,7 @@ import {
   EventName,
   EVENT_STREAM,
   type DiscussionMessageAddedV1,
+  type DiscussionMessageChangedV1,
   type DiscussionNotifyV1,
 } from "@codersmind/event-contract";
 
@@ -26,6 +27,19 @@ export type DiscussionMessageAddedInput = {
   recipientUserId?: string;
 };
 
+export type DiscussionMessageChangedInput = {
+  orgId: string;
+  projectId: string;
+  discussionId: string;
+  messageId: string;
+  actorUserId: string;
+  change: DiscussionMessageChangedV1["payload"]["change"];
+  occurredAt: Date;
+  parentMessageId?: string;
+  /** Private page-sync only. */
+  recipientUserId?: string;
+};
+
 export type DiscussionNotifyInput = {
   orgId: string;
   projectId: string;
@@ -44,11 +58,13 @@ export type DiscussionNotifyInput = {
 export type DiscussionEventPublisher = {
   discussionMessageAdded: (input: DiscussionMessageAddedInput) => Promise<void>;
   discussionNotify: (input: DiscussionNotifyInput) => Promise<void>;
+  discussionMessageChanged: (input: DiscussionMessageChangedInput) => Promise<void>;
 };
 
 export const noopDiscussionEventPublisher: DiscussionEventPublisher = {
   async discussionMessageAdded(): Promise<void> {},
   async discussionNotify(): Promise<void> {},
+  async discussionMessageChanged(): Promise<void> {},
 };
 
 export function buildDiscussionMessageAddedEvent(
@@ -64,6 +80,26 @@ export function buildDiscussionMessageAddedEvent(
       discussionId: input.discussionId,
       messageId: input.messageId,
       authorUserId: input.authorUserId,
+      ...(input.parentMessageId ? { parentMessageId: input.parentMessageId } : {}),
+      ...(input.recipientUserId ? { recipientUserId: input.recipientUserId } : {}),
+    },
+  };
+}
+
+export function buildDiscussionMessageChangedEvent(
+  input: DiscussionMessageChangedInput,
+): DiscussionMessageChangedV1 {
+  return {
+    name: EventName.discussionMessageChanged,
+    version: 1,
+    occurredAt: input.occurredAt.toISOString(),
+    payload: {
+      orgId: input.orgId,
+      projectId: input.projectId,
+      discussionId: input.discussionId,
+      messageId: input.messageId,
+      actorUserId: input.actorUserId,
+      change: input.change,
       ...(input.parentMessageId ? { parentMessageId: input.parentMessageId } : {}),
       ...(input.recipientUserId ? { recipientUserId: input.recipientUserId } : {}),
     },
@@ -104,6 +140,11 @@ export function createRedisDiscussionEventPublisher(
     async discussionNotify(input) {
       await redis.xAdd(streamKey, "*", {
         data: JSON.stringify(buildDiscussionNotifyEvent(input)),
+      });
+    },
+    async discussionMessageChanged(input) {
+      await redis.xAdd(streamKey, "*", {
+        data: JSON.stringify(buildDiscussionMessageChangedEvent(input)),
       });
     },
   };

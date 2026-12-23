@@ -45,11 +45,16 @@ export const EventName = {
   commentAdded: "comment_added",
   /**
    * Published after a discussion message is created (Slice A).
-   * Safe for realtime-service allow-list. Edit/delete SSE deferred
-   * ("Discussion live sync — message edit/delete SSE").
+   * Safe for realtime-service allow-list. Edits/deletes publish
+   * discussion_message_changed.
    * Org-wide page sync only — do not use for notification bell.
    */
   discussionMessageAdded: "discussion_message_added",
+  /**
+   * Published after a discussion message is edited or deleted. IDs only;
+   * same public / private-recipient fan-out as discussion_message_added.
+   */
+  discussionMessageChanged: "discussion_message_changed",
   /**
    * Personal Discussion notification (Slice C). One event per recipient.
    * Node writes in-app Notification rows first; Go emails; realtime
@@ -186,6 +191,24 @@ export type CommentAddedV1 = {
     taskId: string;
     commentId: string;
     authorUserId: string;
+  };
+};
+
+export type DiscussionMessageChangedV1 = {
+  name: typeof EventName.discussionMessageChanged;
+  version: 1;
+  occurredAt: string;
+  payload: {
+    orgId: string;
+    projectId: string;
+    discussionId: string;
+    messageId: string;
+    actorUserId: string;
+    change: "edited" | "deleted";
+    /** Set only when the message is a reply. */
+    parentMessageId?: string;
+    /** Set only for private-topic page sync (personal delivery). */
+    recipientUserId?: string;
   };
 };
 

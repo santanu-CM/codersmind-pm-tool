@@ -946,7 +946,7 @@ export class DiscussionsService {
     },
   ) {
     void input.bodyOrgId;
-    await this.requireWritableDiscussion(actor, discussionId);
+    const discussion = await this.requireWritableDiscussion(actor, discussionId);
     const existing = await this.repo.findMessage(actor.orgId, discussionId, messageId);
     if (!existing) {
       throw new AppError(ErrorCode.DISCUSSION_MESSAGE_NOT_FOUND, "Discussion message not found", 404);
@@ -998,6 +998,7 @@ export class DiscussionsService {
       throw new AppError(ErrorCode.DISCUSSION_MESSAGE_NOT_FOUND, "Discussion message not found", 404);
     }
     await this.removeStoredObjects(removedRows);
+    await this.publishMessageChanged(discussion, actor, existing, "edited");
     const replyCount =
       updated.parentMessageId === null
         ? ((await this.repo.countReplies(actor.orgId, discussionId, [updated.id])).get(updated.id) ??
@@ -1116,7 +1117,7 @@ export class DiscussionsService {
   }
 
   async deleteMessage(actor: Actor, discussionId: string, messageId: string) {
-    await this.requireWritableDiscussion(actor, discussionId);
+    const discussion = await this.requireWritableDiscussion(actor, discussionId);
     const existing = await this.repo.findMessage(actor.orgId, discussionId, messageId);
     if (!existing) {
       throw new AppError(ErrorCode.DISCUSSION_MESSAGE_NOT_FOUND, "Discussion message not found", 404);
@@ -1153,6 +1154,7 @@ export class DiscussionsService {
       throw new AppError(ErrorCode.DISCUSSION_MESSAGE_NOT_FOUND, "Discussion message not found", 404);
     }
     await this.removeStoredObjects(doomedAttachments);
+    await this.publishMessageChanged(discussion, actor, existing, "deleted");
     return { id: messageId };
   }
 
@@ -1737,6 +1739,33 @@ export class DiscussionsService {
     const recipientIds = await this.privateReaderIds(discussion);
     for (const recipientUserId of recipientIds) {
       await this.events.discussionMessageAdded({ ...input, recipientUserId });
+    }
+  }
+
+  /** Edit/delete page sync: same public / private-recipient fan-out as create. */
+  private async publishMessageChanged(
+    discussion: DiscussionRecord,
+    actor: Actor,
+    message: { id: string; parentMessageId: string | null },
+    change: "edited" | "deleted",
+  ) {
+    const input = {
+      orgId: actor.orgId,
+      projectId: discussion.projectId,
+      discussionId: discussion.id,
+      messageId: message.id,
+      actorUserId: actor.userId,
+      change,
+      occurredAt: this.clock.now(),
+      ...(message.parentMessageId ? { parentMessageId: message.parentMessageId } : {}),
+    };
+    if (discussion.visibility !== "private") {
+      await this.events.discussionMessageChanged(input);
+      return;
+    }
+    const recipientIds = await this.privateReaderIds(discussion);
+    for (const recipientUserId of recipientIds) {
+      await this.events.discussionMessageChanged({ ...input, recipientUserId });
     }
   }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDiscussionMessageAddedEvent,
+  buildDiscussionMessageChangedEvent,
   buildDiscussionNotifyEvent,
   createRedisDiscussionEventPublisher,
 } from "./discussions.events.js";
@@ -79,5 +80,32 @@ describe("Redis discussion event publisher", () => {
     await publisher.discussionNotify(input);
     expect(JSON.parse(writes[0].message.data)).toEqual(buildDiscussionNotifyEvent(input));
     expect(JSON.parse(writes[0].message.data).payload.recipientUserId).toBe(input.recipientUserId);
+  });
+
+  it("XADDs discussion_message_changed with IDs only", async () => {
+    const writes: Record<string, string>[] = [];
+    const publisher = createRedisDiscussionEventPublisher({
+      async xAdd(_key, _id, message) {
+        writes.push(message);
+        return "1-0";
+      },
+    });
+    const input = {
+      orgId: "00000000-0000-4000-8000-000000000011",
+      projectId: "00000000-0000-4000-8000-000000000021",
+      discussionId: "00000000-0000-4000-8000-000000000071",
+      messageId: "00000000-0000-4000-8000-000000000082",
+      actorUserId: "00000000-0000-4000-8000-000000000006",
+      change: "deleted" as const,
+      parentMessageId: "00000000-0000-4000-8000-000000000081",
+      occurredAt: new Date("2026-11-28T12:00:00.000Z"),
+    };
+    await publisher.discussionMessageChanged(input);
+    const parsed = JSON.parse(writes[0].data);
+    expect(parsed).toEqual(buildDiscussionMessageChangedEvent(input));
+    expect(parsed).toMatchObject({ name: "discussion_message_changed", version: 1 });
+    expect(Object.keys(parsed.payload).sort()).toEqual(
+      ["actorUserId", "change", "discussionId", "messageId", "orgId", "parentMessageId", "projectId"],
+    );
   });
 });

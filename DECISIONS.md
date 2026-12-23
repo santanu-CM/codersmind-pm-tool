@@ -2,6 +2,31 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-11-28 — Realtime live sync: discussion message edit/delete and
+  Board/Table/Gantt invalidation. **Event:** one new event
+  `discussion_message_changed` (v1) with `change: "edited" | "deleted"`,
+  published by `DiscussionsService.patchMessage` / `deleteMessage` after the
+  DB write commits (never on failure). Payload is IDs only — `orgId`,
+  `projectId`, `discussionId`, `messageId`, `actorUserId`, optional
+  `parentMessageId` (replies), optional `recipientUserId`; no body text.
+  Chosen over two event names because clients do the same thing for both
+  (refetch). **Fan-out** reuses `publishPageSync`: public topics → one
+  project-scoped event; private topics → one event per private reader
+  (participants + active admin/manager) carrying `recipientUserId`, which
+  realtime-service treats as personal exactly like private
+  `discussion_message_added`. Added to the realtime allow-list; reactions
+  still publish nothing. **Web:** Discussion page refetches the topic list,
+  messages and (for replies, or a deleted parent) the replies of that
+  thread. **Board/Table/Gantt:** the shell-level SSE hook
+  (`useRealtimeNotifications`) now also maps `task_updated` → invalidate
+  board, table, gantt and the task's detail/history for that project, and
+  `comment_added` → the task's comments/history plus board/table (comment
+  counts). Invalidation, not cache patching: payloads carry IDs only and the
+  API re-applies visibility on refetch. Own actions are not filtered out
+  (keeps a user's second tab in sync; React Query dedupes in-flight
+  refetches). After an SSE reconnect those queries are invalidated too, since
+  missed events are not replayed.
+
 - 2026-11-14 — API rate limiting is Redis-backed and CORS is an explicit
   allow-list. **Rate limiting:** `@fastify/rate-limit` now uses a small custom
   store on the existing node-redis client (one atomic Lua script: INCR, expiry

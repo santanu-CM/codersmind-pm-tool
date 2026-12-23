@@ -50,6 +50,12 @@ const emails: Record<string, string> = {
 class RecordingPublisher implements DiscussionEventPublisher {
   added: Parameters<DiscussionEventPublisher["discussionMessageAdded"]>[0][] = [];
   notified: Parameters<DiscussionEventPublisher["discussionNotify"]>[0][] = [];
+  changed: Parameters<DiscussionEventPublisher["discussionMessageChanged"]>[0][] = [];
+  async discussionMessageChanged(
+    input: Parameters<DiscussionEventPublisher["discussionMessageChanged"]>[0],
+  ) {
+    this.changed.push(input);
+  }
   async discussionMessageAdded(
     input: Parameters<DiscussionEventPublisher["discussionMessageAdded"]>[0],
   ) {
@@ -840,7 +846,7 @@ describe("DiscussionsService", () => {
     expect(page1.nextCursor).toBeNull();
   });
 
-  it("publishes discussion_message_added after successful create; not on edit/delete", async () => {
+  it("publishes discussion_message_added only on create; edit/delete publish discussion_message_changed", async () => {
     const repo = new FakeRepo();
     const events = new RecordingPublisher();
     const service = new DiscussionsService(repo, events, { now: () => NOW });
@@ -853,8 +859,35 @@ describe("DiscussionsService", () => {
     expect((await repo.findDiscussion(ORG, PROJECT, topic.id))!.updatedAt).toEqual(
       beforeTopicUpdated,
     );
+    expect(events.changed).toEqual([
+      expect.objectContaining({
+        discussionId: topic.id,
+        messageId: msg.id,
+        actorUserId: MEMBER,
+        change: "edited",
+        projectId: PROJECT,
+      }),
+    ]);
+    expect(events.changed[0]).not.toHaveProperty("recipientUserId");
+    expect(events.changed[0]).not.toHaveProperty("parentMessageId");
     await service.deleteMessage(actor("member", MEMBER), topic.id, msg.id);
     expect(events.added).toHaveLength(1);
+    expect(events.changed.map((e) => e.change)).toEqual(["edited", "deleted"]);
+  });
+
+  it("does not publish discussion_message_changed when edit/delete is rejected", async () => {
+    const repo = new FakeRepo();
+    const events = new RecordingPublisher();
+    const service = new DiscussionsService(repo, events, { now: () => NOW });
+    const topic = await service.createDiscussion(actor("admin", ADMIN), { title: "T" });
+    const msg = await service.createMessage(actor("admin", ADMIN), topic.id, { body: "hi" });
+    await expect(
+      service.patchMessage(actor("member", MEMBER), topic.id, msg.id, { body: "x" }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.deleteMessage(actor("member", MEMBER), topic.id, msg.id)).rejects.toMatchObject(
+      { statusCode: 403 },
+    );
+    expect(events.changed).toHaveLength(0);
   });
 
   it("does not publish when DB write fails", async () => {
@@ -1610,6 +1643,34 @@ describe("Discussion Slice D private visibility", () => {
       [ADMIN, CLIENT, MANAGER, MEMBER].sort(),
     );
     expect(events.notified).toHaveLength(1);
+  });
+
+  it("private topic: edit/delete page sync goes to each private reader with parentMessageId on replies", async () => {
+    const { events, service } = setup();
+    const topic = await service.createDiscussion(actor("member", MEMBER), { title: "Private sync" });
+    await service.patchDiscussion(actor("member", MEMBER), topic.id, {
+      visibility: "private",
+      participantUserIds: [CLIENT],
+    });
+    const root = await service.createMessage(actor("member", MEMBER), topic.id, { body: "root" });
+    const reply = await service.createReply(actor("member", MEMBER), topic.id, root.id, {
+      body: "reply",
+    });
+    await service.patchMessage(actor("member", MEMBER), topic.id, reply.id, { body: "reply2" });
+    expect(events.changed).toHaveLength(4);
+    expect(events.changed.every((e) => e.change === "edited" && e.parentMessageId === root.id)).toBe(
+      true,
+    );
+    expect(events.changed.map((e) => e.recipientUserId).sort()).toEqual(
+      [ADMIN, CLIENT, MANAGER, MEMBER].sort(),
+    );
+    events.changed.length = 0;
+    await service.deleteMessage(actor("admin", ADMIN), topic.id, root.id);
+    expect(events.changed).toHaveLength(4);
+    expect(events.changed.every((e) => e.change === "deleted" && !e.parentMessageId)).toBe(true);
+    expect(events.changed.map((e) => e.recipientUserId).sort()).toEqual(
+      [ADMIN, CLIENT, MANAGER, MEMBER].sort(),
+    );
   });
 
   it("rejects a participant set larger than 50 including the creator", async () => {
