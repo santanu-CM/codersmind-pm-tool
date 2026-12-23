@@ -42,6 +42,8 @@ export const AuditAction = {
   TIME_ENTRY_DELETED: "time_entry.deleted",
   DEPENDENCY_CREATED: "dependency.created",
   DEPENDENCY_DELETED: "dependency.deleted",
+  INVITE_RESENT: "invite.resent",
+  INVITE_REVOKED: "invite.revoked",
 } as const;
 
 export type AuditWriteInput = {

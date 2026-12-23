@@ -47,6 +47,8 @@ export const createOrgInviteBodySchema = z
   })
   .strict();
 
+export const inviteIdParamSchema = z.object({ inviteId: z.string().uuid() });
+
 export const acceptInviteBodySchema = z
   .object({
     token: z.string().min(1),

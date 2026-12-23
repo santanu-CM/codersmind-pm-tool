@@ -7,12 +7,15 @@ import { UserAvatar } from "../board/UserAvatar";
 import { useOrg } from "../shell/OrgContext";
 import {
   TEAM_PAGE_SIZE,
+  cancelOrgInvite,
   createOrgInvite,
   downloadOrgMembersExport,
   listOrgInvites,
   listOrgMembers,
+  resendOrgInvite,
   setOrgMemberDisabled,
   type InviteStatus,
+  type OrgInvite,
   type OrgMember,
   type OrgRole,
 } from "./api";
@@ -218,6 +221,15 @@ export function TeamPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["org-members", orgId] });
     },
+  });
+
+  const inviteActionMutation = useMutation({
+    mutationFn: (input: { invite: OrgInvite; action: "resend" | "cancel" }) =>
+      input.action === "resend"
+        ? resendOrgInvite(accessToken!, orgId!, input.invite.id)
+        : cancelOrgInvite(accessToken!, orgId!, input.invite.id),
+    // Also after an error: it usually means the invite changed since it was listed.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["org-invites", orgId] }),
   });
 
   const members = membersQuery.data?.members ?? [];
@@ -539,6 +551,22 @@ export function TeamPage() {
                 ))}
               </div>
 
+              {inviteActionMutation.isSuccess ? (
+                <p className="mt-3 text-caption text-success" role="status">
+                  {t(
+                    inviteActionMutation.variables.action === "resend"
+                      ? "inviteResent"
+                      : "inviteCancelled",
+                    { email: inviteActionMutation.variables.invite.email },
+                  )}
+                </p>
+              ) : null}
+              {inviteActionMutation.isError ? (
+                <p className="mt-3 text-caption text-danger" role="alert">
+                  {apiErrorMessage(tc, inviteActionMutation.error)}
+                </p>
+              ) : null}
+
               {invitesQuery.isPending ? (
                 <p className="mt-3 text-body text-neutral-700">{t("loading")}</p>
               ) : invitesQuery.isError ? (
@@ -563,6 +591,7 @@ export function TeamPage() {
                           <th className="px-3 py-2 font-medium">{t("columns.invitedBy")}</th>
                           <th className="px-3 py-2 font-medium">{t("columns.sent")}</th>
                           <th className="px-3 py-2 font-medium">{t("columns.expires")}</th>
+                          <th className="px-3 py-2 font-medium">{t("columns.actions")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -586,6 +615,40 @@ export function TeamPage() {
                             </td>
                             <td className="px-3 py-2 text-neutral-700">
                               {formatDateTime(invite.expiresAt, timeZone)}
+                            </td>
+                            <td className="px-3 py-2">
+                              {invite.status === "pending" && roleOptions.includes(invite.role) ? (
+                                <div className="flex items-center gap-3">
+                                  <button
+                                    type="button"
+                                    className="text-caption font-medium text-brand-500 hover:underline disabled:opacity-50"
+                                    aria-label={t("inviteResendFor", { email: invite.email })}
+                                    disabled={inviteActionMutation.isPending}
+                                    onClick={() =>
+                                      inviteActionMutation.mutate({ invite, action: "resend" })
+                                    }
+                                  >
+                                    {t("inviteResend")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="text-caption font-medium text-danger hover:underline disabled:opacity-50"
+                                    aria-label={t("inviteCancelFor", { email: invite.email })}
+                                    disabled={inviteActionMutation.isPending}
+                                    onClick={() => {
+                                      if (
+                                        window.confirm(t("inviteCancelConfirm", { email: invite.email }))
+                                      ) {
+                                        inviteActionMutation.mutate({ invite, action: "cancel" });
+                                      }
+                                    }}
+                                  >
+                                    {t("inviteCancel")}
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-caption text-neutral-500">—</span>
+                              )}
                             </td>
                           </tr>
                         ))}

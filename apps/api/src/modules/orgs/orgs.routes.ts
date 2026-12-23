@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { createAuthGuards } from "../../plugins/auth-guards.js";
+import { clientIpKey } from "../../plugins/rate-limit.js";
 import { createOrgController } from "./orgs.controller.js";
 import type { OrgService } from "./orgs.service.js";
 
@@ -12,6 +13,15 @@ const inviteRateLimit = {
       timeWindow: "1 minute",
     },
   },
+};
+
+const memberWriteRateLimit = {
+  config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+};
+
+/** Public route: always per IP. */
+const inviteAcceptRateLimit = {
+  config: { rateLimit: { ...inviteRateLimit.config.rateLimit, keyGenerator: clientIpKey } },
 };
 
 /**
@@ -40,6 +50,8 @@ const inviteRateLimit = {
  *   GET  /api/v1/orgs/:orgId/invites  (?limit&offset&q&status)
  *   GET  /api/v1/orgs/:orgId/members/export  (?q) → text/csv
  *   POST /api/v1/orgs/:orgId/invites
+ *   POST /api/v1/orgs/:orgId/invites/:inviteId/resend
+ *   POST /api/v1/orgs/:orgId/invites/:inviteId/cancel
  *   PATCH /api/v1/orgs/:orgId/members/:userId
  *
  * Body orgId is never used to choose the tenant. Invite accept binds
@@ -80,7 +92,17 @@ export async function registerOrgRoutes(
   app.post("/api/v1/orgs/:orgId/invites", { preHandler: adminOrManager, ...inviteRateLimit }, (request, reply) =>
     controller.createOrgInvite(request, reply),
   );
-  app.patch("/api/v1/orgs/:orgId/members/:userId", { preHandler: adminOrManager }, (request, reply) =>
+  app.post(
+    "/api/v1/orgs/:orgId/invites/:inviteId/resend",
+    { preHandler: adminOrManager, ...inviteRateLimit },
+    (request, reply) => controller.resendInvite(request, reply),
+  );
+  app.post(
+    "/api/v1/orgs/:orgId/invites/:inviteId/cancel",
+    { preHandler: adminOrManager, ...memberWriteRateLimit },
+    (request, reply) => controller.cancelInvite(request, reply),
+  );
+  app.patch("/api/v1/orgs/:orgId/members/:userId", { preHandler: adminOrManager, ...memberWriteRateLimit }, (request, reply) =>
     controller.setMemberDisabled(request, reply),
   );
 
@@ -90,7 +112,7 @@ export async function registerOrgRoutes(
     (request, reply) => controller.createPlatformOrg(request, reply),
   );
 
-  app.post("/api/v1/invites/accept", inviteRateLimit, (request, reply) =>
+  app.post("/api/v1/invites/accept", inviteAcceptRateLimit, (request, reply) =>
     controller.acceptInvite(request, reply),
   );
 

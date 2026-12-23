@@ -1,5 +1,5 @@
-import { apiRequest, ApiError } from "../../lib/api";
-import { getLiveAccessToken, invalidateLocalSession, refreshAccessTokenSingleFlight } from "../../lib/authSession";
+import { apiRequest, ApiError, failedRefresh } from "../../lib/api";
+import { getLiveAccessToken, refreshAccessTokenSingleFlight } from "../../lib/authSession";
 import { readOrgId } from "../../lib/sessionStorage";
 import type { OrgMember } from "../board/api";
 
@@ -87,6 +87,22 @@ export function createOrgInvite(
   });
 }
 
+export function resendOrgInvite(accessToken: string, orgId: string, inviteId: string) {
+  return apiRequest<OrgInvite>(`/api/v1/orgs/${orgId}/invites/${inviteId}/resend`, {
+    method: "POST",
+    accessToken,
+    orgId,
+  });
+}
+
+export function cancelOrgInvite(accessToken: string, orgId: string, inviteId: string) {
+  return apiRequest<OrgInvite>(`/api/v1/orgs/${orgId}/invites/${inviteId}/cancel`, {
+    method: "POST",
+    accessToken,
+    orgId,
+  });
+}
+
 export function setOrgMemberDisabled(
   accessToken: string,
   orgId: string,
@@ -124,11 +140,10 @@ export async function downloadOrgMembersExport(
   if (response.status === 401) {
     try {
       token = await refreshAccessTokenSingleFlight();
-      response = await run(token);
-    } catch {
-      invalidateLocalSession();
-      throw new ApiError("AUTH_UNAUTHORIZED", 401);
+    } catch (error) {
+      throw failedRefresh(error);
     }
+    response = await run(token);
   }
 
   if (!response.ok) {

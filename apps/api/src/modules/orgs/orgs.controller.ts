@@ -1,11 +1,12 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { AppError, ErrorCode } from "../../errors.js";
-import type { OrgService } from "./orgs.service.js";
+import type { InvitePublic, OrgService } from "./orgs.service.js";
 import {
   acceptInviteBodySchema,
   createOrgInviteBodySchema,
   createPlatformOrgBodySchema,
   exportMembersQuerySchema,
+  inviteIdParamSchema,
   listInvitesQuerySchema,
   listMembersQuerySchema,
   setMemberDisabledBodySchema,
@@ -34,6 +35,24 @@ function requireSupport(request: FastifyRequest) {
     throw new AppError(ErrorCode.AUTH_FORBIDDEN, "Support access required", 403);
   }
   return request.supportContext;
+}
+
+function toInviteBody(invite: InvitePublic) {
+  return {
+    ...invite,
+    expiresAt: invite.expiresAt.toISOString(),
+    createdAt: invite.createdAt.toISOString(),
+  };
+}
+
+function inviteAction(request: FastifyRequest) {
+  const org = requireOrg(request);
+  return {
+    actorUserId: requireAuth(request).userId,
+    actorRole: org.role,
+    orgId: org.orgId,
+    inviteId: inviteIdParamSchema.parse(request.params).inviteId,
+  };
 }
 
 export function createOrgController(service: OrgService) {
@@ -138,6 +157,14 @@ export function createOrgController(service: OrgService) {
         },
         error: null,
       });
+    },
+
+    async resendInvite(request: FastifyRequest, reply: FastifyReply) {
+      return ok(reply, toInviteBody(await service.resendInvite(inviteAction(request))));
+    },
+
+    async cancelInvite(request: FastifyRequest, reply: FastifyReply) {
+      return ok(reply, toInviteBody(await service.cancelInvite(inviteAction(request))));
     },
 
     async supportGetOrg(request: FastifyRequest, reply: FastifyReply) {

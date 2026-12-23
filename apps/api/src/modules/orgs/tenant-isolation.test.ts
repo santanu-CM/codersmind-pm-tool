@@ -143,6 +143,15 @@ class IsolationStore implements AuthRepository, OrgRepository {
     return { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt };
   }
 
+  async findInvite() {
+    return null;
+  }
+  async resendInvite() {
+    return null;
+  }
+  async revokeInvite() {
+    return null;
+  }
   async findPendingInvite(orgId: string, email: string) {
     return (
       this.invites.find(
@@ -192,7 +201,7 @@ class IsolationStore implements AuthRepository, OrgRepository {
     tokenHash: string;
     expiresAt: Date;
     invitedByUserId: string;
-  }) {
+  }, publish: Parameters<OrgRepository["createOrgWithInvite"]>[1]) {
     const org: OrgRecord = {
       id: `00000000-0000-4000-8000-0000000003${String(++this.inviteSeq).padStart(2, "0")}`,
       name: input.name,
@@ -207,7 +216,7 @@ class IsolationStore implements AuthRepository, OrgRepository {
       tokenHash: input.tokenHash,
       expiresAt: input.expiresAt,
       invitedByUserId: input.invitedByUserId,
-    });
+    }, (created) => publish({ org, invite: created }));
     return { org, invite };
   }
 
@@ -218,7 +227,7 @@ class IsolationStore implements AuthRepository, OrgRepository {
     tokenHash: string;
     expiresAt: Date;
     invitedByUserId: string;
-  }) {
+  }, publish: Parameters<OrgRepository["createInvite"]>[1]) {
     this.inviteSeq += 1;
     const invite: InviteRecord = {
       id: `00000000-0000-4000-8000-0000000004${String(this.inviteSeq).padStart(2, "0")}`,
@@ -232,6 +241,7 @@ class IsolationStore implements AuthRepository, OrgRepository {
       invitedByName: this.users.find((user) => user.id === input.invitedByUserId)?.name ?? "Unknown",
       createdAt: NOW,
     };
+    await publish(invite);
     this.invites.push(invite);
     return invite;
   }

@@ -79,6 +79,7 @@
     "AUTH_RESET_TOKEN_USED": "This reset link has already been used.",
     "AUTH_UNAUTHORIZED": "You need to sign in.",
     "AUTH_FORBIDDEN": "You do not have permission to do that.",
+    "INVITE_NOT_FOUND": "That invite could not be found.",
     "INVITE_TOKEN_INVALID": "This invite link is invalid.",
     "INVITE_EXPIRED": "This invite has expired.",
     "INVITE_REVOKED": "This invite has been revoked.",

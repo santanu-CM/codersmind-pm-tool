@@ -1,5 +1,11 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
+import { createJwtSigner } from "../modules/auth/auth.jwt.js";
+import { registerAuthRoutes } from "../modules/auth/auth.routes.js";
+import type { AuthService } from "../modules/auth/auth.service.js";
+import { registerOrgRoutes } from "../modules/orgs/orgs.routes.js";
+import type { OrgService } from "../modules/orgs/orgs.service.js";
+import type { createAuthGuards } from "./auth-guards.js";
 import { registerErrorHandler } from "./error-handler.js";
 import { parseRateLimitReply, RATE_LIMIT_KEY_PREFIX } from "./rate-limit-store.js";
 import { registerRateLimit } from "./rate-limit.js";
@@ -142,6 +148,128 @@ describe("Redis-backed rate limiting", () => {
       expect((await hit(app, "/login")).statusCode).toBe(200);
     }
     expect(warnings.filter((message) => message === "rate_limit_store_failed")).toHaveLength(4);
+  });
+});
+
+describe("per-user limits", () => {
+  const jwt = createJwtSigner("test-secret", "15m");
+  const tokenFor = (sub: string, signer = jwt) =>
+    signer.signAccessToken({ sub, orgId: null, isPlatformSuperAdmin: false });
+
+  async function buildSignedIn() {
+    const redis = new FakeRedis();
+    const app = Fastify();
+    await registerErrorHandler(app);
+    await registerRateLimit(app, { redis, jwt });
+    app.post(
+      "/tasks",
+      { config: { rateLimit: { max: 2, timeWindow: "1 minute" } } },
+      async () => ({ success: true, data: null, error: null }),
+    );
+    const login = async () => ({ accessToken: "a", refreshToken: "r" });
+    await registerAuthRoutes(app, { login } as unknown as AuthService);
+    const post = async (url: string, token: string | null, ip = "10.0.0.1") =>
+      (
+        await app.inject({
+          method: "POST",
+          url,
+          remoteAddress: ip,
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+          payload: { email: "a@acme.example", password: "DevPassword123!" },
+        })
+      ).statusCode;
+    return { redis, post };
+  }
+
+  it("gives two users behind one IP their own allowance", async () => {
+    const { post } = await buildSignedIn();
+    const [alice, bob] = [await tokenFor("alice"), await tokenFor("bob")];
+    expect(await post("/tasks", alice)).toBe(200);
+    expect(await post("/tasks", alice)).toBe(200);
+    expect(await post("/tasks", alice)).toBe(429);
+    expect(await post("/tasks", bob)).toBe(200);
+  });
+
+  it("follows a user across IPs and across refreshed tokens", async () => {
+    const { post } = await buildSignedIn();
+    expect(await post("/tasks", await tokenFor("alice"), "10.0.0.1")).toBe(200);
+    expect(await post("/tasks", await tokenFor("alice"), "10.0.0.2")).toBe(200);
+    expect(await post("/tasks", await tokenFor("alice"), "10.0.0.3")).toBe(429);
+  });
+
+  it("counts missing, malformed and forged tokens against the IP", async () => {
+    const { post, redis } = await buildSignedIn();
+    const forged = await tokenFor("victim", createJwtSigner("other-secret", "15m"));
+    expect(await post("/tasks", forged)).toBe(200);
+    expect(await post("/tasks", "garbage")).toBe(200);
+    expect(await post("/tasks", null)).toBe(429);
+    expect([...redis.counters.keys()].some((key) => key.includes("victim"))).toBe(false);
+  });
+
+  it("keeps login per IP even when requests carry valid tokens", async () => {
+    const { post } = await buildSignedIn();
+    for (let i = 0; i < 10; i += 1) {
+      expect(await post("/api/v1/auth/login", await tokenFor(`user-${i}`))).toBe(200);
+    }
+    expect(await post("/api/v1/auth/login", await tokenFor("user-10"))).toBe(429);
+    expect(await post("/api/v1/auth/login", null, "10.0.0.2")).toBe(200);
+  });
+});
+
+describe("session and member routes are limited", () => {
+  async function buildRoutes() {
+    const redis = new FakeRedis();
+    const app = Fastify();
+    await registerErrorHandler(app);
+    await registerRateLimit(app, { redis });
+    await registerAuthRoutes(app, {
+      refresh: async () => ({ accessToken: "a", refreshToken: "r" }),
+      logout: async () => undefined,
+      confirmPasswordReset: async () => undefined,
+    } as unknown as AuthService);
+    const pass = async () => undefined;
+    await registerOrgRoutes(
+      app,
+      {} as OrgService,
+      {
+        authenticate: pass,
+        requirePlatformSuperAdmin: pass,
+        requireOrgContext: pass,
+        requireOrgRoles: () => pass,
+        requireSupportAccess: pass,
+      } as unknown as ReturnType<typeof createAuthGuards>,
+    );
+    /** Requests allowed before the first 429. */
+    const allowance = async (method: "POST" | "PATCH", url: string, payload: object) => {
+      for (let i = 0; i <= 400; i += 1) {
+        const response = await app.inject({ method, url, payload, remoteAddress: "10.0.0.1" });
+        if (response.statusCode === 429) {
+          return i;
+        }
+      }
+      return Infinity;
+    };
+    return { allowance };
+  }
+
+  it("password reset confirm allows 10 a minute per IP, like the request", async () => {
+    const { allowance } = await buildRoutes();
+    const body = { token: "x".repeat(43), password: "DevPassword123!" };
+    expect(await allowance("POST", "/api/v1/auth/password-reset/confirm", body)).toBe(10);
+  });
+
+  it("refresh and logout allow a whole office behind one IP", async () => {
+    const { allowance } = await buildRoutes();
+    const body = { refreshToken: "x".repeat(43) };
+    expect(await allowance("POST", "/api/v1/auth/refresh", body)).toBe(300);
+    expect(await allowance("POST", "/api/v1/auth/logout", body)).toBe(300);
+  });
+
+  it("deactivating members allows 30 a minute, like other writes", async () => {
+    const { allowance } = await buildRoutes();
+    const url =
+      "/api/v1/orgs/00000000-0000-4000-8000-000000000001/members/00000000-0000-4000-8000-000000000002";
+    expect(await allowance("PATCH", url, { disabled: true })).toBe(30);
   });
 });
 

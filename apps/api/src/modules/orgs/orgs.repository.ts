@@ -79,26 +79,59 @@ export type OrgRepository = {
   findPendingInvite: (orgId: string, email: string) => Promise<InviteRecord | null>;
   findInviteByTokenHash: (tokenHash: string) => Promise<InviteRecord | null>;
   listInvitesPage: (orgId: string, query: InvitePageQuery) => Promise<PageResult<InviteRecord>>;
-  createOrgWithInvite: (input: {
-    name: string;
-    slug: string;
-    email: string;
-    role: OrgRole;
-    tokenHash: string;
-    expiresAt: Date;
-    invitedByUserId: string;
-  }) => Promise<{ org: OrgRecord; invite: InviteRecord }>;
-  createInvite: (input: {
+  /** `publish` runs inside the transaction; if it throws, nothing is saved. */
+  createOrgWithInvite: (
+    input: {
+      name: string;
+      slug: string;
+      email: string;
+      role: OrgRole;
+      tokenHash: string;
+      expiresAt: Date;
+      invitedByUserId: string;
+    },
+    publish: (created: { org: OrgRecord; invite: InviteRecord }) => Promise<void>,
+  ) => Promise<{ org: OrgRecord; invite: InviteRecord }>;
+  /** `publish` runs inside the transaction; if it throws, nothing is saved. */
+  createInvite: (
+    input: {
+      orgId: string;
+      email: string;
+      role: OrgRole;
+      tokenHash: string;
+      expiresAt: Date;
+      invitedByUserId: string;
+    },
+    publish: (invite: InviteRecord) => Promise<void>,
+  ) => Promise<InviteRecord>;
+  findInvite: (orgId: string, inviteId: string) => Promise<InviteRecord | null>;
+  /**
+   * Replaces the token of an invite that is still pending at `now`; null (and
+   * nothing saved) otherwise. `publish` runs inside the transaction.
+   */
+  resendInvite: (
+    input: {
+      orgId: string;
+      inviteId: string;
+      tokenHash: string;
+      expiresAt: Date;
+      now: Date;
+      audit: AuditWriteInput;
+    },
+    publish: (invite: InviteRecord) => Promise<void>,
+  ) => Promise<InviteRecord | null>;
+  /** Null (and nothing saved) when the invite is no longer pending at `now`. */
+  revokeInvite: (input: {
     orgId: string;
-    email: string;
-    role: OrgRole;
-    tokenHash: string;
-    expiresAt: Date;
-    invitedByUserId: string;
-  }) => Promise<InviteRecord>;
+    inviteId: string;
+    now: Date;
+    audit: AuditWriteInput;
+  }) => Promise<InviteRecord | null>;
   writeAuditLog: (input: AuditWriteInput) => Promise<void>;
+  /** Null (and nothing saved) when the invite or its link stopped being valid. */
   acceptInvite: (input: {
     inviteId: string;
+    tokenHash: string;
     orgId: string;
     role: OrgRole;
     email: string;
@@ -108,7 +141,7 @@ export type OrgRepository = {
     passwordHash: string | null;
     existingUserId: string | null;
     acceptedAt: Date;
-  }) => Promise<{ userId: string }>;
+  }) => Promise<{ userId: string } | null>;
 };
 
 const inviteInvitedByInclude = {
@@ -313,7 +346,7 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
       return { total, rows: rows.map(toInviteRecord) };
     },
 
-    async createOrgWithInvite(input) {
+    async createOrgWithInvite(input, publish) {
       return prisma.$transaction(async (tx) => {
         const org = await tx.organization.create({
           data: { name: input.name, slug: input.slug },
@@ -338,28 +371,105 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
           },
           include: inviteInvitedByInclude,
         });
-        return { org, invite: toInviteRecord(invite) };
+        const created = { org, invite: toInviteRecord(invite) };
+        await publish(created);
+        return created;
       });
     },
 
-    async createInvite(input) {
-      const invite = await prisma.invite.create({
-        data: {
-          orgId: input.orgId,
-          email: input.email,
-          role: input.role,
-          tokenHash: input.tokenHash,
-          expiresAt: input.expiresAt,
-          invitedByUserId: input.invitedByUserId,
-          status: "pending",
-        },
+    async createInvite(input, publish) {
+      return prisma.$transaction(async (tx) => {
+        const row = await tx.invite.create({
+          data: {
+            orgId: input.orgId,
+            email: input.email,
+            role: input.role,
+            tokenHash: input.tokenHash,
+            expiresAt: input.expiresAt,
+            invitedByUserId: input.invitedByUserId,
+            status: "pending",
+          },
+          include: inviteInvitedByInclude,
+        });
+        const invite = toInviteRecord(row);
+        await publish(invite);
+        return invite;
+      });
+    },
+
+    async findInvite(orgId, inviteId) {
+      const row = await prisma.invite.findFirst({
+        where: { id: inviteId, orgId },
         include: inviteInvitedByInclude,
       });
-      return toInviteRecord(invite);
+      return row ? toInviteRecord(row) : null;
+    },
+
+    async resendInvite(input, publish) {
+      return prisma.$transaction(async (tx) => {
+        const changed = await tx.invite.updateMany({
+          where: {
+            id: input.inviteId,
+            orgId: input.orgId,
+            status: "pending",
+            expiresAt: { gt: input.now },
+          },
+          data: { tokenHash: input.tokenHash, expiresAt: input.expiresAt },
+        });
+        if (changed.count === 0) {
+          return null;
+        }
+        const row = await tx.invite.findFirstOrThrow({
+          where: { id: input.inviteId, orgId: input.orgId },
+          include: inviteInvitedByInclude,
+        });
+        await writeAuditLog(tx, input.audit);
+        const invite = toInviteRecord(row);
+        await publish(invite);
+        return invite;
+      });
+    },
+
+    async revokeInvite(input) {
+      return prisma.$transaction(async (tx) => {
+        const changed = await tx.invite.updateMany({
+          where: {
+            id: input.inviteId,
+            orgId: input.orgId,
+            status: "pending",
+            expiresAt: { gt: input.now },
+          },
+          data: { status: "revoked" },
+        });
+        if (changed.count === 0) {
+          return null;
+        }
+        await writeAuditLog(tx, input.audit);
+        const row = await tx.invite.findFirstOrThrow({
+          where: { id: input.inviteId, orgId: input.orgId },
+          include: inviteInvitedByInclude,
+        });
+        return toInviteRecord(row);
+      });
     },
 
     async acceptInvite(input) {
       return prisma.$transaction(async (tx) => {
+        // Claimed first, so a simultaneous cancel, resend or second accept
+        // either wins outright or finds the invite already accepted.
+        const claimed = await tx.invite.updateMany({
+          where: {
+            id: input.inviteId,
+            tokenHash: input.tokenHash,
+            status: "pending",
+            expiresAt: { gt: input.acceptedAt },
+          },
+          data: { status: "accepted" },
+        });
+        if (claimed.count === 0) {
+          return null;
+        }
+
         let userId = input.existingUserId;
         if (!userId) {
           const created = await tx.user.create({
@@ -384,11 +494,6 @@ export function createPrismaOrgRepository(prisma: PrismaClient): OrgRepository {
             userId,
             role: input.role,
           },
-        });
-
-        await tx.invite.update({
-          where: { id: input.inviteId },
-          data: { status: "accepted" },
         });
 
         return { userId };

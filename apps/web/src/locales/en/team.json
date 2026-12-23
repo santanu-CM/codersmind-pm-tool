@@ -66,5 +66,12 @@
   "inviteRole": "Role",
   "inviteSubmit": "Send invite",
   "inviteSuccess": "Invite sent. They will receive an email with a setup link.",
+  "inviteResend": "Resend",
+  "inviteResendFor": "Resend invite to {{email}}",
+  "inviteResent": "New invite sent to {{email}}. The previous link no longer works.",
+  "inviteCancel": "Cancel",
+  "inviteCancelFor": "Cancel invite to {{email}}",
+  "inviteCancelConfirm": "Cancel the invite to {{email}}? The link they received will stop working.",
+  "inviteCancelled": "Invite to {{email}} cancelled.",
   "inviteHint": "Invites expire after a short window. The person sets their password from the link."
 }

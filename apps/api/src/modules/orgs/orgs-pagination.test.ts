@@ -77,6 +77,15 @@ class FakeRepo implements OrgRepository {
   async findUserByEmail() {
     return null;
   }
+  async findInvite() {
+    return null;
+  }
+  async resendInvite() {
+    return null;
+  }
+  async revokeInvite() {
+    return null;
+  }
   async findPendingInvite() {
     return null;
   }

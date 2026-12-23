@@ -80,6 +80,54 @@ paths:
           description: AUTH_FORBIDDEN or INVITE_ROLE_NOT_ALLOWED
         "409":
           description: ORG_MEMBER_EXISTS or INVITE_ALREADY_PENDING
+  /api/v1/orgs/{orgId}/invites/{inviteId}/resend:
+    post:
+      summary: Send a new link for a pending invite (admin or manager)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: inviteId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Invite with a new expiry; the previous link no longer works; invite_created published to Redis
+        "403":
+          description: AUTH_FORBIDDEN, INVITE_ROLE_NOT_ALLOWED, ORG_ACCESS_DENIED, or ORG_ID_MISMATCH
+        "404":
+          description: INVITE_NOT_FOUND
+        "409":
+          description: INVITE_ALREADY_ACCEPTED, INVITE_REVOKED, or INVITE_EXPIRED
+        "429":
+          description: RATE_LIMITED (10 per minute per user)
+  /api/v1/orgs/{orgId}/invites/{inviteId}/cancel:
+    post:
+      summary: Cancel a pending invite (admin or manager)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: orgId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: inviteId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Invite with status revoked; its link no longer works
+        "403":
+          description: AUTH_FORBIDDEN, INVITE_ROLE_NOT_ALLOWED, ORG_ACCESS_DENIED, or ORG_ID_MISMATCH
+        "404":
+          description: INVITE_NOT_FOUND
+        "409":
+          description: INVITE_ALREADY_ACCEPTED, INVITE_REVOKED, or INVITE_EXPIRED
+        "429":
+          description: RATE_LIMITED (30 per minute per user)
   /api/v1/platform/orgs:
     post:
       summary: Create an organization and invite its first admin (platform super-admin only)

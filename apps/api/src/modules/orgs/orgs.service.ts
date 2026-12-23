@@ -2,6 +2,7 @@ import bcrypt from "bcrypt";
 import type { InviteStatus, OrgRole } from "@prisma/client";
 import { parseDurationToMs, type AppConfig } from "../../config.js";
 import { AppError, ErrorCode } from "../../errors.js";
+import { AuditAction } from "../../lib/audit.js";
 import { hashToken, type Clock, type TokenGenerator } from "../../lib/crypto.js";
 import type { OrgEventPublisher } from "./orgs.events.js";
 import type { InviteRecord, OrgMemberRecord, OrgRecord, OrgRepository } from "./orgs.repository.js";
@@ -19,6 +20,13 @@ export type InvitePublic = {
   createdAt: Date;
   invitedByUserId: string;
   invitedByName: string;
+};
+
+type InviteActionInput = {
+  actorUserId: string;
+  actorRole: OrgRole;
+  orgId: string;
+  inviteId: string;
 };
 
 export type PageMeta = {
@@ -198,28 +206,32 @@ export class OrgService {
     const now = this.clock.now();
     const rawToken = this.tokens.randomToken();
     const expiresAt = this.inviteExpiry(now);
-    const created = await this.repo.createOrgWithInvite({
-      name: input.name,
-      slug: input.slug,
-      email: input.adminEmail,
-      role: "admin",
-      tokenHash: hashToken(rawToken),
-      expiresAt,
-      invitedByUserId: input.actorUserId,
-    });
-
-    await this.events.inviteCreated({
-      inviteId: created.invite.id,
-      orgId: created.org.id,
-      orgName: created.org.name,
-      email: input.adminEmail,
-      inviteeName: input.adminName,
-      role: "admin",
-      inviteToken: rawToken,
-      expiresAt,
-      invitedByUserId: input.actorUserId,
-      occurredAt: now,
-    });
+    // The raw token exists only in the event, so an invite whose event was not
+    // published could never be accepted: save and publish together.
+    const created = await this.repo.createOrgWithInvite(
+      {
+        name: input.name,
+        slug: input.slug,
+        email: input.adminEmail,
+        role: "admin",
+        tokenHash: hashToken(rawToken),
+        expiresAt,
+        invitedByUserId: input.actorUserId,
+      },
+      ({ org, invite }) =>
+        this.events.inviteCreated({
+          inviteId: invite.id,
+          orgId: org.id,
+          orgName: org.name,
+          email: input.adminEmail,
+          inviteeName: input.adminName,
+          role: "admin",
+          inviteToken: rawToken,
+          expiresAt,
+          invitedByUserId: input.actorUserId,
+          occurredAt: now,
+        }),
+    );
 
     return { organization: created.org, invite: toInvitePublic(created.invite, now) };
   }
@@ -255,28 +267,99 @@ export class OrgService {
 
     const rawToken = this.tokens.randomToken();
     const expiresAt = this.inviteExpiry(now);
-    const invite = await this.repo.createInvite({
-      orgId: input.orgId,
-      email: input.email,
-      role: input.role,
-      tokenHash: hashToken(rawToken),
-      expiresAt,
-      invitedByUserId: input.actorUserId,
-    });
-
-    await this.events.inviteCreated({
-      inviteId: invite.id,
-      orgId: org.id,
-      orgName: org.name,
-      email: input.email,
-      role: input.role,
-      inviteToken: rawToken,
-      expiresAt,
-      invitedByUserId: input.actorUserId,
-      occurredAt: now,
-    });
+    // Saved and published together, as in createOrgWithFirstAdmin.
+    const invite = await this.repo.createInvite(
+      {
+        orgId: input.orgId,
+        email: input.email,
+        role: input.role,
+        tokenHash: hashToken(rawToken),
+        expiresAt,
+        invitedByUserId: input.actorUserId,
+      },
+      (created) =>
+        this.events.inviteCreated({
+          inviteId: created.id,
+          orgId: org.id,
+          orgName: org.name,
+          email: input.email,
+          role: input.role,
+          inviteToken: rawToken,
+          expiresAt,
+          invitedByUserId: input.actorUserId,
+          occurredAt: now,
+        }),
+    );
 
     return toInvitePublic(invite, now);
+  }
+
+  /** New link, full validity again; the previous link stops working. */
+  async resendInvite(input: InviteActionInput): Promise<InvitePublic> {
+    const now = this.clock.now();
+    const { org, invite } = await this.requireManageableInvite(input, now);
+    const rawToken = this.tokens.randomToken();
+    const expiresAt = this.inviteExpiry(now);
+    // Saved and published together: if the email cannot be queued, the link
+    // the person already has keeps working.
+    const updated = await this.repo.resendInvite(
+      {
+        orgId: org.id,
+        inviteId: invite.id,
+        tokenHash: hashToken(rawToken),
+        expiresAt,
+        now,
+        audit: {
+          orgId: org.id,
+          actorUserId: input.actorUserId,
+          action: AuditAction.INVITE_RESENT,
+          resourceType: "invite",
+          resourceId: invite.id,
+          metadata: {
+            email: invite.email,
+            role: invite.role,
+            previousExpiresAt: invite.expiresAt.toISOString(),
+            expiresAt: expiresAt.toISOString(),
+          },
+        },
+      },
+      (saved) =>
+        this.events.inviteCreated({
+          inviteId: saved.id,
+          orgId: org.id,
+          orgName: org.name,
+          email: saved.email,
+          role: saved.role,
+          inviteToken: rawToken,
+          expiresAt,
+          invitedByUserId: input.actorUserId,
+          occurredAt: now,
+        }),
+    );
+    return toInvitePublic(updated ?? (await this.inviteChangedMeanwhile(input, now)), now);
+  }
+
+  async cancelInvite(input: InviteActionInput): Promise<InvitePublic> {
+    const now = this.clock.now();
+    const { org, invite } = await this.requireManageableInvite(input, now);
+    const revoked = await this.repo.revokeInvite({
+      orgId: org.id,
+      inviteId: invite.id,
+      now,
+      audit: {
+        orgId: org.id,
+        actorUserId: input.actorUserId,
+        action: AuditAction.INVITE_REVOKED,
+        resourceType: "invite",
+        resourceId: invite.id,
+        metadata: {
+          email: invite.email,
+          role: invite.role,
+          expiresAt: invite.expiresAt.toISOString(),
+        },
+      },
+    });
+    return toInvitePublic(revoked ?? (await this.inviteChangedMeanwhile(input, now)), now);
   }
 
   async acceptInvite(input: {
@@ -289,19 +372,7 @@ export class OrgService {
     // Invite.orgId is authoritative. A body orgId must never rebind the membership.
     void input.bodyOrgId;
 
-    const stored = await this.repo.findInviteByTokenHash(hashToken(input.token));
-    if (!stored) {
-      throw new AppError(ErrorCode.INVITE_TOKEN_INVALID, "Invite token is not valid", 400);
-    }
-    if (stored.status === "accepted") {
-      throw new AppError(ErrorCode.INVITE_ALREADY_ACCEPTED, "Invite has already been accepted", 409);
-    }
-    if (stored.status === "revoked") {
-      throw new AppError(ErrorCode.INVITE_REVOKED, "Invite has been revoked", 400);
-    }
-    if (stored.status === "expired" || stored.expiresAt.getTime() <= this.clock.now().getTime()) {
-      throw new AppError(ErrorCode.INVITE_EXPIRED, "Invite has expired", 400);
-    }
+    const stored = await this.requireAcceptableInvite(input.token);
 
     await this.requireActiveOrg(stored.orgId);
 
@@ -326,6 +397,7 @@ export class OrgService {
 
     const accepted = await this.repo.acceptInvite({
       inviteId: stored.id,
+      tokenHash: stored.tokenHash,
       orgId: stored.orgId,
       role: stored.role,
       email: stored.email,
@@ -335,6 +407,10 @@ export class OrgService {
       existingUserId: existing?.id ?? null,
       acceptedAt: this.clock.now(),
     });
+    if (!accepted) {
+      await this.requireAcceptableInvite(input.token);
+      throw new AppError(ErrorCode.INVITE_TOKEN_INVALID, "Invite token is not valid", 400);
+    }
 
     return { userId: accepted.userId, orgId: stored.orgId, role: stored.role };
   }
@@ -345,6 +421,50 @@ export class OrgService {
       throw new AppError(ErrorCode.ORG_NOT_FOUND, "Organization not found", 404);
     }
     return org;
+  }
+
+  private async requireAcceptableInvite(token: string): Promise<InviteRecord> {
+    const stored = await this.repo.findInviteByTokenHash(hashToken(token));
+    if (!stored) {
+      throw new AppError(ErrorCode.INVITE_TOKEN_INVALID, "Invite token is not valid", 400);
+    }
+    if (stored.status === "accepted") {
+      throw new AppError(ErrorCode.INVITE_ALREADY_ACCEPTED, "Invite has already been accepted", 409);
+    }
+    if (stored.status === "revoked") {
+      throw new AppError(ErrorCode.INVITE_REVOKED, "Invite has been revoked", 400);
+    }
+    if (stored.status === "expired" || stored.expiresAt.getTime() <= this.clock.now().getTime()) {
+      throw new AppError(ErrorCode.INVITE_EXPIRED, "Invite has expired", 400);
+    }
+    return stored;
+  }
+
+  /** The invite, if it is pending and this role could have sent it. */
+  private async requireManageableInvite(input: InviteActionInput, now: Date) {
+    const org = await this.requireActiveOrg(input.orgId);
+    const invite = await this.repo.findInvite(org.id, input.inviteId);
+    if (!invite) {
+      throw new AppError(ErrorCode.INVITE_NOT_FOUND, "Invite not found", 404);
+    }
+    this.assertCanInviteRole(input.actorRole, invite.role);
+    const status = effectiveInviteStatus(invite, now);
+    if (status === "accepted") {
+      throw new AppError(ErrorCode.INVITE_ALREADY_ACCEPTED, "Invite has already been accepted", 409);
+    }
+    if (status === "revoked") {
+      throw new AppError(ErrorCode.INVITE_REVOKED, "Invite has been revoked", 409);
+    }
+    if (status !== "pending") {
+      throw new AppError(ErrorCode.INVITE_EXPIRED, "Invite has expired", 409);
+    }
+    return { org, invite };
+  }
+
+  /** The invite was accepted or cancelled between the check and the write. */
+  private async inviteChangedMeanwhile(input: InviteActionInput, now: Date): Promise<never> {
+    await this.requireManageableInvite(input, now);
+    throw new AppError(ErrorCode.INVITE_NOT_FOUND, "Invite not found", 404);
   }
 
   private assertCanInviteRole(actorRole: OrgRole, invitedRole: OrgRole): void {
