@@ -61,8 +61,18 @@ func (s Store) FinishRun(ctx context.Context, id, status, errMsg string) error {
 	return err
 }
 
-func (s Store) TryRecord(ctx context.Context, key duedate.SendKey) (bool, error) {
-	tag, err := s.Pool.Exec(ctx, `
+// RecordAndPublish inserts the ledger row, publishes, then commits. A failed
+// publish or a crash rolls the row back, so the next run sends the reminder.
+// If only the commit fails the reminder can go out twice, never zero times.
+func (s Store) RecordAndPublish(ctx context.Context, key duedate.SendKey, publish func() error) (bool, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	// No-op after a commit. Its own context, so shutdown still releases the row.
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO due_date_reminder_sends (org_id, task_id, due_date, kind, assignee_user_id)
 		VALUES ($1::uuid, $2::uuid, $3::date, $4, $5::uuid)
 		ON CONFLICT (task_id, due_date, kind, assignee_user_id) DO NOTHING
@@ -70,9 +80,18 @@ func (s Store) TryRecord(ctx context.Context, key duedate.SendKey) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	if err := publish(); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
 }
 
+// ListDueCandidates returns assignees who can still see the task: active org
+// members who are admins/managers or belong to the live project. Same rule as
+// the realtime-service membership lookup and the API; change them together.
 func (s Store) ListDueCandidates(ctx context.Context, nowUTC time.Time) ([]duedate.Candidate, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT t.id::text,
@@ -85,13 +104,21 @@ func (s Store) ListDueCandidates(ctx context.Context, nowUTC time.Time) ([]dueda
 		       u.timezone,
 		       t.due_date
 		FROM tasks t
-		JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
+		JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id AND p.deleted_at IS NULL
 		JOIN task_assignees ta ON ta.task_id = t.id AND ta.org_id = t.org_id
-		JOIN users u ON u.id = ta.user_id
+		JOIN users u ON u.id = ta.user_id AND u.deleted_at IS NULL
+		JOIN org_members om ON om.org_id = t.org_id AND om.user_id = u.id AND om.disabled_at IS NULL
 		WHERE t.deleted_at IS NULL
 		  AND t.completed_at IS NULL
 		  AND t.due_date IS NOT NULL
 		  AND t.due_date <= (($1 AT TIME ZONE COALESCE(NULLIF(u.timezone, ''), 'UTC'))::date + INTERVAL '1 day')
+		  AND (
+			om.role::text IN ('admin', 'manager')
+			OR EXISTS (
+				SELECT 1 FROM project_members pm
+				WHERE pm.project_id = t.project_id AND pm.org_id = t.org_id AND pm.user_id = u.id
+			)
+		  )
 	`, nowUTC.UTC())
 	if err != nil {
 		return nil, err

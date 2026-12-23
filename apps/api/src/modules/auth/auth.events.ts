@@ -5,6 +5,7 @@ import {
 } from "@codersmind/event-contract";
 
 type RedisStreamClient = {
+  ping: () => Promise<string>;
   xAdd: (
     key: string,
     id: string,
@@ -21,10 +22,13 @@ export type PasswordResetRequestedInput = {
 };
 
 export type AuthEventPublisher = {
+  /** Throws when events cannot be published right now. */
+  assertAvailable: () => Promise<void>;
   passwordResetRequested: (input: PasswordResetRequestedInput) => Promise<void>;
 };
 
 export const noopAuthEventPublisher: AuthEventPublisher = {
+  async assertAvailable(): Promise<void> {},
   async passwordResetRequested(): Promise<void> {
     // Used in unit tests. Production uses Redis streams.
   },
@@ -51,6 +55,9 @@ export function createRedisAuthEventPublisher(
   streamKey: string = EVENT_STREAM,
 ): AuthEventPublisher {
   return {
+    async assertAvailable(): Promise<void> {
+      await redis.ping();
+    },
     async passwordResetRequested(input: PasswordResetRequestedInput): Promise<void> {
       await redis.xAdd(streamKey, "*", {
         data: JSON.stringify(buildPasswordResetRequestedEvent(input)),

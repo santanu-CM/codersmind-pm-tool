@@ -193,6 +193,8 @@ export class TasksService {
       projectId: actor.projectId,
       name: input.name,
       isDoneColumn: input.isDoneColumn ?? false,
+      actorUserId: actor.userId,
+      now: this.clock.now(),
     });
     return toPublicStage(row);
   }
@@ -211,6 +213,8 @@ export class TasksService {
       stageId,
       name: input.name,
       isDoneColumn: input.isDoneColumn,
+      actorUserId: actor.userId,
+      now: this.clock.now(),
     });
     if (!updated) {
       throw new AppError(ErrorCode.STAGE_NOT_FOUND, "Stage not found", 404);

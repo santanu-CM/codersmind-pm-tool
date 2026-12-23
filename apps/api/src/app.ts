@@ -1,8 +1,8 @@
 import Fastify from "fastify";
-import { createClient } from "redis";
 import type { AppConfig } from "./config.js";
 import { systemClock, systemTokenGenerator } from "./lib/crypto.js";
 import { prisma } from "./lib/prisma.js";
+import { createRedisClient } from "./lib/redis.js";
 import { createS3ObjectStore } from "./lib/object-store.js";
 import { createRedisAuthEventPublisher } from "./modules/auth/auth.events.js";
 import { createJwtSigner } from "./modules/auth/auth.jwt.js";
@@ -93,17 +93,20 @@ export async function buildApp(config: AppConfig) {
   // Publishers (XADD) must not share a connection with the blocking consumer —
   // node-redis serializes commands, so xReadGroup BLOCK:5000 stalls every XADD
   // (~5s message/comment create latency). Consumer gets its own connection.
-  const redis = createClient({ url: config.redisUrl });
+  const redis = createRedisClient(config.redisUrl, app.log);
   await redis.connect();
-  const redisConsumer = redis.duplicate();
+  const redisConsumer = createRedisClient(config.redisUrl, app.log);
   await redisConsumer.connect();
+  const jwt = createJwtSigner(config.jwtSecret, config.jwtExpiresIn, config.sseTicketExpiresIn);
   // Rate-limit counters live in Redis so all API instances share them.
   await registerRateLimit(app, {
+    jwt,
     redis: { eval: (script, options) => redis.eval(script, options) },
   });
   // Every event publisher goes through this wrapper so pm.events is capped
   // (approximate MAXLEN) instead of growing without bound.
   const eventStream = {
+    ping: () => redis.ping(),
     xAdd: (key: string, id: string, message: Record<string, string>) =>
       redis.xAdd(key, id, message, {
         TRIM: { strategy: "MAXLEN", strategyModifier: "~", threshold: config.eventStreamMaxLen },
@@ -121,7 +124,6 @@ export async function buildApp(config: AppConfig) {
     }
   });
 
-  const jwt = createJwtSigner(config.jwtSecret, config.jwtExpiresIn, config.sseTicketExpiresIn);
   const authRepo = createPrismaAuthRepository(prisma);
   const orgRepo = createPrismaOrgRepository(prisma);
   const projectsRepo = createPrismaProjectsRepository(prisma);

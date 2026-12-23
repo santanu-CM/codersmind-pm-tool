@@ -59,13 +59,17 @@ class Store implements AuthRepository, OrgRepository, CommentsRepository {
   async findRefreshTokenByHash() {
     return null;
   }
-  async rotateRefreshToken(): Promise<void> {}
+  async rotateRefreshToken(): Promise<boolean> {
+    return true;
+  }
   async revokeRefreshToken(): Promise<void> {}
   async createPasswordResetToken(): Promise<void> {}
   async findPasswordResetByHash() {
     return null;
   }
-  async completePasswordReset(): Promise<void> {}
+  async completePasswordReset(): Promise<boolean> {
+    return true;
+  }
   async findOrgById(id: string) {
     return this.orgs.find((org) => org.id === id) ?? null;
   }
@@ -99,6 +103,15 @@ class Store implements AuthRepository, OrgRepository, CommentsRepository {
     if (!row) throw new Error("member not found");
     row.disabledAt = disabledAt;
     return { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt };
+  }
+  async findInvite() {
+    return null;
+  }
+  async resendInvite() {
+    return null;
+  }
+  async revokeInvite() {
+    return null;
   }
   async findPendingInvite() {
     return null;

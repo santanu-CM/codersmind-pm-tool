@@ -41,13 +41,14 @@ export type AuthRepository = {
     expiresAt: Date;
   }) => Promise<void>;
   findRefreshTokenByHash: (tokenHash: string) => Promise<RefreshTokenRecord | null>;
+  /** False (and nothing written) when the old token was already revoked. */
   rotateRefreshToken: (input: {
     oldId: string;
     userId: string;
     tokenHash: string;
     expiresAt: Date;
     revokedAt: Date;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   revokeRefreshToken: (id: string, revokedAt: Date) => Promise<void>;
   createPasswordResetToken: (input: {
     userId: string;
@@ -55,12 +56,16 @@ export type AuthRepository = {
     expiresAt: Date;
   }) => Promise<void>;
   findPasswordResetByHash: (tokenHash: string) => Promise<PasswordResetRecord | null>;
+  /**
+   * Also cancels the user's other unused reset tokens. False (and nothing
+   * written) when this token was already used or cancelled.
+   */
   completePasswordReset: (input: {
     resetId: string;
     userId: string;
     passwordHash: string;
     usedAt: Date;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
 };
 
 function toAuthUser(user: {
@@ -97,11 +102,25 @@ const userInclude = {
 export function createPrismaAuthRepository(prisma: PrismaClient): AuthRepository {
   return {
     async findUserByEmail(email: string): Promise<AuthUserRecord | null> {
-      const user = await prisma.user.findFirst({
-        where: { email: { equals: email, mode: "insensitive" } },
-        include: userInclude,
+      // `include` would run the membership queries only when the user exists,
+      // which makes login measurably slower for real accounts.
+      const byEmail = { email: { equals: email, mode: "insensitive" as const } };
+      const [user, orgMembers, superAdmins] = await Promise.all([
+        prisma.user.findFirst({ where: byEmail }),
+        prisma.orgMember.findMany({
+          where: { ...userInclude.orgMembers.where, user: byEmail },
+          select: { ...userInclude.orgMembers.select, userId: true },
+        }),
+        prisma.platformSuperAdmin.findMany({ where: { user: byEmail }, select: { userId: true } }),
+      ]);
+      if (!user) {
+        return null;
+      }
+      return toAuthUser({
+        ...user,
+        platformSuperAdmin: superAdmins.find((row) => row.userId === user.id) ?? null,
+        orgMembers: orgMembers.filter((row) => row.userId === user.id),
       });
-      return user ? toAuthUser(user) : null;
     },
 
     async findUserById(id: string): Promise<AuthUserRecord | null> {
@@ -128,20 +147,26 @@ export function createPrismaAuthRepository(prisma: PrismaClient): AuthRepository
       });
     },
 
-    async rotateRefreshToken(input): Promise<void> {
-      await prisma.$transaction([
-        prisma.refreshToken.update({
-          where: { id: input.oldId },
+    async rotateRefreshToken(input): Promise<boolean> {
+      return prisma.$transaction(async (tx) => {
+        // The condition makes this a claim: of several concurrent requests
+        // holding the same token, only one updates the row.
+        const claimed = await tx.refreshToken.updateMany({
+          where: { id: input.oldId, revokedAt: null },
           data: { revokedAt: input.revokedAt },
-        }),
-        prisma.refreshToken.create({
+        });
+        if (claimed.count === 0) {
+          return false;
+        }
+        await tx.refreshToken.create({
           data: {
             userId: input.userId,
             tokenHash: input.tokenHash,
             expiresAt: input.expiresAt,
           },
-        }),
-      ]);
+        });
+        return true;
+      });
     },
 
     async revokeRefreshToken(id: string, revokedAt: Date): Promise<void> {
@@ -167,21 +192,39 @@ export function createPrismaAuthRepository(prisma: PrismaClient): AuthRepository
       });
     },
 
-    async completePasswordReset(input): Promise<void> {
-      await prisma.$transaction([
-        prisma.user.update({
+    async completePasswordReset(input): Promise<boolean> {
+      return prisma.$transaction(async (tx) => {
+        // One reset per user at a time: two of their links used at once would
+        // otherwise cancel each other in opposite order and deadlock.
+        await tx.$queryRaw`
+          SELECT id FROM users WHERE id = ${input.userId}::uuid FOR NO KEY UPDATE
+        `;
+        const stillValid = { usedAt: null, expiresAt: { gt: input.usedAt } };
+        const claimed = await tx.passwordResetToken.updateMany({
+          where: { id: input.resetId, ...stillValid },
+          data: { usedAt: input.usedAt },
+        });
+        if (claimed.count === 0) {
+          return false;
+        }
+        // Expired as of their creation, not of now: a simultaneous reset may have
+        // read its clock slightly earlier and would still accept them.
+        await tx.$executeRaw`
+          UPDATE password_reset_tokens
+          SET expires_at = created_at, updated_at = now()
+          WHERE user_id = ${input.userId}::uuid AND used_at IS NULL
+            AND expires_at > ${input.usedAt}::timestamptz
+        `;
+        await tx.user.update({
           where: { id: input.userId },
           data: { passwordHash: input.passwordHash },
-        }),
-        prisma.passwordResetToken.update({
-          where: { id: input.resetId },
-          data: { usedAt: input.usedAt },
-        }),
-        prisma.refreshToken.updateMany({
+        });
+        await tx.refreshToken.updateMany({
           where: { userId: input.userId, revokedAt: null },
           data: { revokedAt: input.usedAt },
-        }),
-      ]);
+        });
+        return true;
+      });
     },
   };
 }

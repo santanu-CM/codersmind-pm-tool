@@ -55,13 +55,17 @@ class Store implements AuthRepository, OrgRepository, DependenciesRepository {
   async findRefreshTokenByHash() {
     return null;
   }
-  async rotateRefreshToken(): Promise<void> {}
+  async rotateRefreshToken(): Promise<boolean> {
+    return true;
+  }
   async revokeRefreshToken(): Promise<void> {}
   async createPasswordResetToken(): Promise<void> {}
   async findPasswordResetByHash() {
     return null;
   }
-  async completePasswordReset(): Promise<void> {}
+  async completePasswordReset(): Promise<boolean> {
+    return true;
+  }
   async findOrgById(id: string) {
     return this.orgs.find((org) => org.id === id) ?? null;
   }
@@ -95,6 +99,15 @@ class Store implements AuthRepository, OrgRepository, DependenciesRepository {
     if (!row) throw new Error("member not found");
     row.disabledAt = disabledAt;
     return { orgId: row.orgId, userId: row.userId, role: row.role, disabledAt: row.disabledAt };
+  }
+  async findInvite() {
+    return null;
+  }
+  async resendInvite() {
+    return null;
+  }
+  async revokeInvite() {
+    return null;
   }
   async findPendingInvite() {
     return null;
@@ -179,9 +192,12 @@ class Store implements AuthRepository, OrgRepository, DependenciesRepository {
   }
   async createDependency(input: {
     orgId: string;
+    projectId: string;
     predecessorId: string;
     successorId: string;
+    assertAllowed: (existing: DependencyRecord[]) => void;
   }): Promise<DependencyRecord> {
+    input.assertAllowed(await this.listProjectDependencies(input.orgId, input.projectId));
     this.seq += 1;
     const row: DependencyRecord = {
       id: `00000000-0000-4000-8000-0000000000${this.seq}`,

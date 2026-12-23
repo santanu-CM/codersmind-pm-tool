@@ -56,10 +56,17 @@ export type DependenciesRepository = {
   listGanttTasks(orgId: string, projectId: string): Promise<GanttTaskRecord[]>;
   listProjectDependencies(orgId: string, projectId: string): Promise<DependencyRecord[]>;
   findDependency(orgId: string, projectId: string, dependencyId: string): Promise<DependencyRecord | null>;
+  /**
+   * `assertAllowed` gets the project's current links and throws to refuse the
+   * new one. It runs under a per-project lock, so no link can be added between
+   * the check and the insert.
+   */
   createDependency(input: {
     orgId: string;
+    projectId: string;
     predecessorId: string;
     successorId: string;
+    assertAllowed: (existing: DependencyRecord[]) => void;
     audit?: AuditWriteInput;
   }): Promise<DependencyRecord>;
   deleteDependency(
@@ -92,6 +99,30 @@ export function isDependencyDuplicate(error: unknown): boolean {
     return target.some((part) => String(part).includes("predecessor"));
   }
   return false;
+}
+
+async function listLiveDependencies(
+  db: Pick<PrismaClient, "task" | "taskDependency">,
+  orgId: string,
+  projectId: string,
+): Promise<DependencyRecord[]> {
+  const taskIds = await db.task.findMany({
+    where: { orgId, projectId, deletedAt: null },
+    select: { id: true },
+  });
+  const ids = taskIds.map((row) => row.id);
+  if (ids.length === 0) {
+    return [];
+  }
+  return db.taskDependency.findMany({
+    where: {
+      orgId,
+      predecessorId: { in: ids },
+      successorId: { in: ids },
+    },
+    select: dependencySelect,
+    orderBy: { createdAt: "asc" },
+  });
 }
 
 export function createPrismaDependenciesRepository(prisma: PrismaClient): DependenciesRepository {
@@ -168,23 +199,7 @@ export function createPrismaDependenciesRepository(prisma: PrismaClient): Depend
     },
 
     async listProjectDependencies(orgId, projectId) {
-      const taskIds = await prisma.task.findMany({
-        where: { orgId, projectId, deletedAt: null },
-        select: { id: true },
-      });
-      const ids = taskIds.map((row) => row.id);
-      if (ids.length === 0) {
-        return [];
-      }
-      return prisma.taskDependency.findMany({
-        where: {
-          orgId,
-          predecessorId: { in: ids },
-          successorId: { in: ids },
-        },
-        select: dependencySelect,
-        orderBy: { createdAt: "asc" },
-      });
+      return listLiveDependencies(prisma, orgId, projectId);
     },
 
     async findDependency(orgId, projectId, dependencyId) {
@@ -220,6 +235,14 @@ export function createPrismaDependenciesRepository(prisma: PrismaClient): Depend
 
     async createDependency(input) {
       return prisma.$transaction(async (tx) => {
+        // NO KEY UPDATE: blocks other link creation in this project, but not
+        // task inserts, which take a KEY SHARE lock on the project row.
+        await tx.$queryRaw`
+          SELECT id FROM projects
+          WHERE id = ${input.projectId}::uuid AND org_id = ${input.orgId}::uuid
+          FOR NO KEY UPDATE
+        `;
+        input.assertAllowed(await listLiveDependencies(tx, input.orgId, input.projectId));
         const row = await tx.taskDependency.create({
           data: {
             orgId: input.orgId,

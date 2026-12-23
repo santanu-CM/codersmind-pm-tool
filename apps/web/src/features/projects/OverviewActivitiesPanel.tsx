@@ -144,6 +144,11 @@ function activityLines(
           to: asText(change.to),
         });
       }
+      if (change.field === "completedAt") {
+        return t(change.to ? "activities.completedByColumn" : "activities.reopenedByColumn", {
+          column: asText(meta.stageName),
+        });
+      }
       return t("activities.changedField", { field: asText(change.field) });
     });
     return lines.length > 0 ? lines : [t("activities.updatedTask")];

@@ -53,7 +53,13 @@ export function HistorySection({
 
   const actorLabel = (userId: string | null) => memberName(members, userId, (id) => t("byUser", { name: id }));
 
-  const changeLine = (change: Change) => {
+  const changeLine = (change: Change, meta: Record<string, unknown>) => {
+    // Written when a column gains or loses its Done mark.
+    if (change.field === "completedAt") {
+      return t(change.to ? "history.completedByColumn" : "history.reopenedByColumn", {
+        column: asText(meta.stageName),
+      });
+    }
     if (change.field === "description") {
       return t("history.changedDescription");
     }
@@ -105,7 +111,7 @@ export function HistorySection({
       return [meta.parentTaskId ? t("history.createdSubtask") : t("history.createdTask")];
     }
     if (entry.action === "task.updated") {
-      const lines = asChanges(meta.changes).map(changeLine);
+      const lines = asChanges(meta.changes).map((change) => changeLine(change, meta));
       return lines.length > 0 ? lines : [t("history.updatedTask")];
     }
     if (entry.action === "task.moved") {

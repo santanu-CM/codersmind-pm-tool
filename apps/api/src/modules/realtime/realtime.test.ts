@@ -29,13 +29,17 @@ class Store implements AuthRepository, OrgRepository {
   async findRefreshTokenByHash() {
     return null;
   }
-  async rotateRefreshToken() {}
+  async rotateRefreshToken() {
+    return true;
+  }
   async revokeRefreshToken() {}
   async createPasswordResetToken() {}
   async findPasswordResetByHash() {
     return null;
   }
-  async completePasswordReset() {}
+  async completePasswordReset() {
+    return true;
+  }
   async findOrgById(id: string) {
     return this.orgs.find((o) => o.id === id) ?? null;
   }
@@ -63,6 +67,15 @@ class Store implements AuthRepository, OrgRepository {
   }
   async setMemberDisabledAt(): Promise<never> {
     throw new Error("not used in this test");
+  }
+  async findInvite() {
+    return null;
+  }
+  async resendInvite() {
+    return null;
+  }
+  async revokeInvite() {
+    return null;
   }
   async findPendingInvite() {
     return null;

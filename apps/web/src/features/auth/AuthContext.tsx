@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { bindAuthSession, refreshAccessTokenSingleFlight } from "../../lib/authSession";
+import { bindAuthSession, isSessionOver, refreshAccessTokenSingleFlight } from "../../lib/authSession";
 import type { SessionUser } from "../../lib/sessionStorage";
 import {
   clearSession,
@@ -103,8 +103,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAccessTokenBoth(nextAccessToken);
         setUser(storedUser);
       })
-      .catch(() => {
-        if (!cancelled) {
+      .catch((error: unknown) => {
+        // Otherwise keep the stored session, so a reload after an outage works.
+        if (!cancelled && isSessionOver(error)) {
           clearAuthState();
         }
       })

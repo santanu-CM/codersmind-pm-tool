@@ -108,22 +108,17 @@ export class DependenciesService {
       throw await this.resolveMissingEndpoint(actor.orgId, actor.projectId, input.predecessorId, input.successorId);
     }
 
-    const edges = await this.repo.listProjectDependencies(actor.orgId, actor.projectId);
-    if (
-      wouldCreateCycle(
-        edges.map((e) => ({ predecessorId: e.predecessorId, successorId: e.successorId })),
-        input.predecessorId,
-        input.successorId,
-      )
-    ) {
-      throw new AppError(ErrorCode.DEPENDENCY_CYCLE, "Dependency would create a cycle", 409);
-    }
-
     try {
       const row = await this.repo.createDependency({
         orgId: actor.orgId,
+        projectId: actor.projectId,
         predecessorId: input.predecessorId,
         successorId: input.successorId,
+        assertAllowed: (edges) => {
+          if (wouldCreateCycle(edges, input.predecessorId, input.successorId)) {
+            throw new AppError(ErrorCode.DEPENDENCY_CYCLE, "Dependency would create a cycle", 409);
+          }
+        },
         audit: {
           orgId: actor.orgId,
           actorUserId: actor.userId,

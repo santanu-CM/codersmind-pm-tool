@@ -26,8 +26,11 @@ type SendKey struct {
 	AssigneeUserID string
 }
 
+// Ledger remembers which reminders were sent. RecordAndPublish must keep the
+// record only if publish succeeds, so a failed reminder is retried next run.
+// sent is false when the reminder was already recorded; publish is not called.
 type Ledger interface {
-	TryRecord(ctx context.Context, key SendKey) (inserted bool, err error)
+	RecordAndPublish(ctx context.Context, key SendKey, publish func() error) (sent bool, err error)
 }
 
 type Event struct {
@@ -53,7 +56,7 @@ type ProcessResult struct {
 	Skipped   int
 }
 
-// Process classifies candidates and publishes only when the ledger insert wins.
+// Process classifies candidates and publishes each reminder once.
 func Process(ctx context.Context, nowUTC time.Time, candidates []Candidate, ledger Ledger, pub Publisher) (ProcessResult, error) {
 	var out ProcessResult
 	for _, c := range candidates {
@@ -64,25 +67,11 @@ func Process(ctx context.Context, nowUTC time.Time, candidates []Candidate, ledg
 		if !ok {
 			continue
 		}
-		inserted, err := ledger.TryRecord(ctx, SendKey{
-			TaskID:         c.TaskID,
-			OrgID:          c.OrgID,
-			DueDate:        CivilDate(c.DueDate),
-			Kind:           kind,
-			AssigneeUserID: c.AssigneeUserID,
-		})
-		if err != nil {
-			return out, fmt.Errorf("ledger: %w", err)
-		}
-		if !inserted {
-			out.Skipped++
-			continue
-		}
 		tz := c.Timezone
 		if tz == "" {
 			tz = "UTC"
 		}
-		if err := pub.Publish(ctx, Event{
+		ev := Event{
 			TaskID:         c.TaskID,
 			OrgID:          c.OrgID,
 			ProjectID:      c.ProjectID,
@@ -94,8 +83,25 @@ func Process(ctx context.Context, nowUTC time.Time, candidates []Candidate, ledg
 			Kind:           kind,
 			Timezone:       tz,
 			OccurredAt:     nowUTC.UTC(),
-		}); err != nil {
-			return out, fmt.Errorf("publish: %w", err)
+		}
+		sent, err := ledger.RecordAndPublish(ctx, SendKey{
+			TaskID:         c.TaskID,
+			OrgID:          c.OrgID,
+			DueDate:        CivilDate(c.DueDate),
+			Kind:           kind,
+			AssigneeUserID: c.AssigneeUserID,
+		}, func() error {
+			if err := pub.Publish(ctx, ev); err != nil {
+				return fmt.Errorf("publish: %w", err)
+			}
+			return nil
+		})
+		if err != nil {
+			return out, fmt.Errorf("reminder: %w", err)
+		}
+		if !sent {
+			out.Skipped++
+			continue
 		}
 		out.Published++
 	}

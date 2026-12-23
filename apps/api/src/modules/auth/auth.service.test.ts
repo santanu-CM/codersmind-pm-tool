@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import bcrypt from "bcrypt";
 import { AppError, ErrorCode } from "../../errors.js";
 import { hashToken, type Clock, type TokenGenerator } from "../../lib/crypto.js";
@@ -78,16 +78,18 @@ class FakeAuthRepository implements AuthRepository {
     tokenHash: string;
     expiresAt: Date;
     revokedAt: Date;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const existing = this.refresh.find((row) => row.id === input.oldId);
-    if (existing) {
-      existing.revokedAt = input.revokedAt;
+    if (!existing || existing.revokedAt) {
+      return false;
     }
+    existing.revokedAt = input.revokedAt;
     await this.createRefreshToken({
       userId: input.userId,
       tokenHash: input.tokenHash,
       expiresAt: input.expiresAt,
     });
+    return true;
   }
 
   async revokeRefreshToken(id: string, revokedAt: Date): Promise<void> {
@@ -121,20 +123,22 @@ class FakeAuthRepository implements AuthRepository {
     userId: string;
     passwordHash: string;
     usedAt: Date;
-  }): Promise<void> {
+  }): Promise<boolean> {
+    const reset = this.resets.find((row) => row.id === input.resetId);
+    if (!reset || reset.usedAt) {
+      return false;
+    }
+    reset.usedAt = input.usedAt;
     const user = this.users.find((row) => row.id === input.userId);
     if (user) {
       user.passwordHash = input.passwordHash;
-    }
-    const reset = this.resets.find((row) => row.id === input.resetId);
-    if (reset) {
-      reset.usedAt = input.usedAt;
     }
     for (const row of this.refresh) {
       if (row.userId === input.userId && row.revokedAt === null) {
         row.revokedAt = input.usedAt;
       }
     }
+    return true;
   }
 }
 
@@ -146,6 +150,7 @@ function createRecordingPublisher(): {
   return {
     events,
     publisher: {
+      async assertAvailable() {},
       async passwordResetRequested(input) {
         events.push(input);
       },
@@ -294,5 +299,51 @@ describe("AuthService", () => {
       code: ErrorCode.AUTH_RESET_TOKEN_USED,
       statusCode: 409,
     });
+  });
+});
+
+describe("AuthService does not reveal which emails have an account", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("does the same password work at login for unknown, deleted and passwordless accounts", async () => {
+    const { repo, service, user } = await setup();
+    const { service: deletedService } = await setup({ deleted: true });
+    repo.users.push({ ...user, id: "user-2", email: "invited@acme.example", passwordHash: null });
+    const compare = vi.spyOn(bcrypt, "compare");
+
+    const attempts = [
+      () => service.login({ email: "nobody@acme.example", password: PASSWORD }),
+      () => service.login({ email: "invited@acme.example", password: PASSWORD }),
+      () => deletedService.login({ email: user.email, password: PASSWORD }),
+    ];
+    for (const [i, attempt] of attempts.entries()) {
+      await expect(attempt()).rejects.toMatchObject({
+        code: ErrorCode.AUTH_INVALID_CREDENTIALS,
+        statusCode: 401,
+      });
+      expect(compare).toHaveBeenCalledTimes(i + 1);
+      // A real hash at the configured cost; an empty one returns at once.
+      expect(bcrypt.getRounds(compare.mock.calls[i][1] as string)).toBe(4);
+    }
+  });
+
+  it("answers a reset request the same way for known and unknown emails when email cannot be queued", async () => {
+    const down = new Error("redis down");
+    const { repo, service, user } = await setup({
+      events: {
+        async assertAvailable() {
+          throw down;
+        },
+        async passwordResetRequested() {
+          throw down;
+        },
+      },
+    });
+
+    await expect(service.requestPasswordReset({ email: user.email })).rejects.toBe(down);
+    await expect(service.requestPasswordReset({ email: "nobody@acme.example" })).rejects.toBe(down);
+    expect(repo.resets).toHaveLength(0);
   });
 });

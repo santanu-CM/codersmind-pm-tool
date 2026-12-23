@@ -71,6 +71,8 @@
     "changedStartDate": "changed the start date from {{from}} to {{to}}",
     "changedLabels": "changed labels from {{from}} to {{to}}",
     "changedField": "changed {{field}}",
+    "completedByColumn": "completed this task by marking {{column}} as the Done column",
+    "reopenedByColumn": "reopened this task because {{column}} is no longer the Done column",
     "movedTask": "moved this task from {{from}} to {{to}}",
     "deletedTask": "deleted this task",
     "commentAdded": "added a comment",

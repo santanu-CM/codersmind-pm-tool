@@ -2,6 +2,7 @@ package duedate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ type memLedger struct {
 	keys map[string]struct{}
 }
 
-func (m *memLedger) TryRecord(_ context.Context, key SendKey) (bool, error) {
+func (m *memLedger) RecordAndPublish(_ context.Context, key SendKey, publish func() error) (bool, error) {
 	if m.keys == nil {
 		m.keys = map[string]struct{}{}
 	}
@@ -19,12 +20,15 @@ func (m *memLedger) TryRecord(_ context.Context, key SendKey) (bool, error) {
 	if _, ok := m.keys[id]; ok {
 		return false, nil
 	}
+	if err := publish(); err != nil {
+		return false, err
+	}
 	m.keys[id] = struct{}{}
 	return true, nil
 }
 
 func (m *memLedger) seed(key SendKey) {
-	_, _ = m.TryRecord(context.Background(), key)
+	_, _ = m.RecordAndPublish(context.Background(), key, func() error { return nil })
 }
 
 type memPublisher struct {
@@ -133,5 +137,41 @@ func TestMultiAssigneePublishesPerAssignee(t *testing.T) {
 	}
 	if len(pub.events) != 2 {
 		t.Fatalf("want 2 XADD (one per assignee), got %d", len(pub.events))
+	}
+}
+
+// flakyPublisher fails while down is true, like Redis being unreachable.
+type flakyPublisher struct {
+	memPublisher
+	down bool
+}
+
+func (p *flakyPublisher) Publish(ctx context.Context, ev Event) error {
+	if p.down {
+		return errors.New("redis unavailable")
+	}
+	return p.memPublisher.Publish(ctx, ev)
+}
+
+func TestFailedPublishIsRetriedOnTheNextRun(t *testing.T) {
+	now := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+	due := time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC)
+	cands := []Candidate{
+		{TaskID: "t1", OrgID: "o1", AssigneeUserID: "u1", Email: "a@example.com", Timezone: "UTC", DueDate: due},
+		{TaskID: "t2", OrgID: "o1", AssigneeUserID: "u1", Email: "a@example.com", Timezone: "UTC", DueDate: due},
+	}
+	ledger := &memLedger{}
+	pub := &flakyPublisher{down: true}
+
+	if _, err := Process(context.Background(), now, cands, ledger, pub); err == nil {
+		t.Fatal("a failed publish must be reported")
+	}
+	pub.down = false
+	res, err := Process(context.Background(), now, cands, ledger, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Published != 2 || len(pub.events) != 2 {
+		t.Fatalf("both reminders must go out after recovery: %+v events=%d", res, len(pub.events))
 	}
 }

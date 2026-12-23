@@ -75,6 +75,8 @@
     "changedTitle": "Renamed from “{{from}}” to “{{to}}”",
     "changedPriority": "Priority {{from}} → {{to}}",
     "changedDueDate": "Due date {{from}} → {{to}}",
+    "completedByColumn": "Completed: {{column}} is now the Done column",
+    "reopenedByColumn": "Reopened: {{column}} is no longer the Done column",
     "changedField": "Changed {{field}}",
     "unknownAction": "Updated",
     "badge": {

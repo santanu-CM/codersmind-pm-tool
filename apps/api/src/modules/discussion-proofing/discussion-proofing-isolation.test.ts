@@ -67,13 +67,17 @@ class Store implements AuthRepository, OrgRepository, DiscussionProofingReposito
   async findRefreshTokenByHash() {
     return null;
   }
-  async rotateRefreshToken(): Promise<void> {}
+  async rotateRefreshToken(): Promise<boolean> {
+    return true;
+  }
   async revokeRefreshToken(): Promise<void> {}
   async createPasswordResetToken(): Promise<void> {}
   async findPasswordResetByHash() {
     return null;
   }
-  async completePasswordReset(): Promise<void> {}
+  async completePasswordReset(): Promise<boolean> {
+    return true;
+  }
   async findOrgById(id: string) {
     return this.orgs.find((o) => o.id === id) ?? null;
   }
@@ -100,6 +104,15 @@ class Store implements AuthRepository, OrgRepository, DiscussionProofingReposito
   }
   async setMemberDisabledAt(): Promise<never> {
     throw new Error("unused");
+  }
+  async findInvite() {
+    return null;
+  }
+  async resendInvite() {
+    return null;
+  }
+  async revokeInvite() {
+    return null;
   }
   async findPendingInvite() {
     return null;

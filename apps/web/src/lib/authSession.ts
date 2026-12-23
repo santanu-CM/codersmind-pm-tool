@@ -43,6 +43,28 @@ type RefreshEnvelope = {
   error: { code: string } | null;
 };
 
+/** `status` is null when there was no usable response. */
+export class RefreshError extends Error {
+  constructor(
+    public readonly code: string,
+    public readonly status: number | null,
+  ) {
+    super(code);
+    this.name = "RefreshError";
+  }
+}
+
+/**
+ * True only when the session itself is over. A rate limit, an outage or a
+ * dropped connection must not sign the user out: the refresh token still works.
+ */
+export function isSessionOver(error: unknown): boolean {
+  return (
+    error instanceof RefreshError &&
+    (error.code === "NO_REFRESH_TOKEN" || error.status === 401)
+  );
+}
+
 /**
  * Single-flight refresh: concurrent 401s share one POST /auth/refresh.
  * Refresh tokens rotate server-side — parallel refresh would revoke siblings.
@@ -55,7 +77,7 @@ export async function refreshAccessTokenSingleFlight(): Promise<string> {
   refreshInFlight = (async () => {
     const refreshToken = readRefreshToken();
     if (!refreshToken) {
-      throw new Error("NO_REFRESH_TOKEN");
+      throw new RefreshError("NO_REFRESH_TOKEN", null);
     }
 
     const response = await fetch("/api/v1/auth/refresh", {
@@ -68,11 +90,11 @@ export async function refreshAccessTokenSingleFlight(): Promise<string> {
     try {
       payload = (await response.json()) as RefreshEnvelope;
     } catch {
-      throw new Error("REFRESH_PARSE_FAILED");
+      throw new RefreshError("INTERNAL_ERROR", response.status);
     }
 
     if (!response.ok || !payload.success || !payload.data) {
-      throw new Error(payload.error?.code ?? "AUTH_REFRESH_FAILED");
+      throw new RefreshError(payload.error?.code ?? "INTERNAL_ERROR", response.status);
     }
 
     writeRefreshToken(payload.data.refreshToken);

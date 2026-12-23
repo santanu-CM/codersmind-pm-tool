@@ -1,6 +1,12 @@
 import type { OrgRole, Prisma, PrismaClient, TaskPriority } from "@prisma/client";
 import { Prisma as PrismaNS } from "@prisma/client";
-import { listTaskHistory, writeAuditLog, type AuditLogRecord, type AuditWriteInput } from "../../lib/audit.js";
+import {
+  AuditAction,
+  listTaskHistory,
+  writeAuditLog,
+  type AuditLogRecord,
+  type AuditWriteInput,
+} from "../../lib/audit.js";
 import { compactMove, resolveMoveIndex, MoveAnchorError } from "./tasks.order.js";
 import { AppError, ErrorCode } from "../../errors.js";
 
@@ -147,13 +153,18 @@ export type TasksRepository = {
     projectId: string;
     name: string;
     isDoneColumn: boolean;
+    actorUserId: string;
+    now: Date;
   }) => Promise<StageRecord>;
+  /** Changing `isDoneColumn` also completes or reopens the live tasks in the affected columns. */
   updateStage: (input: {
     orgId: string;
     projectId: string;
     stageId: string;
     name?: string;
     isDoneColumn?: boolean;
+    actorUserId: string;
+    now: Date;
   }) => Promise<StageRecord | null>;
   countStages: (orgId: string, projectId: string) => Promise<number>;
   countLiveTasksInStage: (orgId: string, projectId: string, stageId: string) => Promise<number>;
@@ -323,6 +334,83 @@ export function isTaskNestingDbError(error: unknown): boolean {
   return blob.includes("TASK_NESTING_NOT_ALLOWED");
 }
 
+type LockedStage = { id: string; name: string; isDoneColumn: boolean };
+
+/** Locks every column of the project; adding or moving tasks waits (see `shareLockStage`). */
+async function lockProjectStages(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  projectId: string,
+): Promise<LockedStage[]> {
+  return tx.$queryRaw<LockedStage[]>`
+    SELECT id, name, is_done_column AS "isDoneColumn" FROM stages
+    WHERE org_id = ${orgId}::uuid AND project_id = ${projectId}::uuid
+    ORDER BY id
+    FOR UPDATE
+  `;
+}
+
+/** Holds the column's Done flag still until the task placed in it is committed. */
+async function shareLockStage(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  projectId: string,
+  stageId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT id FROM stages
+    WHERE id = ${stageId}::uuid AND org_id = ${orgId}::uuid AND project_id = ${projectId}::uuid
+    FOR SHARE
+  `;
+}
+
+/**
+ * Completes (or reopens) the live tasks of a column whose Done flag changed,
+ * with one history row per task. The row keeps the previous completion date,
+ * which reopening clears from the task.
+ */
+async function applyDoneFlagToTasks(
+  tx: Prisma.TransactionClient,
+  input: { orgId: string; projectId: string; actorUserId: string; now: Date },
+  stage: { id: string; name: string },
+  done: boolean,
+): Promise<void> {
+  const completedAt = done ? input.now : null;
+  await tx.$executeRaw`
+    WITH affected AS (
+      SELECT id, completed_at FROM tasks
+      WHERE org_id = ${input.orgId}::uuid
+        AND project_id = ${input.projectId}::uuid
+        AND stage_id = ${stage.id}::uuid
+        AND deleted_at IS NULL
+        AND (completed_at IS NULL) = ${done}::boolean
+      ORDER BY position ASC, id ASC
+      FOR UPDATE
+    ), changed AS (
+      UPDATE tasks t
+      SET completed_at = ${completedAt}::timestamptz, updated_at = ${input.now}::timestamptz
+      FROM affected
+      WHERE t.id = affected.id
+      RETURNING t.id, affected.completed_at AS previous
+    )
+    INSERT INTO audit_logs
+      (org_id, actor_user_id, action, resource_type, resource_id, task_id, metadata, updated_at)
+    SELECT ${input.orgId}::uuid, ${input.actorUserId}::uuid, ${AuditAction.TASK_UPDATED}, 'task',
+      changed.id, changed.id,
+      jsonb_build_object(
+        'stageId', ${stage.id}::text,
+        'stageName', ${stage.name}::text,
+        'changes', jsonb_build_array(jsonb_build_object(
+          'field', 'completedAt',
+          'from', to_char(changed.previous AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+          'to', ${completedAt?.toISOString() ?? null}::text
+        ))
+      ),
+      ${input.now}::timestamptz
+    FROM changed
+  `;
+}
+
 export function createPrismaTasksRepository(prisma: PrismaClient): TasksRepository {
   return {
     async findProject(orgId, projectId) {
@@ -381,6 +469,7 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
       // same project inside one transaction (partial unique index backs this).
       return prisma.$transaction(async (tx) => {
         if (input.isDoneColumn) {
+          const stages = await lockProjectStages(tx, input.orgId, input.projectId);
           await tx.stage.updateMany({
             where: {
               orgId: input.orgId,
@@ -389,6 +478,9 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
             },
             data: { isDoneColumn: false },
           });
+          for (const stage of stages.filter((row) => row.isDoneColumn)) {
+            await applyDoneFlagToTasks(tx, input, stage, false);
+          }
         }
         return tx.stage.create({
           data: {
@@ -404,14 +496,12 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
     },
 
     async updateStage(input) {
-      const existing = await prisma.stage.findFirst({
-        where: { id: input.stageId, orgId: input.orgId, projectId: input.projectId },
-        select: { id: true },
-      });
-      if (!existing) {
-        return null;
-      }
       return prisma.$transaction(async (tx) => {
+        const stages = await lockProjectStages(tx, input.orgId, input.projectId);
+        const existing = stages.find((row) => row.id === input.stageId);
+        if (!existing) {
+          return null;
+        }
         if (input.isDoneColumn === true) {
           await tx.stage.updateMany({
             where: {
@@ -422,6 +512,18 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
             },
             data: { isDoneColumn: false },
           });
+          for (const stage of stages.filter((row) => row.isDoneColumn && row.id !== existing.id)) {
+            await applyDoneFlagToTasks(tx, input, stage, false);
+          }
+        }
+        // Only on a real change: the board sends the flag with every rename.
+        if (input.isDoneColumn !== undefined && input.isDoneColumn !== existing.isDoneColumn) {
+          await applyDoneFlagToTasks(
+            tx,
+            input,
+            { id: existing.id, name: input.name ?? existing.name },
+            input.isDoneColumn,
+          );
         }
         return tx.stage.update({
           where: { id: existing.id },
@@ -729,6 +831,11 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
           },
           _max: { position: true },
         });
+        await shareLockStage(tx, input.orgId, input.projectId, input.stageId);
+        const stage = await tx.stage.findFirst({
+          where: { id: input.stageId, orgId: input.orgId, projectId: input.projectId },
+          select: { isDoneColumn: true },
+        });
         const row = await tx.task.create({
           data: {
             orgId: input.orgId,
@@ -743,7 +850,8 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
             position: (maxPosition._max.position ?? -1) + 1,
             createdByUserId: input.createdByUserId,
             dueDate: input.dueDate,
-            completedAt: input.completedAt,
+            // The column may have been (un)marked Done since the service read it.
+            completedAt: stage?.isDoneColumn ? (input.completedAt ?? new Date()) : null,
             labels: {
               create: input.labelIds.map((labelId) => ({
                 orgId: input.orgId,
@@ -921,6 +1029,7 @@ export function createPrismaTasksRepository(prisma: PrismaClient): TasksReposito
 
     async moveTask(input) {
       return prisma.$transaction(async (tx) => {
+        await shareLockStage(tx, input.orgId, input.projectId, input.destStageId);
         const task = await tx.task.findFirst({
           where: {
             id: input.taskId,

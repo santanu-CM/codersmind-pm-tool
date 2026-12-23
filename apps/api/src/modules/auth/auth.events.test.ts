@@ -8,6 +8,7 @@ describe("Redis auth event publisher", () => {
   it("XADDs password_reset_requested JSON onto pm.events", async () => {
     const writes: { key: string; id: string; message: Record<string, string> }[] = [];
     const publisher = createRedisAuthEventPublisher({
+      ping: async () => "PONG",
       async xAdd(key, id, message) {
         writes.push({ key, id, message });
         return "1-0";

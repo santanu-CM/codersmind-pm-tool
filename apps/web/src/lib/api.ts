@@ -1,4 +1,11 @@
-import { invalidateLocalSession, isAuthPath, refreshAccessTokenSingleFlight, getLiveAccessToken } from "./authSession";
+import {
+  getLiveAccessToken,
+  invalidateLocalSession,
+  isAuthPath,
+  isSessionOver,
+  RefreshError,
+  refreshAccessTokenSingleFlight,
+} from "./authSession";
 import { readOrgId } from "./sessionStorage";
 
 export type ApiErrorBody = {
@@ -20,6 +27,17 @@ export class ApiError extends Error {
     super(code);
     this.name = "ApiError";
   }
+}
+
+/** Signs out only when the session is over; otherwise reports why the refresh failed. */
+export function failedRefresh(error: unknown, code = "AUTH_UNAUTHORIZED"): ApiError {
+  if (isSessionOver(error)) {
+    invalidateLocalSession();
+    return new ApiError(code, 401);
+  }
+  return error instanceof RefreshError
+    ? new ApiError(error.code, error.status ?? 0)
+    : new ApiError("INTERNAL_ERROR", 0);
 }
 
 type RequestOptions = {
@@ -65,17 +83,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     response.status === 401 || payload.error?.code === "AUTH_UNAUTHORIZED";
 
   if (unauthorized && !isAuthPath(path) && !options._retried) {
+    let nextAccess: string;
     try {
-      const nextAccess = await refreshAccessTokenSingleFlight();
-      return apiRequest<T>(path, {
-        ...options,
-        accessToken: nextAccess,
-        _retried: true,
-      });
-    } catch {
-      invalidateLocalSession();
-      throw new ApiError(payload.error?.code ?? "AUTH_UNAUTHORIZED", 401);
+      nextAccess = await refreshAccessTokenSingleFlight();
+    } catch (error) {
+      throw failedRefresh(error, payload.error?.code);
     }
+    return apiRequest<T>(path, { ...options, accessToken: nextAccess, _retried: true });
   }
 
   if (!response.ok || !payload.success || payload.data === null) {
