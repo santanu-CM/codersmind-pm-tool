@@ -12,6 +12,7 @@ import (
 	"github.com/codersmind/job-service/internal/config"
 	"github.com/codersmind/job-service/internal/metrics"
 	"github.com/codersmind/job-service/internal/migrate"
+	"github.com/codersmind/job-service/internal/objectstore"
 	"github.com/codersmind/job-service/internal/publisher"
 	"github.com/codersmind/job-service/internal/runner"
 	"github.com/codersmind/job-service/internal/store"
@@ -77,15 +78,31 @@ func main() {
 		Pub:        publisher.RedisPublisher{Redis: rdb, Stream: cfg.StreamKey},
 		Metrics:    counters,
 		StaleAfter: cfg.StaleRunAfter,
+		Cleanup:    cfg.Cleanup,
 	}
+	if cfg.StorageConfigured() {
+		objs, err := objectstore.New(cfg.Storage)
+		if err != nil {
+			slog.Error("storage_config_invalid", "err", err.Error())
+			os.Exit(1)
+		}
+		jobs.Objects = objs
+	}
+	slog.Info("file_cleanup_config", "storage", cfg.StorageConfigured(), "dry_run", cfg.Cleanup.DryRun,
+		"draft_min_age", cfg.Cleanup.DraftMinAge.String(), "object_min_age", cfg.Cleanup.ObjectMinAge.String(),
+		"batch_size", cfg.Cleanup.BatchSize, "max_deletes", cfg.Cleanup.MaxDeletes, "spec", cfg.CleanupCronSpec)
 
 	c := cron.New(cron.WithLocation(time.UTC))
 	if _, err := c.AddFunc(cfg.CronSpec, func() {
 		jobs.DueDateReminders(ctx)
-		jobs.FileCleanup(ctx)
 		jobs.ProjectDailyStats(ctx)
 	}); err != nil {
 		slog.Error("cron_invalid", "err", err.Error())
+		os.Exit(1)
+	}
+	// file_cleanup lists the whole bucket, so it runs on its own daily spec.
+	if _, err := c.AddFunc(cfg.CleanupCronSpec, func() { jobs.FileCleanup(ctx) }); err != nil {
+		slog.Error("file_cleanup_cron_invalid", "err", err.Error())
 		os.Exit(1)
 	}
 	c.Start()

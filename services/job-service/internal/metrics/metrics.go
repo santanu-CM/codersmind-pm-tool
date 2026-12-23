@@ -11,26 +11,42 @@ type Counters struct {
 	RunsFailed     atomic.Int64
 	Published      atomic.Int64
 	SkippedLedger  atomic.Int64
-	CleanupSkipped atomic.Int64
+	CleanupSkipped atomic.Int64 // file_cleanup runs skipped: storage not configured
+
+	CleanupTaskRowsDeleted       atomic.Int64
+	CleanupDiscussionRowsDeleted atomic.Int64
+	CleanupObjectsDeleted        atomic.Int64
+	CleanupWouldDelete           atomic.Int64
+	CleanupObjectErrors          atomic.Int64
 }
 
 func (c *Counters) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		fmt.Fprintf(w, "# HELP job_runs_total Job executions that started.\n")
-		fmt.Fprintf(w, "# TYPE job_runs_total counter\n")
-		fmt.Fprintf(w, "job_runs_total %d\n", c.Runs.Load())
-		fmt.Fprintf(w, "# HELP job_runs_failed_total Job executions that finished failed.\n")
-		fmt.Fprintf(w, "# TYPE job_runs_failed_total counter\n")
-		fmt.Fprintf(w, "job_runs_failed_total %d\n", c.RunsFailed.Load())
-		fmt.Fprintf(w, "# HELP job_reminders_published_total due_date_reminder events written to pm.events.\n")
-		fmt.Fprintf(w, "# TYPE job_reminders_published_total counter\n")
-		fmt.Fprintf(w, "job_reminders_published_total %d\n", c.Published.Load())
-		fmt.Fprintf(w, "# HELP job_reminders_skipped_total Candidates skipped because the ledger already had a send.\n")
-		fmt.Fprintf(w, "# TYPE job_reminders_skipped_total counter\n")
-		fmt.Fprintf(w, "job_reminders_skipped_total %d\n", c.SkippedLedger.Load())
-		fmt.Fprintf(w, "# HELP job_file_cleanup_skipped_total file_cleanup ticks that no-op'd.\n")
-		fmt.Fprintf(w, "# TYPE job_file_cleanup_skipped_total counter\n")
-		fmt.Fprintf(w, "job_file_cleanup_skipped_total %d\n", c.CleanupSkipped.Load())
+		counter := func(name, help string, lines ...string) {
+			fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s counter\n", name, help, name)
+			for _, l := range lines {
+				fmt.Fprintln(w, l)
+			}
+		}
+		counter("job_runs_total", "Job executions that started.",
+			fmt.Sprintf("job_runs_total %d", c.Runs.Load()))
+		counter("job_runs_failed_total", "Job executions that finished failed.",
+			fmt.Sprintf("job_runs_failed_total %d", c.RunsFailed.Load()))
+		counter("job_reminders_published_total", "due_date_reminder events written to pm.events.",
+			fmt.Sprintf("job_reminders_published_total %d", c.Published.Load()))
+		counter("job_reminders_skipped_total", "Candidates skipped because the ledger already had a send.",
+			fmt.Sprintf("job_reminders_skipped_total %d", c.SkippedLedger.Load()))
+		counter("job_file_cleanup_skipped_total", "file_cleanup runs skipped because object storage is not configured.",
+			fmt.Sprintf("job_file_cleanup_skipped_total %d", c.CleanupSkipped.Load()))
+		counter("job_file_cleanup_rows_deleted_total", "Unlinked attachment rows deleted by file_cleanup.",
+			fmt.Sprintf(`job_file_cleanup_rows_deleted_total{table="task_attachments"} %d`, c.CleanupTaskRowsDeleted.Load()),
+			fmt.Sprintf(`job_file_cleanup_rows_deleted_total{table="discussion_message_attachments"} %d`, c.CleanupDiscussionRowsDeleted.Load()))
+		counter("job_file_cleanup_objects_deleted_total", "Keyless attachment objects deleted by the bucket sweep.",
+			fmt.Sprintf("job_file_cleanup_objects_deleted_total %d", c.CleanupObjectsDeleted.Load()))
+		counter("job_file_cleanup_would_delete_total", "Rows and objects a dry run would have deleted.",
+			fmt.Sprintf("job_file_cleanup_would_delete_total %d", c.CleanupWouldDelete.Load()))
+		counter("job_file_cleanup_object_errors_total", "Object deletes that failed (retried by a later sweep).",
+			fmt.Sprintf("job_file_cleanup_object_errors_total %d", c.CleanupObjectErrors.Load()))
 	})
 }

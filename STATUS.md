@@ -489,17 +489,19 @@
   annotation + version-upload UI sign-off — see Done list entry. Slice **H**
   not started.
 - Proofing **P0a, P0b, P0c CLOSED** (P0c 2026-10-24).
-- Discussion attachment storage deferred to job-service cleanup work:
-  abandoned drafts (never linked) and objects left by rejected
-  `complete` calls (size/content mismatch) are not removed in F1.
+- Job-service `file_cleanup` **implemented** (2026-11-28,
+  [DECISIONS.md](DECISIONS.md)): removes unlinked task comment uploads and
+  discussion drafts older than 7 days, and attachment objects no row
+  references older than 24h. Ships **dry-run by default**; flip
+  `FILE_CLEANUP_DRY_RUN=false` per environment after reviewing a dry-run log.
 
 ### Next up
 - Close **Discussion Slice G**: browser sign-off of pin/box placement,
   Upload new version and message → proof links.
 - Named follow-up: Discussion live sync — message edit/delete SSE.
 - Board/Gantt live SSE invalidation (realtime delivery is now project-scoped).
-- Job-service `file_cleanup`: abandoned drafts, rejected uploads, orphaned
-  comment attachments.
+- Job-service `file_cleanup`: review a dry-run log on staging/prod, then
+  set `FILE_CLEANUP_DRY_RUN=false`.
 - Section 3f global search; field encryption inventory; infra/observability;
   load test; security + QA passes.
 - **Discussion Slice H** — desktop notifications (not started).

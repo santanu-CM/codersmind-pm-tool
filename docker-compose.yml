@@ -192,9 +192,18 @@ services:
       JOB_METRICS_PORT: 8082
       JOB_CRON_SPEC: "*/15 * * * *"
       JOB_RUN_ON_START: "true"
+      R2_ENDPOINT: http://minio:9000
+      R2_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-pmtool}
+      R2_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-pmtoolminio}
+      R2_BUCKET: ${R2_BUCKET:-pm-tool-dev}
+      R2_REGION: us-east-1
+      R2_FORCE_PATH_STYLE: "true"
+      FILE_CLEANUP_DRY_RUN: ${FILE_CLEANUP_DRY_RUN:-true}
     ports:
       - "${JOB_METRICS_PORT:-8082}:8082"
     depends_on:
+      minio:
+        condition: service_healthy
       redis:
         condition: service_healthy
       postgres:

@@ -2,6 +2,53 @@
 
 Canonical log for project decisions not already locked in `PROJECT.md`. Do not copy these into `STATUS.md` — link here instead.
 
+- 2026-11-28 — job-service `file_cleanup` is implemented (supersedes the
+  2026-09-11 “scheduled no-op / `retention_not_confirmed`” rule; closes the
+  deferral in Discussion F1 decision 11 and the 2026-11-14 `kind` entry).
+  **What is deleted** — only what no live link needs:
+  1. `task_attachments` with `kind = 'comment' AND comment_id IS NULL`
+     (abandoned drafts and rows orphaned by comment delete), created more than
+     `FILE_CLEANUP_DRAFT_MIN_AGE` ago (default 7 days, minimum 24h).
+  2. `discussion_message_attachments` with `message_id IS NULL` (drafts never
+     linked), same age rule.
+  3. Keyless objects: bucket keys shaped like a task or discussion attachment
+     key (`orgs/{uuid}/projects/{uuid}/tasks/{uuid}/{uuid}/{name}` or
+     `.../discussions/{uuid}/attachments/{uuid}/{name}`) that no row in either
+     table references and whose `LastModified` is older than
+     `FILE_CLEANUP_OBJECT_MIN_AGE` (default 24h, minimum 1h — well past the 15m
+     presigned PUT): objects from rejected `complete` calls, uploads never
+     completed, and objects whose best-effort API delete failed. Imports and
+     any other prefix are never touched.
+  **Never deleted:** `kind = file` rows (Files and every proof version), any
+  linked row, any row with `proof_root_id` set, any row that is a proof root
+  for another row, or any row with annotations (defensive; the CHECKs already
+  forbid comment proofs), and any object a row still references.
+  **Order and races:** row first, then object (same as API deletes). The
+  `DELETE` repeats every predicate, so a draft linked between listing and delete
+  is kept; a link that loses the race gets the existing
+  `*_ATTACHMENT_NOT_FOUND`. A failed object delete leaves a keyless object that
+  the sweep (same or later run) removes. Keys are re-checked against both
+  tables per batch immediately before an object delete.
+  **Run model:** own cron `FILE_CLEANUP_CRON_SPEC` (default `30 3 * * *` UTC,
+  plus the run-on-start pass), because the sweep lists the whole bucket; the
+  15-minute tick no longer calls it. Single-flight via the existing `job_runs`
+  running-row lock (no new table; the job is naturally idempotent — a rerun
+  finds nothing). Batches of `FILE_CLEANUP_BATCH_SIZE` (200) rows/keys; at most
+  `FILE_CLEANUP_MAX_DELETES` (2000) rows + objects per run, rest next day.
+  **Dry run is the default** (`FILE_CLEANUP_DRY_RUN=true`): logs
+  `file_cleanup_would_delete_row|object` and counts
+  `job_file_cleanup_would_delete_total`; set `false` after reviewing a dry-run
+  log per environment. Storage creds come from the same `R2_*` variables as the
+  API; empty `R2_ENDPOINT`/`R2_BUCKET` → `file_cleanup_skipped`
+  (`storage_not_configured`). **Observability:** logs carry ids/keys only, no
+  filenames beyond the key, no audit-log rows (system cleanup of never-visible
+  drafts); metrics `job_file_cleanup_rows_deleted_total{table}`,
+  `job_file_cleanup_objects_deleted_total`, `job_file_cleanup_would_delete_total`,
+  `job_file_cleanup_object_errors_total`, `job_file_cleanup_skipped_total`, and a
+  `file_cleanup_done` summary log. Known gap: a client calling `complete` more
+  than 24h after initiate may find its object swept (`ATTACHMENT_UPLOAD_INCOMPLETE`);
+  accepted.
+
 - 2026-11-14 — API rate limiting is Redis-backed and CORS is an explicit
   allow-list. **Rate limiting:** `@fastify/rate-limit` now uses a small custom
   store on the existing node-redis client (one atomic Lua script: INCR, expiry

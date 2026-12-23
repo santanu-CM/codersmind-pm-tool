@@ -18,6 +18,9 @@ type Runner struct {
 	Metrics  *metrics.Counters
 	StaleAfter time.Duration
 	Now      func() time.Time
+
+	Cleanup cleanup.Config
+	Objects cleanup.Objects // nil → file_cleanup is skipped (storage not configured)
 }
 
 func (r Runner) now() time.Time {
@@ -45,9 +48,30 @@ func (r Runner) DueDateReminders(ctx context.Context) {
 }
 
 func (r Runner) FileCleanup(ctx context.Context) {
+	if r.Objects == nil {
+		r.Metrics.CleanupSkipped.Add(1)
+		slog.Info("file_cleanup_skipped", "reason", "storage_not_configured")
+		return
+	}
 	r.withRun(ctx, "file_cleanup", func(ctx context.Context) error {
-		cleanup.Run(ctx, r.Metrics)
-		return nil
+		start := time.Now()
+		res, err := cleanup.Run(ctx, r.now(), r.Cleanup, r.Store, r.Objects)
+		r.Metrics.CleanupTaskRowsDeleted.Add(int64(res.RowsDeleted[cleanup.TaskAttachments]))
+		r.Metrics.CleanupDiscussionRowsDeleted.Add(int64(res.RowsDeleted[cleanup.DiscussionAttachments]))
+		r.Metrics.CleanupObjectsDeleted.Add(int64(res.ObjectsDeleted))
+		r.Metrics.CleanupWouldDelete.Add(int64(res.WouldDelete))
+		r.Metrics.CleanupObjectErrors.Add(int64(res.ObjectErrors))
+		slog.Info("file_cleanup_done",
+			"dry_run", r.Cleanup.DryRun,
+			"task_rows_deleted", res.RowsDeleted[cleanup.TaskAttachments],
+			"discussion_rows_deleted", res.RowsDeleted[cleanup.DiscussionAttachments],
+			"objects_deleted", res.ObjectsDeleted,
+			"would_delete", res.WouldDelete,
+			"object_errors", res.ObjectErrors,
+			"objects_scanned", res.ObjectsScanned,
+			"limit_reached", res.LimitReached,
+			"duration_ms", time.Since(start).Milliseconds())
+		return err
 	})
 }
 

@@ -183,7 +183,7 @@ docker compose --profile go up -d --build notification-service
 
 Then request a password reset against the host API and open http://localhost:8025. See `services/notification-service/README.md`.
 
-Job-service (due-date reminders, nightly project burnup snapshots, file-cleanup stub):
+Job-service (due-date reminders, nightly project burnup snapshots, attachment file cleanup):
 
 ```bash
 docker compose --profile go up -d --build job-service
