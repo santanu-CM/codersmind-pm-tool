@@ -17,6 +17,9 @@ import { OrgService } from "./modules/orgs/orgs.service.js";
 import { createPrismaOverviewRepository } from "./modules/overview/overview.repository.js";
 import { registerOverviewRoutes } from "./modules/overview/overview.routes.js";
 import { OverviewService } from "./modules/overview/overview.service.js";
+import { createPrismaReportsRepository } from "./modules/reports/reports.repository.js";
+import { registerReportRoutes } from "./modules/reports/reports.routes.js";
+import { ReportsService } from "./modules/reports/reports.service.js";
 import { createPrismaProjectsRepository } from "./modules/projects/projects.repository.js";
 import { registerProjectRoutes } from "./modules/projects/projects.routes.js";
 import { ProjectsService } from "./modules/projects/projects.service.js";
@@ -241,6 +244,11 @@ export async function buildApp(config: AppConfig) {
   await registerOrgRoutes(app, orgService, guards);
   await registerProjectRoutes(app, projectsService, guards);
   await registerOverviewRoutes(app, overviewService, guards);
+  await registerReportRoutes(
+    app,
+    new ReportsService(createPrismaReportsRepository(prisma), projectsRepo, systemClock),
+    guards,
+  );
   await registerTaskRoutes(app, tasksService, guards);
   await registerDependencyRoutes(app, dependenciesService, guards);
   await registerCommentRoutes(app, commentsService, guards);
